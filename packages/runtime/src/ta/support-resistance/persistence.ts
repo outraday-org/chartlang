@@ -39,6 +39,17 @@ function jsonData(value: unknown): JsonValue {
     return invalid();
 }
 
+/** Serialize the complete engine and selector ring state into JSON-clean data.
+ * @since 1.16
+ * @formula Serialize the complete engine and selector ring state into JSON-clean data.
+ * @stable
+ * @internal
+ * @example
+ * ```ts
+ * declare const slot: Parameters<typeof serialiseSupportResistanceSlot>[0];
+ * const payload = serialiseSupportResistanceSlot(slot);
+ * ```
+ */
 export function serialiseSupportResistanceSlot(slot: SupportResistanceSlot): JsonValue {
     return {
         kind: slot.kind,
@@ -87,7 +98,17 @@ function selectorKey(value: unknown): SupportResistanceSelectorKey | null {
     return SUPPORT_RESISTANCE_SELECTOR_KEYS.find((key) => key === value) ?? null;
 }
 
-/** Stage the entire slot before any stream/cursor changes; malformed state never becomes a fresh zone. */
+/** Stage the entire slot before any stream/cursor changes; malformed state never becomes a fresh zone.
+ * @since 1.16
+ * @formula Stage and validate engine, selector ranking and terminal reservations before restore.
+ * @stable
+ * @internal
+ * @example
+ * ```ts
+ * declare const payload: unknown;
+ * const slot = restoreSupportResistanceSlot(payload);
+ * ```
+ */
 export function restoreSupportResistanceSlot(
     value: unknown,
     expectedCapacity?: number,
@@ -268,6 +289,16 @@ export function restoreSupportResistanceSlot(
     }
 }
 
+/** Narrow a runtime slot to the zone state family without changing it.
+ * @since 1.16
+ * @formula Narrow a runtime slot to the zone state family without changing it.
+ * @stable
+ * @internal
+ * @example
+ * ```ts
+ * const recognized = isSupportResistanceSlot(undefined); // false
+ * ```
+ */
 export function isSupportResistanceSlot(value: unknown): value is SupportResistanceSlot {
     return isRecord(value) && value.kind === "ta.supportResistanceZones" && "engine" in value;
 }

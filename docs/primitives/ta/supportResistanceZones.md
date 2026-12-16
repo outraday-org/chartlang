@@ -95,8 +95,12 @@ _The leading `slotId: string` parameter is injected by the chartlang compiler at
 ## Example
 
 ```ts
-// const sr = ta.supportResistanceZones({ maxZones: 6 });
-// const lower = sr.support1.lower; const previous = lower[1];
+```ts
+// Inside a compiled indicator compute callback:
+const sr = ta.supportResistanceZones({ maxZones: 6 });
+const lower = sr.support1.lower;
+const previous = lower[1];
+```
 ```
 
 ## See also

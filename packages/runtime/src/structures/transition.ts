@@ -15,6 +15,14 @@ import type { RingBuffer } from "../ringBuffer.js";
 import { confirmedPivot, scalarTrueRange, wilderSeed } from "../ta/lib/causal-kernels.js";
 import { wilderStep } from "../ta/lib/wilderSmoothing.js";
 
+/** Create the empty pre-bar checkpoint with no identity or ATR history.
+ * @since 1.16
+ * @internal
+ * @example
+ * ```ts
+ * const checkpoint = emptyState();
+ * ```
+ */
 export function emptyState(): SupportResistanceState {
     return {
         index: -1,
@@ -29,6 +37,15 @@ export function emptyState(): SupportResistanceState {
         events: [],
     };
 }
+/** Compare candle identity and OHLC values; volume is not engine evidence.
+ * @since 1.16
+ * @internal
+ * @example
+ * ```ts
+ * declare const bar: Parameters<typeof sameBar>[0];
+ * const unchanged = sameBar(bar, bar);
+ * ```
+ */
 export function sameBar(first: SupportResistanceBar, second: SupportResistanceBar): boolean {
     return (
         first.time === second.time &&
@@ -38,6 +55,14 @@ export function sameBar(first: SupportResistanceBar, second: SupportResistanceBa
         first.close === second.close
     );
 }
+/** Score independent touches plus capped anchor span; the score is not a probability.
+ * @since 1.16
+ * @internal
+ * @example
+ * ```ts
+ * const strength = strengthOf(3, { index: 1, time: 60000, price: 90 }, { index: 9, time: 540000, price: 90 }, 32);
+ * ```
+ */
 export function strengthOf(
     count: number,
     first: SupportResistanceTouch,
@@ -50,6 +75,15 @@ function centerOf(evidence: readonly SupportResistanceTouch[]): number {
     // Divide before summing to keep every intermediate bounded by maxPrice.
     return evidence.reduce((sum, touch) => sum + touch.price / evidence.length, 0);
 }
+/** Choose a same-side tolerance cluster by distance and oldest serial on ties.
+ * @since 1.16
+ * @internal
+ * @example
+ * ```ts
+ * declare const options: Parameters<typeof candidateFor>[3];
+ * const candidate = candidateFor([], 100, "support", options);
+ * ```
+ */
 export function candidateFor(
     candidates: readonly SupportResistanceCandidate[],
     price: number,
@@ -87,7 +121,16 @@ function addTouch(
         strength: strengthOf(touchCount, zone.firstTouch, touch, options.lookback),
     };
 }
-/** Single causal transition; all replay and wrappers fold this operation. */
+/** Single causal transition; all replay and wrappers fold this operation.
+ * @since 1.16
+ * @internal
+ * @example
+ * ```ts
+ * declare const bar: Parameters<typeof advance>[1];
+ * declare const options: Parameters<typeof advance>[2];
+ * const next = advance(emptyState(), bar, options);
+ * ```
+ */
 export function advance(
     state: SupportResistanceState,
     bar: SupportResistanceBar,
@@ -250,6 +293,15 @@ export function advance(
 function distance(zone: SupportResistanceZone, close: number): number {
     return close < zone.lower ? zone.lower - close : close > zone.upper ? close - zone.upper : 0;
 }
+/** Project active geometry by distance, strength, lower bound and generation without mutating state.
+ * @since 1.16
+ * @internal
+ * @example
+ * ```ts
+ * declare const options: Parameters<typeof frameOf>[1];
+ * const frame = frameOf(emptyState(), options);
+ * ```
+ */
 export function frameOf(
     state: SupportResistanceState,
     options: NormalizedSupportResistanceOptions,

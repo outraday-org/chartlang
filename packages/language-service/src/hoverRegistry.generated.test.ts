@@ -5,9 +5,46 @@ import { describe, expect, it } from "vitest";
 
 import { HOVER_REGISTRY } from "./hoverRegistry.generated.js";
 
+const SUPPORT_RESISTANCE_HOVER_SYMBOLS = [
+    "ta.supportResistanceZones",
+    "NormalizedSupportResistanceOptions",
+    "SUPPORT_RESISTANCE_DEFAULTS",
+    "SUPPORT_RESISTANCE_LIMITS",
+    "SUPPORT_RESISTANCE_SELECTOR_FIELDS",
+    "SUPPORT_RESISTANCE_SELECTOR_KEYS",
+    "SupportResistanceBar",
+    "SupportResistanceCandidate",
+    "SupportResistanceClustering",
+    "SupportResistanceCorrectionOutcome",
+    "SupportResistanceEngine",
+    "SupportResistanceFrame",
+    "SupportResistanceOptions",
+    "SupportResistancePushOutcome",
+    "SupportResistanceReadiness",
+    "SupportResistanceResult",
+    "SupportResistanceSelector",
+    "SupportResistanceSelectorKey",
+    "SupportResistanceSettings",
+    "SupportResistanceSnapshot",
+    "SupportResistanceState",
+    "SupportResistanceTerminalEvent",
+    "SupportResistanceTouch",
+    "SupportResistanceZone",
+] as const;
+
 describe("HOVER_REGISTRY", () => {
     it("contains the apiVersion 1 language-service symbol set", () => {
-        expect(Object.keys(HOVER_REGISTRY)).toHaveLength(609);
+        expect(Object.keys(HOVER_REGISTRY)).toHaveLength(
+            609 + SUPPORT_RESISTANCE_HOVER_SYMBOLS.length,
+        );
+        for (const name of SUPPORT_RESISTANCE_HOVER_SYMBOLS) {
+            expect(HOVER_REGISTRY[name]).toMatchObject({ fqn: name, stability: "stable" });
+        }
+        expect(HOVER_REGISTRY["ta.supportResistanceZones"]).toMatchObject({
+            fqn: "ta.supportResistanceZones",
+            kind: "function",
+            stability: "stable",
+        });
     });
 
     it("contains the order.* namespace, its four members, and its four types (1.12)", () => {

@@ -184,6 +184,12 @@ const ORDER_NAMESPACE_ADDITIONS: ReadonlyArray<Readonly<{ name: string; slot: bo
         { name: "order.position", slot: false },
     ] as const);
 
+const SUPPORT_RESISTANCE_TA_ADDITIONS = ["supportResistanceZones"] as const;
+const SUPPORT_RESISTANCE_STATEFUL_ADDITIONS = SUPPORT_RESISTANCE_TA_ADDITIONS.map((name) => ({
+    name: `ta.${name}`,
+    slot: true,
+}));
+
 const PHASE_2_TA_CARDINALITY = PHASE_1_INDICATORS.length + PHASE_2_INDICATORS.length;
 const PHASE_4_STATEFUL_CARDINALITY = 163;
 
@@ -207,6 +213,7 @@ describe("Phase 2 surface", () => {
             ...HIGHEST_LOWEST_BARS_TA_ADDITIONS,
             ...CROSS_CUM_TA_ADDITIONS,
             ...RISING_FALLING_TA_ADDITIONS,
+            ...SUPPORT_RESISTANCE_TA_ADDITIONS,
         ]) {
             expect(TA_REGISTRY).toHaveProperty(id);
         }
@@ -215,7 +222,8 @@ describe("Phase 2 surface", () => {
                 PHASE_5_TA_ADDITIONS.length +
                 HIGHEST_LOWEST_BARS_TA_ADDITIONS.length +
                 CROSS_CUM_TA_ADDITIONS.length +
-                RISING_FALLING_TA_ADDITIONS.length,
+                RISING_FALLING_TA_ADDITIONS.length +
+                SUPPORT_RESISTANCE_TA_ADDITIONS.length,
         );
     });
 
@@ -236,7 +244,8 @@ describe("Phase 2 surface", () => {
                 RISING_FALLING_STATEFUL_ADDITIONS.length +
                 CALENDAR_SESSION_STATEFUL_ADDITIONS.length +
                 TIME_NOW_STATEFUL_ADDITIONS.length +
-                ORDER_NAMESPACE_ADDITIONS.length,
+                ORDER_NAMESPACE_ADDITIONS.length +
+                SUPPORT_RESISTANCE_STATEFUL_ADDITIONS.length,
         );
         for (const expected of [
             ...PHASE_5_STATEFUL_ADDITIONS,
@@ -254,6 +263,7 @@ describe("Phase 2 surface", () => {
             ...CALENDAR_SESSION_STATEFUL_ADDITIONS,
             ...TIME_NOW_STATEFUL_ADDITIONS,
             ...ORDER_NAMESPACE_ADDITIONS,
+            ...SUPPORT_RESISTANCE_STATEFUL_ADDITIONS,
         ]) {
             expect(STATEFUL_PRIMITIVES).toContainEqual(expected);
         }
@@ -292,6 +302,7 @@ describe("Phase 2 surface", () => {
             ...HIGHEST_LOWEST_BARS_TA_ADDITIONS,
             ...CROSS_CUM_TA_ADDITIONS,
             ...RISING_FALLING_TA_ADDITIONS,
+            ...SUPPORT_RESISTANCE_TA_ADDITIONS,
         ]);
         const extras = Object.keys(TA_REGISTRY).filter((k) => !known.has(k));
         expect(extras).toEqual([]);

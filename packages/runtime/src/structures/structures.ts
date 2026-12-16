@@ -151,7 +151,14 @@ function engineFrom(snapshot: SupportResistanceSnapshot): SupportResistanceEngin
         },
     });
 }
-/** Cold replay starts a new identity/ATR history; it is never exact correction continuation. */
+/** Cold replay starts a new identity/ATR history; it is never exact correction continuation.
+ * @since 1.16
+ * @example
+ * ```ts
+ * const engine = createSupportResistanceEngine();
+ * const emptyFrame = engine.frame();
+ * ```
+ */
 export function createSupportResistanceEngine(
     options?: SupportResistanceOptions,
 ): SupportResistanceEngine {
@@ -162,7 +169,14 @@ export function createSupportResistanceEngine(
         suffix: [],
     });
 }
-/** Restore validates every budget before constructing replay state. */
+/** Restore validates every budget before constructing replay state.
+ * @since 1.16
+ * @example
+ * ```ts
+ * const engine = createSupportResistanceEngine();
+ * const resumed = restoreSupportResistanceEngine(JSON.parse(JSON.stringify(engine.snapshot())));
+ * ```
+ */
 export function restoreSupportResistanceEngine(
     snapshot: unknown,
     options?: SupportResistanceOptions,
@@ -171,7 +185,14 @@ export function restoreSupportResistanceEngine(
         options === undefined ? undefined : normalizeSupportResistanceOptions(options);
     return engineFrom(readSnapshot(snapshot, expected));
 }
-/** Bounded output is caller-owned; this convenience folds exactly the public push. */
+/** Bounded output is caller-owned; this convenience folds exactly the public push.
+ * @since 1.16
+ * @example
+ * ```ts
+ * const replay = replaySupportResistance([]);
+ * const emptyFrame = replay.engine.frame();
+ * ```
+ */
 export function replaySupportResistance(
     bars: readonly SupportResistanceBar[],
     options?: SupportResistanceOptions,

@@ -9,12 +9,26 @@ import type {
     SupportResistanceOptions,
 } from "@invinite-org/chartlang-core";
 
+/** Closed refusal vocabulary for invalid options or malformed/incompatible snapshots.
+ * @since 1.16
+ * @example
+ * ```ts
+ * const code: SupportResistanceErrorCode = "snapshot-malformed";
+ * ```
+ */
 export type SupportResistanceErrorCode =
     | "invalid-options"
     | "snapshot-malformed"
     | "snapshot-oversized"
     | "snapshot-version"
     | "snapshot-options";
+/** Named option/snapshot refusal from the context-free engine.
+ * @since 1.16
+ * @example
+ * ```ts
+ * const refusal = new SupportResistanceError("snapshot-malformed");
+ * ```
+ */
 export class SupportResistanceError extends Error {
     constructor(readonly code: SupportResistanceErrorCode) {
         super(code);
@@ -30,6 +44,14 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
         Object.getPrototypeOf(value) === Object.prototype
     );
 }
+/** Read a plain own-data record without invoking foreign accessors.
+ * @since 1.16
+ * @internal
+ * @example
+ * ```ts
+ * const record = recordOf({ lookback: 252 });
+ * ```
+ */
 export function recordOf(value: unknown): Record<string, unknown> | null {
     return isPlainRecord(value) ? value : null;
 }
@@ -42,12 +64,26 @@ function numberIn(value: unknown, min: number, max: number, integer: boolean): v
         (!integer || Number.isInteger(value))
     );
 }
-/** One validator for creation, batch and restore. Reject foreign mode fields. */
+/** One validator for creation, batch and restore. Reject foreign mode fields.
+ * @since 1.16
+ * @example
+ * ```ts
+ * const options = normalizeSupportResistanceOptions({ mode: "percent", tolerancePercent: 0.5 });
+ * ```
+ */
 export function normalizeSupportResistanceOptions(
     input?: SupportResistanceOptions,
 ): NormalizedSupportResistanceOptions {
     return readOptions(input === undefined ? {} : input);
 }
+/** Validate unknown formation settings and refuse incompatible mode fields.
+ * @since 1.16
+ * @internal
+ * @example
+ * ```ts
+ * const options = readOptions({ mode: "atr", toleranceAtr: 1 });
+ * ```
+ */
 export function readOptions(input: unknown): NormalizedSupportResistanceOptions {
     const bag = recordOf(input);
     if (bag === null) throw new SupportResistanceError("invalid-options");

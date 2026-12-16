@@ -3,7 +3,15 @@
 
 import type { Series } from "../types.js";
 
-/** Timestamp is epoch milliseconds, an integer in [0, Number.MAX_SAFE_INTEGER]. */
+/** Timestamp is epoch milliseconds, an integer in [0, Number.MAX_SAFE_INTEGER].
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * const bar: SupportResistanceBar = { time: 0, open: 100, high: 101, low: 99, close: 100, closed: true };
+ * ```
+ */
 export interface SupportResistanceBar {
     readonly time: number;
     readonly open: number;
@@ -19,6 +27,15 @@ const frozenBounds = <Minimum extends number, Maximum extends number>(
     maximum: Maximum,
 ) => Object.freeze([minimum, maximum] as const);
 
+/** Inclusive option ranges and bounded state budgets shared by the engine and hosts.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * const maximumZones = SUPPORT_RESISTANCE_LIMITS.maxZones[1]; // 8
+ * ```
+ */
 export const SUPPORT_RESISTANCE_LIMITS = Object.freeze({
     lookback: frozenBounds(16, 4096),
     pivot: frozenBounds(1, 64),
@@ -44,6 +61,15 @@ export const SUPPORT_RESISTANCE_LIMITS = Object.freeze({
     maxPrice: 1e100,
 } as const);
 
+/** Frozen default formation, clustering and lifecycle settings.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * const defaultLookback = SUPPORT_RESISTANCE_DEFAULTS.lookback; // 252 closed bars
+ * ```
+ */
 export const SUPPORT_RESISTANCE_DEFAULTS = Object.freeze({
     lookback: 252,
     leftBars: 5,
@@ -60,6 +86,15 @@ export const SUPPORT_RESISTANCE_DEFAULTS = Object.freeze({
     toleranceAtr: 1,
 } as const);
 
+/** Resolved numeric settings; counts are bars and widths use formation ATR.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * const settings: SupportResistanceSettings = SUPPORT_RESISTANCE_DEFAULTS;
+ * ```
+ */
 export interface SupportResistanceSettings {
     readonly lookback: number;
     readonly leftBars: number;
@@ -73,22 +108,68 @@ export interface SupportResistanceSettings {
     readonly breakBufferAtr: number;
     readonly correctionBars: number;
 }
+/** Mode-discriminated clustering tolerance; percent values are percentages, not fractions.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * const clustering: SupportResistanceClustering = { mode: "percent", tolerancePercent: 0.5 };
+ * ```
+ */
 export type SupportResistanceClustering =
     | { readonly mode: "atr"; readonly toleranceAtr: number }
     | { readonly mode: "percent"; readonly tolerancePercent: number };
+/** Optional caller settings with mutually exclusive ATR or percentage clustering.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * const options: SupportResistanceOptions = { mode: "atr", maxZones: 8, toleranceAtr: 1 };
+ * ```
+ */
 export type SupportResistanceOptions = Partial<SupportResistanceSettings> &
     (
         | { readonly mode?: "atr"; readonly toleranceAtr?: number }
         | { readonly mode: "percent"; readonly tolerancePercent?: number }
     );
+/** Complete validated settings and the selected mode tolerance.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * const options: NormalizedSupportResistanceOptions = SUPPORT_RESISTANCE_DEFAULTS;
+ * ```
+ */
 export type NormalizedSupportResistanceOptions = SupportResistanceSettings &
     SupportResistanceClustering;
 
+/** An independent confirmed pivot anchor; its index and timestamp address the original bar.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * const touch: SupportResistanceTouch = { index: 3, time: 180000, price: 90 };
+ * ```
+ */
 export interface SupportResistanceTouch {
     readonly index: number;
     readonly time: number;
     readonly price: number;
 }
+/** Frozen confirmed bounds with stable identity, formation ATR and independent touch evidence.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * declare const zone: SupportResistanceZone;
+ * const band = [zone.lower, zone.upper];
+ * ```
+ */
 export interface SupportResistanceZone {
     readonly id: string;
     readonly generation: number;
@@ -106,6 +187,16 @@ export interface SupportResistanceZone {
     /** Count + min(anchor span / lookback, 1); not a probability. */
     readonly strength: number;
 }
+/** One buffered break at a committed close; retirement is not emitted again on later bars.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * declare const event: SupportResistanceTerminalEvent;
+ * const retiredIdentity = event.zone.id;
+ * ```
+ */
 export interface SupportResistanceTerminalEvent {
     readonly kind: "break";
     readonly time: number;
@@ -113,7 +204,26 @@ export interface SupportResistanceTerminalEvent {
     readonly close: number;
     readonly zone: SupportResistanceZone;
 }
+/** Distinguishes missing warmup, valid zero ATR and a ready frame that may contain no zones.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * const readiness: SupportResistanceReadiness = "ready";
+ * ```
+ */
 export type SupportResistanceReadiness = "insufficient-history" | "zero-atr" | "ready";
+/** Confirmed geometry and break events for one close; this object is not a historical series.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * declare const frame: SupportResistanceFrame;
+ * const currentSupport = frame.support;
+ * ```
+ */
 export interface SupportResistanceFrame {
     readonly status: SupportResistanceReadiness;
     readonly time: number | null;
@@ -125,6 +235,16 @@ export interface SupportResistanceFrame {
     /** Breaks from this committed bar only; never repeated on a later bar. */
     readonly events: readonly SupportResistanceTerminalEvent[];
 }
+/** Named admission result; only committed or duplicate outcomes carry a frame.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * declare const outcome: SupportResistancePushOutcome;
+ * if (outcome.kind === "committed") console.log(outcome.frame.index);
+ * ```
+ */
 export type SupportResistancePushOutcome =
     | { readonly kind: "committed" | "duplicate"; readonly frame: SupportResistanceFrame }
     | {
@@ -136,13 +256,32 @@ export type SupportResistancePushOutcome =
               | "reset-required"
               | "history-limit";
       };
+/** Bounded unconfirmed cluster with immutable seed ATR and retained independent anchors.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * declare const candidate: SupportResistanceCandidate;
+ * const seedAtr = candidate.seedAtr;
+ * ```
+ */
 export interface SupportResistanceCandidate {
     readonly serial: number;
     readonly side: "support" | "resistance";
     readonly seedAtr: number;
     readonly evidence: readonly SupportResistanceTouch[];
 }
-/** JSON-clean checkpoint; null encodes ATR warmup, never NaN. */
+/** JSON-clean checkpoint; null encodes ATR warmup, never NaN.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * declare const state: SupportResistanceState;
+ * const nextGeneration = state.generation + 1;
+ * ```
+ */
 export interface SupportResistanceState {
     readonly index: number;
     readonly startTime: number | null;
@@ -155,6 +294,16 @@ export interface SupportResistanceState {
     readonly active: readonly SupportResistanceZone[];
     readonly events: readonly SupportResistanceTerminalEvent[];
 }
+/** Version-one engine envelope holding validated options, a preceding checkpoint and replay suffix.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * declare const snapshot: SupportResistanceSnapshot;
+ * const wire = JSON.stringify(snapshot);
+ * ```
+ */
 export interface SupportResistanceSnapshot {
     readonly version: 1;
     readonly options: NormalizedSupportResistanceOptions;
@@ -162,6 +311,16 @@ export interface SupportResistanceSnapshot {
     readonly checkpoint: SupportResistanceState;
     readonly suffix: readonly SupportResistanceBar[];
 }
+/** Correction either replays from the retained checkpoint or returns a named no-change/reset outcome.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * declare const outcome: SupportResistanceCorrectionOutcome;
+ * if (outcome.kind === "corrected") console.log(outcome.frames.length);
+ * ```
+ */
 export type SupportResistanceCorrectionOutcome =
     | {
           readonly kind: "corrected";
@@ -169,6 +328,16 @@ export type SupportResistanceCorrectionOutcome =
           readonly frame: SupportResistanceFrame;
       }
     | { readonly kind: "duplicate" | "reset-required" | "invalid-input" | "forming" | "not-found" };
+/** Context-free close-only engine; push, snapshot and correction share one causal transition.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * declare const engine: SupportResistanceEngine;
+ * const current = engine.frame();
+ * ```
+ */
 export interface SupportResistanceEngine {
     readonly options: NormalizedSupportResistanceOptions;
     push(bar: SupportResistanceBar): SupportResistancePushOutcome;
@@ -179,6 +348,15 @@ export interface SupportResistanceEngine {
 
 /** A selector is historical data, not a snapshot of today's geometry.
  * `active` and `terminal` are 0/1 series; absent prices/generation are NaN.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * declare const selector: SupportResistanceSelector;
+ * const lower = selector.lower;
+ * const priorKnownLower = lower[1];
+ * ```
  */
 export interface SupportResistanceSelector {
     readonly lower: Series<number>;
@@ -187,6 +365,15 @@ export interface SupportResistanceSelector {
     readonly active: Series<number>;
     readonly terminal: Series<number>;
 }
+/** Canonical historical channel fields for a selector slot.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * const fields = [...SUPPORT_RESISTANCE_SELECTOR_FIELDS];
+ * ```
+ */
 export const SUPPORT_RESISTANCE_SELECTOR_FIELDS = Object.freeze([
     "lower",
     "upper",
@@ -194,6 +381,15 @@ export const SUPPORT_RESISTANCE_SELECTOR_FIELDS = Object.freeze([
     "active",
     "terminal",
 ] as const);
+/** Sixteen statically addressable ranks; at most eight selector identities are nonempty at a close.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * const firstSupport = SUPPORT_RESISTANCE_SELECTOR_KEYS[0]; // support1
+ * ```
+ */
 export const SUPPORT_RESISTANCE_SELECTOR_KEYS = Object.freeze([
     "support1",
     "support2",
@@ -212,7 +408,27 @@ export const SUPPORT_RESISTANCE_SELECTOR_KEYS = Object.freeze([
     "resistance7",
     "resistance8",
 ] as const);
+/** A statically named support or resistance selector rank.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * const key: SupportResistanceSelectorKey = "support1";
+ * ```
+ */
 export type SupportResistanceSelectorKey = (typeof SUPPORT_RESISTANCE_SELECTOR_KEYS)[number];
+/** Current confirmed geometry plus history-readable selector channels.
+ * @since 1.16
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * declare const result: SupportResistanceResult;
+ * const lower = result.support1.lower;
+ * const prior = lower[1];
+ * ```
+ */
 export type SupportResistanceResult = Readonly<
     Record<SupportResistanceSelectorKey, SupportResistanceSelector>
 > & {

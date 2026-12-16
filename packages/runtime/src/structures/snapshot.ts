@@ -14,6 +14,14 @@ import type {
 import { recordOf, readOptions, SupportResistanceError } from "./options.js";
 import { strengthOf } from "./transition.js";
 
+/** Recursively freeze detached public snapshots rather than engine-owned mutable state.
+ * @since 1.16
+ * @internal
+ * @example
+ * ```ts
+ * const snapshot = freezePublic({ zones: [] });
+ * ```
+ */
 export function freezePublic<T>(value: T): T {
     if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
         for (const child of Object.values(value)) freezePublic(child);
@@ -46,6 +54,14 @@ function array(value: unknown, max: number): readonly unknown[] {
 const price = (value: unknown): number => number(value, Number.MIN_VALUE, LIMITS.maxPrice);
 const time = (value: unknown): number => number(value, 0, Number.MAX_SAFE_INTEGER, true);
 const cursor = (value: unknown): number => number(value, 0, LIMITS.maxBars - 1, true);
+/** Parse and validate closed-bar input shape, positive OHLC and bounded epoch time.
+ * @since 1.16
+ * @internal
+ * @example
+ * ```ts
+ * const bar = readBar({ time: 0, open: 100, high: 101, low: 99, close: 100, closed: true });
+ * ```
+ */
 export function readBar(value: unknown): SupportResistanceBar {
     const bag = object(value);
     if (typeof bag.closed !== "boolean") return malformed();
@@ -323,6 +339,15 @@ function preflight(value: unknown): void {
     }
     visit(value, 0);
 }
+/** Bound hostile payload shape before parsing options, checkpoint and retained suffix.
+ * @since 1.16
+ * @internal
+ * @example
+ * ```ts
+ * declare const payload: unknown;
+ * const snapshot = readSnapshot(payload, undefined);
+ * ```
+ */
 export function readSnapshot(
     value: unknown,
     expected: NormalizedSupportResistanceOptions | undefined,

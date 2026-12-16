@@ -3,6 +3,11 @@
 
 /** Frozen V1 rules, shared by adapters rather than chosen per consumer.
  * Replaces product aggregate-line ranks and Lab latest-ATR batch reclustering.
+ * @since 1.16
+ * @example
+ * ```ts
+ * const pivotRule = SUPPORT_RESISTANCE_DECISIONS.pivot;
+ * ```
  */
 export const SUPPORT_RESISTANCE_DECISIONS = Object.freeze({
     pivot: "strict left, non-strict right; high processed before low",

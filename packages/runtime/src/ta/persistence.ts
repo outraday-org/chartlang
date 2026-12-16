@@ -341,6 +341,17 @@ export function restoreTaSlots(
     for (const [key, slot] of staged) stream.taSlots.set(key, slot);
 }
 
+/** Validate required zone payloads before any runner cursor, stream or TA state mutation.
+ * @since 1.16
+ * @formula Validate required zone payloads before any runner cursor, stream or TA state mutation.
+ * @stable
+ * @internal
+ * @example
+ * ```ts
+ * const stage: typeof stageTaSlots = stageTaSlots;
+ * void stage;
+ * ```
+ */
 export function stageTaSlots(
     slots: Readonly<Record<string, unknown>>,
     capacity?: number,

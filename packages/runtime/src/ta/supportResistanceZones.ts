@@ -21,13 +21,66 @@ import {
     normalizeSupportResistanceOptions,
 } from "../structures/structures.js";
 
+/** Canonical scalar ring fields used by every selector payload.
+ * @since 1.16
+ * @formula Canonical scalar ring fields used by every selector payload.
+ * @stable
+ * @internal
+ * @example
+ * ```ts
+ * const fields = [...SELECTOR_FIELDS];
+ * ```
+ */
 export const SELECTOR_FIELDS = SUPPORT_RESISTANCE_SELECTOR_FIELDS;
+/** One field name in a historical selector ring set.
+ * @since 1.16
+ * @formula One field name in a historical selector ring set.
+ * @stable
+ * @internal
+ * @example
+ * ```ts
+ * const field: SelectorField = "generation";
+ * ```
+ */
 export type SelectorField = (typeof SELECTOR_FIELDS)[number];
+/** The five bounded scalar histories for one selector slot.
+ * @since 1.16
+ * @formula The five bounded scalar histories for one selector slot.
+ * @stable
+ * @internal
+ * @example
+ * ```ts
+ * declare const buffers: SelectorBuffers;
+ * const previousLower = buffers.lower.at(1);
+ * ```
+ */
 export type SelectorBuffers = Readonly<Record<SelectorField, Float64RingBuffer>>;
+/** A zone identity reserved at one selector rank, optionally for its terminal close.
+ * @since 1.16
+ * @formula A zone identity reserved at one selector rank, optionally for its terminal close.
+ * @stable
+ * @internal
+ * @example
+ * ```ts
+ * declare const assignment: SelectorAssignment;
+ * const terminal = assignment.terminal;
+ * ```
+ */
 export type SelectorAssignment = {
     readonly zone: SupportResistanceZone;
     readonly terminal: boolean;
 };
+/** Complete per-callsite engine, historical selector buffers and lazy cached views.
+ * @since 1.16
+ * @formula Complete per-callsite engine, historical selector buffers and lazy cached views.
+ * @stable
+ * @internal
+ * @example
+ * ```ts
+ * declare const slot: SupportResistanceSlot;
+ * const current = slot.engine.frame();
+ * ```
+ */
 export type SupportResistanceSlot = {
     readonly kind: "ta.supportResistanceZones";
     readonly engine: SupportResistanceEngine;
@@ -59,7 +112,17 @@ function selectorView(buffers: SelectorBuffers): SupportResistanceSelector {
     });
 }
 
-/** Build selector buffers and cached proxies separately from JSON serialization. */
+/** Build selector buffers and cached proxies separately from JSON serialization.
+ * @since 1.16
+ * @formula Allocate independent selector rings and lazy views for one engine callsite.
+ * @stable
+ * @internal
+ * @example
+ * ```ts
+ * declare const engine: Parameters<typeof createSupportResistanceSlot>[0];
+ * const slot = createSupportResistanceSlot(engine, 128);
+ * ```
+ */
 export function createSupportResistanceSlot(
     engine: SupportResistanceEngine,
     capacity: number,
@@ -146,7 +209,17 @@ export function createSupportResistanceSlot(
     return slot;
 }
 
-/** One ranking/reservation projection for live steps and snapshot validation. */
+/** One ranking/reservation projection for live steps and snapshot validation.
+ * @since 1.16
+ * @formula Use one ranking/reservation projection for both live closes and snapshot validation.
+ * @stable
+ * @internal
+ * @example
+ * ```ts
+ * const select: typeof selectSupportResistanceAssignments = selectSupportResistanceAssignments;
+ * void select;
+ * ```
+ */
 export function selectSupportResistanceAssignments(
     frame: SupportResistanceFrame,
     previousActive: ReadonlyMap<SupportResistanceSelectorKey, number>,
@@ -170,7 +243,17 @@ export function selectSupportResistanceAssignments(
     return assignments;
 }
 
-/** Reserve only previously visible identities that broke NOW, before active ranking. */
+/** Reserve only previously visible identities that broke NOW, before active ranking.
+ * @since 1.16
+ * @formula Reserve prior visible terminal identities before active ranks and record every channel close.
+ * @stable
+ * @internal
+ * @example
+ * ```ts
+ * declare const slot: Parameters<typeof assignSupportResistanceSelectors>[0];
+ * assignSupportResistanceSelectors(slot, slot.engine.frame());
+ * ```
+ */
 export function assignSupportResistanceSelectors(
     slot: SupportResistanceSlot,
     frame: SupportResistanceFrame = slot.engine.frame(),
@@ -272,8 +355,12 @@ function isZoneSlot(value: unknown): value is SupportResistanceSlot {
  * @param opts Validated formation/lifecycle options; changing them resets the slot.
  * @returns Confirmed frame and sixteen statically named selector records.
  * @example
- *     // const sr = ta.supportResistanceZones({ maxZones: 6 });
- *     // const lower = sr.support1.lower; const previous = lower[1];
+ * ```ts
+ * // Inside a compiled indicator compute callback:
+ * const sr = ta.supportResistanceZones({ maxZones: 6 });
+ * const lower = sr.support1.lower;
+ * const previous = lower[1];
+ * ```
  */
 export function supportResistanceZones(
     slotId: string,
