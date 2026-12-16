@@ -5,6 +5,22 @@ import type { ExampleMeta } from "../catalogue";
 
 const entries: ReadonlyArray<ExampleMeta> = [
     {
+        id: "support-resistance-zones",
+        label: "Support & Resistance Zones",
+        description:
+            "Automatic causal zones from confirmed pivots, with tunable formation inputs, eight bounded rectangles and explicit absent-handle removal. Historical touches are evidence, not earlier availability.",
+        category: "ta-pivots-utility",
+        primitives: ["ta.supportResistanceZones", "draw.rectangle", "draw.text"],
+    },
+    {
+        id: "support-resistance-zone-alert",
+        label: "S/R Zone Entry and Boundary Break",
+        description:
+            "Close-only live support1 band entry and boundary crossing, guarded by prior known bounds and the same historical generation; birth, replacement and disappearance are not transitions.",
+        category: "ta-pivots-utility",
+        primitives: ["ta.supportResistanceZones"],
+    },
+    {
         id: "standard-pivots",
         label: "Standard Pivots",
         description:

@@ -1,7 +1,14 @@
 // Copyright (c) 2026 Invinite. Licensed under the MIT License.
 // See the LICENSE file in the repo root for full license text.
 
+import {
+    SUPPORT_RESISTANCE_LIMITS,
+    SUPPORT_RESISTANCE_SELECTOR_KEYS,
+    SUPPORT_RESISTANCE_SELECTOR_FIELDS,
+} from "@invinite-org/chartlang-core";
 import type { JsonValue, StateSnapshot, StreamSnapshot } from "@invinite-org/chartlang-core";
+
+import { readSnapshot as readZoneEngineSnapshot } from "./structures/snapshot.js";
 
 const bufferKeys = ["time", "open", "high", "low", "close", "volume"] as const;
 
@@ -46,7 +53,92 @@ function isStreamSnapshot(value: unknown): value is StreamSnapshot {
 }
 
 function isSlotsRecord(value: unknown): boolean {
-    return isRecord(value) && Object.values(value).every((entry) => isJsonValue(entry));
+    return (
+        isRecord(value) &&
+        Object.values(value).every((entry) => {
+            // Bound the new slot's shape before the generic JSON walker can traverse
+            // attacker-sized histories. Semantic validation/allocation is staged by restore.
+            if (isRecord(entry) && entry.kind === "ta.supportResistanceZones") {
+                const fields = [
+                    "kind",
+                    "version",
+                    "engine",
+                    "lastTime",
+                    "stream",
+                    "assignments",
+                    "channels",
+                ];
+                if (Object.keys(entry).some((key) => !fields.includes(key))) return false;
+                if (
+                    typeof entry.version !== "number" ||
+                    !(
+                        entry.lastTime === null ||
+                        (typeof entry.lastTime === "number" && Number.isSafeInteger(entry.lastTime))
+                    )
+                )
+                    return false;
+                if (
+                    !Array.isArray(entry.assignments) ||
+                    entry.assignments.length > SUPPORT_RESISTANCE_LIMITS.maxZones[1]
+                )
+                    return false;
+                if (
+                    !entry.assignments.every(
+                        (assignment: unknown) =>
+                            isRecord(assignment) &&
+                            Object.keys(assignment).length === 3 &&
+                            typeof assignment.key === "string" &&
+                            typeof assignment.generation === "number" &&
+                            typeof assignment.terminal === "boolean",
+                    )
+                )
+                    return false;
+                if (
+                    !isRecord(entry.stream) ||
+                    Object.keys(entry.stream).length !== 2 ||
+                    ![entry.stream.symbol, entry.stream.interval].every(
+                        (identity) =>
+                            identity === null ||
+                            (typeof identity === "string" &&
+                                identity.length <= SUPPORT_RESISTANCE_LIMITS.snapshotString),
+                    )
+                )
+                    return false;
+                try {
+                    readZoneEngineSnapshot(entry.engine, undefined);
+                } catch {
+                    return false;
+                }
+                if (
+                    !isRecord(entry.channels) ||
+                    Object.keys(entry.channels).length !== SUPPORT_RESISTANCE_SELECTOR_KEYS.length
+                )
+                    return false;
+                for (const channel of Object.values(entry.channels)) {
+                    if (
+                        !isRecord(channel) ||
+                        Object.keys(channel).length !== SUPPORT_RESISTANCE_SELECTOR_FIELDS.length
+                    )
+                        return false;
+                    for (const buffer of Object.values(channel)) {
+                        if (
+                            !isRecord(buffer) ||
+                            Object.keys(buffer).length !== 3 ||
+                            typeof buffer.headIndex !== "number" ||
+                            typeof buffer.filled !== "number" ||
+                            !Array.isArray(buffer.values) ||
+                            buffer.values.length > SUPPORT_RESISTANCE_LIMITS.selectorHistory ||
+                            !buffer.values.every(
+                                (cell: unknown) => cell === null || typeof cell === "number",
+                            )
+                        )
+                            return false;
+                    }
+                }
+            }
+            return isJsonValue(entry);
+        })
+    );
 }
 
 // A per-runner nominal `order.*` position: finite signed `size`, an average of

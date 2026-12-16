@@ -4,6 +4,21 @@
 
 ## Invariants
 
+- **Literal `maxDrawings` budgets survive compiler manifest rebinding.** The
+  structural extractor reads all five nonnegative integer bucket counts and
+  `buildManifest` freezes/forwards them; otherwise an authored eight-box budget
+  disappears before the runtime sees it.
+
+- **Zone series sizing follows the actual Series type**, including direct
+  nested fields, field aliases and static/nested/rest renamed destructuring.
+  Nonexistent keys and dynamic string selection fail the embedded type check;
+  genuine dynamic history indices use the existing fallback. Zone warmup is
+  conservative `max(lookback, minSpan) + leftBars + rightBars + atrLength`,
+  using input maxima (unknown option objects use contract maxima). Main-clock
+  callsites are pinned as `seriesCapacities["sr:<callsiteId>"] = 1` so imports
+  cannot silently omit required zone state. Secondary folds are deliberately
+  excluded: their private state still requires bounded replay after restart.
+
 - **`compile`/`bundleModule` resolve `@invinite-org/chartlang-core` from
   disk by default; `inMemoryModules` overrides that.** The esbuild
   `bundle: true` step pins `resolveDir` to the compiler package dir and
@@ -253,8 +268,8 @@
   induction var / `const` numeric binding) folds into `maxLookback` with no
   diagnostic; a genuinely-dynamic index trips `dynamic-series-index` +
   `dynamicFallback = 5000`. This is analysis-only — no index-resolution logic
-  is re-implemented, and aliases (`const t = s; t[2]`) are not tracked (same
-  limitation as the `ta.*` arm). The slot-id injection for `state.series`
+  is re-implemented. Typed aliases (`const t = s; t[2]`) are also recognised
+  by the Series-type branch shared with structured zone channels. The slot-id injection for `state.series`
   needs no change (Task 1 registered it `{ slot: true }`).
 - **`state.array` / `state.map` capacity must resolve to a bounded
   positive-integer literal.** `runStateArrayCapacity`

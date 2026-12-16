@@ -125,6 +125,7 @@ ta.chandeKrollStop({ length: 10, multiplier: 1, smoothingLength: 9 });
 ta.williamsFractal({ length: 2 });
 ta.zigZag({ deviation: 5, depth: 10 });
 ta.pivotsHighLow({ leftLength: 4, rightLength: 4 });
+ta.supportResistanceZones({});
 ta.pivotsStandard();
 ta.volatilityStop({ length: 20, multiplier: 2 });
 ta.ppo(close);

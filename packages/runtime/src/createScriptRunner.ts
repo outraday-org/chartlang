@@ -816,7 +816,17 @@ export function createScriptRunner(args: CreateScriptRunnerArgs): ScriptRunner {
             if (store === undefined) return;
             const snap = await store.load();
             if (snap === null) return;
-            if (!validateSnapshot(snap)) return;
+            if (!validateSnapshot(snap)) {
+                pushDiagnostic(state.emissions, {
+                    kind: "diagnostic",
+                    severity: "warning",
+                    code: "state-snapshot-malformed",
+                    message: "state snapshot failed validation",
+                    slotId: null,
+                    bar: state.barIndex,
+                });
+                return;
+            }
             if (snap.lastBarTime >= currentMainBarTime) {
                 pushDiagnostic(state.emissions, {
                     kind: "diagnostic",
@@ -840,7 +850,20 @@ export function createScriptRunner(args: CreateScriptRunnerArgs): ScriptRunner {
                 }
                 return;
             }
-            restoreStateSnapshot(state, snap);
+            try {
+                restoreStateSnapshot(state, snap);
+            } catch (error) {
+                if (!(error instanceof SnapshotError)) throw error;
+                pushDiagnostic(state.emissions, {
+                    kind: "diagnostic",
+                    severity: "warning",
+                    code: "state-snapshot-malformed",
+                    message: error.message,
+                    slotId: null,
+                    bar: state.barIndex,
+                });
+                return;
+            }
             state.runtimeContext.lastPersistTime = snap.savedAt;
             pushDiagnostic(state.emissions, {
                 kind: "diagnostic",

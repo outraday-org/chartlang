@@ -8,6 +8,19 @@
 
 ## Invariants
 
+- **`ta.supportResistanceZones` returns real selector series, not historical
+  geometry objects.** `support1`…`support8` and `resistance1`…`resistance8`
+  expose `lower`, `upper`, `generation`, `active`, `terminal`. Generation is the
+  engine identity token; absent prices/generation are NaN, validity is 0/1.
+  Current `frame.zones` and terminal-inclusive selector capacity are separate.
+
+- **S/R contracts live in `ta/support-resistance.ts`; executable detection stays
+  in runtime's context-free `./structures` subpath.** The core leaf owns the
+  option/resource bounds and JSON checkpoint/frame types; it imports no runtime.
+  An adapter explicitly supplies `closed`, epoch milliseconds and positive
+  OHLC (at most `SUPPORT_RESISTANCE_LIMITS.maxPrice`). Changing settings starts
+  a new replay; a snapshot may restore only its normalized settings.
+
 - **Primitive callables are sentinel holes, not implementations.** Every
   script-facing call (`ta.*`, `draw.*`, `request.*`, `plot`, `state.*`, …)
   throws `"<name> called outside an active script step"` when invoked

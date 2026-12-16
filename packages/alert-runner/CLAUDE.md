@@ -27,7 +27,8 @@ returns plot slot values, so a host can run script chains itself.
   state (exact scripts) or replays the journal (lossy ones). A failure there
   (abort, failed copy) throws but never fails the runner.
 - **Snapshot fidelity is decided per script, conservatively.** The runtime
-  snapshot carries only `ta.sma` / `ta.ema` / `ta.rsi` among the `ta.*` slots
+  snapshot carries `ta.sma` / `ta.ema` / `ta.rsi` and
+  `ta.supportResistanceZones` among the `ta.*` slots
   (`runtime/src/ta/persistence.ts`); everything else is re-initialised on
   import. `fidelity.ts` scans the compiler-injected callsite ids
   (`ns.name("path:line:col#n", …)`) against `STATEFUL_PRIMITIVES` and a

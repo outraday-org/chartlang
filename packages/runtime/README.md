@@ -56,6 +56,30 @@ await runner.onHistory(bars);
 const emissions = runner.drain();
 ```
 
+## Context-free support/resistance (unreleased)
+
+The public `@invinite-org/chartlang-runtime/structures` subpath exports
+`createSupportResistanceEngine`, `restoreSupportResistanceEngine`,
+`replaySupportResistance`, option normalization and the shared limits/defaults.
+It needs no compiler, active runtime context or host. Supply closed scalar OHLC
+bars with safe-integer epoch-millisecond `time`; inspect each named push outcome
+and `frame.status`. A ready empty side is not insufficient history.
+
+This is the same engine as `ta.supportResistanceZones`, not a second detector.
+See the generated [primitive contract](../../docs/primitives/ta/supportResistanceZones.md)
+for settings, confirmation timing and historical selector fields, and the
+[automatic drawing](../../docs/examples/support-resistance-zones.md) and
+[guarded alerts](../../docs/examples/support-resistance-zone-alert.md) examples.
+
+Save the engine’s checkpoint/suffix snapshot, not only its current bands. Restore
+preserves generation and terminal continuity; corrections outside the retained
+suffix require an explicit reset. Cold replay does not establish continuity.
+Hosted TA snapshots also retain selector histories and reservations, refusing
+missing/incompatible zone state before mutation. Draw-free primary-clock scripts
+can be exact; drawings and external/secondary folds remain lossy. Regenerate both
+host artifacts before testing an executable change; successful source tests do
+not certify a venue’s unchanged CPU/memory budget or a published package.
+
 ## Docs
 
 See [`docs/spec/semantics.md`](../../docs/spec/semantics.md).

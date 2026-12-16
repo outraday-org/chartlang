@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Invinite. Licensed under the MIT License.
 // See the LICENSE file in the repo root for full license text.
 
+import type { SupportResistanceOptions, SupportResistanceResult } from "./support-resistance.js";
 import type { PlotLineStyle, Series, Time } from "../types.js";
 
 /**
@@ -2432,6 +2433,16 @@ export type MacdResult = Readonly<{
  *     const e: Series<number> = ta.ema(close, 20);
  */
 export type TaNamespace = {
+    /** Causal close-only zones. Bounds freeze at confirmation; [n] reads prior known values.
+     * @formula Confirmed pivots clustered at formation ATR; frozen until break/expiry.
+     * @warmup max(lookback, minSpan) + leftBars + rightBars + atrLength
+     * @since unreleased
+     * @stable
+     * @example
+     *     const sr = ta.supportResistanceZones({ maxZones: 6 });
+     *     const lower = sr.support1.lower; // lower[1] is historical, NaN when absent
+     */
+    supportResistanceZones(opts?: SupportResistanceOptions): SupportResistanceResult;
     sma(source: TaSource, length: number, opts?: SmaOpts): Series<number>;
     ema(source: TaSource, length: number, opts?: EmaOpts): Series<number>;
     stdev(source: TaSource, length: number, opts?: StdevOpts): Series<number>;
@@ -2571,6 +2582,9 @@ export type TaNamespace = {
  * ```
  */
 export const ta: TaNamespace = /* @__PURE__ */ Object.freeze({
+    supportResistanceZones: () => {
+        throw new Error("ta.supportResistanceZones called outside compiled runtime");
+    },
     sma: () => {
         throw new Error("ta.sma called outside compiled runtime");
     },

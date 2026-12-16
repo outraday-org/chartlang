@@ -6,6 +6,16 @@ server-side and untrusted-script execution. It mirrors `host-worker`'s public
 
 ## Invariants
 
+- **Zone TA conformance is artifact-gated.** The zone integration cell explicitly
+  skips as BLOCKED while either dispatcher artifact lacks the primitive; it
+  never builds implicitly. Both draw-free and canonical eight-box/eight-label
+  resource cases run at default host limits, not with a raised step/heap budget
+  to manufacture parity. Input-extrema sweeps are not geometry saturation:
+  `saturatedZoneFixture` separately proves eight live boxes and eight live labels,
+  complete removal, new identities and snapshot continuation against Node geometry.
+  A completed case with slow-step warnings is OVERSHOOT,
+  not PASS; any interrupted case remains a failing test.
+
 - **Dispatcher source is evaluated once per QuickJS context.** The host reads
   `dist/dispatcher.js`, evaluates it during the first `load()`, then calls only
   `__chartlang_load(json)`, `__chartlang_push(json)`,

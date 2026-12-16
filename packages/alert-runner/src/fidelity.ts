@@ -39,16 +39,18 @@ export type SnapshotFidelityOpts = Readonly<{
 /**
  * Slot-bearing primitives whose state the runtime snapshot captures
  * (`packages/runtime/src/persistentStateStore.runtime.ts` +
- * `ta/persistence.ts`): the three persisted `ta.*` kinds, every `state.*`
+ * `ta/persistence.ts`): SMA/EMA/RSI and the zone slot, every `state.*`
  * slot, the stateless emitters, the `order.*` position and the data form of
  * `request.security` (its ring rides `streams`). Every other slot-bearing
  * primitive — any other `ta.*`, `draw.*`, `request.lowerTf` — is lossy.
- * `alertRunner.fidelity.test.ts` pins this set against a real snapshot.
+ * `fidelity.test.ts` and `supportResistanceZones.test.ts` pin this set against
+ * real snapshots; the zone's shipped-artifact cells remain explicitly gated.
  */
 const PERSISTED: ReadonlySet<string> = new Set([
     "ta.sma",
     "ta.ema",
     "ta.rsi",
+    "ta.supportResistanceZones",
     "plot",
     "hline",
     "bgcolor",

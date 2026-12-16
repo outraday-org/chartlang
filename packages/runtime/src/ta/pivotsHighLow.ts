@@ -23,6 +23,7 @@ import type { PivotsHighLowOpts, PivotsHighLowResult } from "@invinite-org/chart
 import { Float64RingBuffer } from "../ringBuffer.js";
 import { ACTIVE_RUNTIME_CONTEXT, type RuntimeContext } from "../runtimeContext.js";
 import { makeSeriesView } from "../seriesView.js";
+import { confirmedPivot } from "./lib/causal-kernels.js";
 
 const DEFAULT_LEFT = 4;
 const DEFAULT_RIGHT = 4;
@@ -78,7 +79,7 @@ function initSlot(capacity: number, leftLength: number, rightLength: number): Pi
  * `rightLength`). Returns `centreHigh` if the centre's high is
  * strictly greater than every left-side bar AND greater-or-equal to
  * every right-side bar (matches Pine `ta.pivothigh` tie-break —
- * equal-high plateaus resolve to the LATER bar). Returns NaN if any
+ * equal highs to the right do not disqualify the centre). Returns NaN if any
  * window entry is NaN or the strict/geq check fails. `headHigh` is
  * the substitute for age 0 (the most recent bar); tick replay
  * passes the tick's high there.
@@ -89,25 +90,13 @@ function scanUpPivot(
     leftLength: number,
     rightLength: number,
 ): number {
-    const centreAge = rightLength;
-    const centreHigh = highWindow.at(centreAge);
-    if (!Number.isFinite(centreHigh)) return Number.NaN;
-    // Right-side window: ages 0..rightLength-1. Strict-or-equal: any
-    // right-side bar with strictly greater high → not a pivot.
-    for (let k = 0; k < rightLength; k += 1) {
-        const v = k === 0 ? headHigh : highWindow.at(k);
-        if (!Number.isFinite(v)) return Number.NaN;
-        if (v > centreHigh) return Number.NaN;
-    }
-    // Left-side window: ages centreAge+1..centreAge+leftLength.
-    // Strict: any left-side bar with greater-or-equal high → not a
-    // pivot.
-    for (let k = centreAge + 1; k <= centreAge + leftLength; k += 1) {
-        const v = highWindow.at(k);
-        if (!Number.isFinite(v)) return Number.NaN;
-        if (v >= centreHigh) return Number.NaN;
-    }
-    return centreHigh;
+    // With no right window, preserve the slot's closed center on a tick.
+    return confirmedPivot(
+        (age) => (age === 0 && rightLength !== 0 ? headHigh : highWindow.at(age)),
+        leftLength,
+        rightLength,
+        "high",
+    );
 }
 
 /**
@@ -121,20 +110,12 @@ function scanDownPivot(
     leftLength: number,
     rightLength: number,
 ): number {
-    const centreAge = rightLength;
-    const centreLow = lowWindow.at(centreAge);
-    if (!Number.isFinite(centreLow)) return Number.NaN;
-    for (let k = 0; k < rightLength; k += 1) {
-        const v = k === 0 ? headLow : lowWindow.at(k);
-        if (!Number.isFinite(v)) return Number.NaN;
-        if (v < centreLow) return Number.NaN;
-    }
-    for (let k = centreAge + 1; k <= centreAge + leftLength; k += 1) {
-        const v = lowWindow.at(k);
-        if (!Number.isFinite(v)) return Number.NaN;
-        if (v <= centreLow) return Number.NaN;
-    }
-    return centreLow;
+    return confirmedPivot(
+        (age) => (age === 0 && rightLength !== 0 ? headLow : lowWindow.at(age)),
+        leftLength,
+        rightLength,
+        "low",
+    );
 }
 
 /**
@@ -144,7 +125,7 @@ function scanDownPivot(
  * strictly greater than every `bar.high` in the `leftLength`-bar
  * left window AND greater-or-equal to every `bar.high` in the
  * `rightLength`-bar right window (matches Pine `ta.pivothigh`
- * tie-break — equal-high plateaus resolve to the LATER bar).
+ * tie-break — equal highs to the right do not disqualify the centre).
  * Mirrors for **down-pivot** with `bar.low` (strict-less on left,
  * leq on right).
  *

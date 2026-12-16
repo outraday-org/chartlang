@@ -16,6 +16,7 @@ import type { AtrOpts, Series } from "@invinite-org/chartlang-core";
 import { Float64RingBuffer } from "../ringBuffer.js";
 import { ACTIVE_RUNTIME_CONTEXT, type RuntimeContext } from "../runtimeContext.js";
 import { makeSeriesView, makeShiftedSeriesView } from "../seriesView.js";
+import { scalarTrueRange, wilderSeed } from "./lib/causal-kernels.js";
 import { wilderStep } from "./lib/wilderSmoothing.js";
 
 type AtrSlot = {
@@ -70,17 +71,12 @@ function viewForOffset(slot: AtrSlot, offset: number): Series<number> {
     return view;
 }
 
-function trueRange(high: number, low: number, prevClose: number): number {
-    if (!Number.isFinite(prevClose)) return high - low;
-    return Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
-}
-
 function closeValue(slot: AtrSlot, high: number, low: number, close: number): number {
     if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close)) {
         if (Number.isFinite(slot.atr)) return slot.atr;
         return Number.NaN;
     }
-    const tr = trueRange(high, low, slot.prevClose);
+    const tr = scalarTrueRange(high, low, slot.prevClose);
     slot.prevPrevClose = slot.prevClose;
     slot.prevClose = close;
     slot.trCount += 1;
@@ -90,8 +86,8 @@ function closeValue(slot: AtrSlot, high: number, low: number, close: number): nu
         return Number.NaN;
     }
     if (slot.trCount === slot.length) {
+        slot.atr = wilderSeed(slot.seedTrSum, tr, slot.length);
         slot.seedTrSum += tr;
-        slot.atr = slot.seedTrSum / slot.length;
         slot.prevClosedAtr = slot.atr;
         return slot.atr;
     }
@@ -107,7 +103,7 @@ function tickValue(slot: AtrSlot, high: number, low: number, close: number): num
     if (slot.trCount < slot.length) return Number.NaN;
     // Tick TR uses the **bar before the current bar**'s close — frozen
     // by the prior close-side advance as `prevPrevClose`.
-    const tr = trueRange(high, low, slot.prevPrevClose);
+    const tr = scalarTrueRange(high, low, slot.prevPrevClose);
     if (slot.trCount === slot.length) {
         // We just seeded on the current close; tick replays the same seed
         // (the seed window is fixed once the bar closes).

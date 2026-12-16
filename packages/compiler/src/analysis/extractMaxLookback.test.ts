@@ -960,12 +960,9 @@ void s.current;
         expect(result.diagnostics).toHaveLength(0);
     });
 
-    it("does not track a state.series aliased through another variable", () => {
-        // The recogniser keys on the declaration initializer, so an alias
-        // (`const t = s;`) is NOT a series-shaped binding — mirrors the `ta.*`
-        // arm, which does not track aliases either. `t[2]` is treated as a
-        // plain array index and contributes 0 (documented limitation, not a
-        // regression). Building alias analysis is explicitly out of scope.
+    it("tracks a state.series alias through its actual Series type", () => {
+        // The typed selector support also fixes ordinary Series aliases without
+        // relying on identifier text or a second partial alias resolver.
         const result = run(`
 import { state } from "@invinite-org/chartlang-core";
 const s = state.series(0);
@@ -973,7 +970,7 @@ const t = s;
 const p = t[2];
 void p;
 `);
-        expect(result.maxLookback).toBe(0);
+        expect(result.maxLookback).toBe(2);
         expect(result.diagnostics).toHaveLength(0);
     });
 

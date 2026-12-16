@@ -112,6 +112,7 @@ const STATEFUL_PRIMITIVE_ENTRIES: ReadonlyArray<StatefulPrimitiveEntry> = [
     { name: "ta.chandeKrollStop", slot: true },
     { name: "ta.williamsFractal", slot: true },
     { name: "ta.zigZag", slot: true },
+    { name: "ta.supportResistanceZones", slot: true },
     { name: "ta.pivotsHighLow", slot: true },
     { name: "ta.pivotsStandard", slot: true },
     { name: "ta.volatilityStop", slot: true },

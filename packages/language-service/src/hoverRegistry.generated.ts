@@ -7843,6 +7843,21 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "since": "0.1",
         "stability": "stable"
     },
+    "ta.supportResistanceZones": {
+        "fqn": "ta.supportResistanceZones",
+        "kind": "function",
+        "title": "ta.supportResistanceZones(opts?)",
+        "summary": "Causal close-only zones. Bounds freeze at confirmation; [n] reads prior known values.",
+        "paramTable": [
+            {
+                "name": "opts",
+                "type": "SupportResistanceOptions",
+                "doc": ""
+            }
+        ],
+        "since": "unreleased",
+        "stability": "stable"
+    },
     "ta.tema": {
         "fqn": "ta.tema",
         "kind": "function",

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Invinite. Licensed under the MIT License.
 // See the LICENSE file in the repo root for full license text.
 
+import { SnapshotError } from "@invinite-org/chartlang-core";
 import type {
     JsonValue,
     OrderPosition,
@@ -12,6 +13,7 @@ import type {
 import type { RunnerState } from "./createScriptRunner.js";
 import { pushDiagnostic } from "./emit/index.js";
 import { validateSnapshot } from "./persistentStateStore.validate.js";
+import { createStreamState } from "./streamState.js";
 import { FLAT_ORDER_POSITION, type RuntimeContext } from "./runtimeContext.js";
 import {
     isArraySlotSnapshotKey,
@@ -29,7 +31,7 @@ import {
     serialiseSeriesSlots,
     serialiseStateSlots,
 } from "./state/index.js";
-import { isTaSlotSnapshotKey, restoreTaSlots, serialiseTaSlots } from "./ta/persistence.js";
+import { isTaSlotSnapshotKey, stageTaSlots, serialiseTaSlots } from "./ta/persistence.js";
 
 /**
  * Default PLAN §6.9 write cadence for persistent snapshots.
@@ -300,6 +302,63 @@ function restoreDependencySections(
  *     void restored;
  */
 export function restoreStateSnapshot(state: RunnerState, snapshot: StateSnapshot): void {
+    const primarySlots = primarySlotsOf(snapshot);
+    const stagedTa = stageTaSlots(primarySlots, state.mainStream.ohlcv.close.capacity);
+    for (const slot of stagedTa.values()) {
+        if (
+            slot.kind === "ta.supportResistanceZones" &&
+            slot.lastTime !== snapshot.lastBarTime &&
+            !(snapshot.barIndex < 0 && slot.lastTime === null)
+        ) {
+            throw new SnapshotError("support-resistance-snapshot-clock-mismatch");
+        }
+    }
+    // Compiler-pinned zone callsites are required on a nonempty main-clock restore.
+    // A missing slot is a replay refusal, never silent first-observation initialization.
+    if (snapshot.barIndex >= 0)
+        for (const key of Object.keys(state.primary?.manifest.seriesCapacities ?? {})) {
+            if (key.startsWith("sr:") && !stagedTa.has(key.slice(3))) {
+                throw new SnapshotError("support-resistance-snapshot-missing-slot");
+            }
+        }
+    if ([...stagedTa.values()].some((slot) => slot.kind === "ta.supportResistanceZones")) {
+        // A later raw-buffer failure must not leave an advanced cursor or a
+        // partially restored stream beneath otherwise valid zone histories.
+        try {
+            const mainSnapshot = resolveMainStreamSnapshot(snapshot, state.mainStream.bar.interval);
+            if (mainSnapshot === undefined)
+                throw new SnapshotError("support-resistance-snapshot-missing-stream");
+            const stagedMain = createStreamState({
+                interval: state.mainStream.interval,
+                symbol: state.mainStream.bar.symbol,
+                capacity: state.mainStream.ohlcv.close.capacity,
+            });
+            stagedMain.restoreFromSnapshot(mainSnapshot);
+            for (const slot of stagedTa.values())
+                if (
+                    slot.kind === "ta.supportResistanceZones" &&
+                    slot.interval !== null &&
+                    slot.interval !== mainSnapshot.interval
+                ) {
+                    throw new SnapshotError("support-resistance-snapshot-stream-mismatch");
+                }
+            if (stagedMain.bar.time !== snapshot.lastBarTime)
+                throw new SnapshotError("support-resistance-snapshot-clock-mismatch");
+            for (const [key, secondary] of state.runtimeContext.secondaryStreams) {
+                const secondarySnapshot = snapshot.streams[key];
+                if (secondarySnapshot === undefined) continue;
+                const stagedSecondary = createStreamState({
+                    interval: secondary.interval,
+                    symbol: secondary.bar.symbol,
+                    capacity: secondary.ohlcv.close.capacity,
+                });
+                stagedSecondary.restoreFromSnapshot(secondarySnapshot);
+            }
+        } catch (error) {
+            if (error instanceof SnapshotError) throw error;
+            throw new SnapshotError("support-resistance-snapshot-stream-invalid");
+        }
+    }
     state.barIndex = Math.max(state.barIndex, snapshot.barIndex + 1);
     const stream = resolveMainStreamSnapshot(snapshot, state.mainStream.bar.interval);
     if (stream !== undefined) {
@@ -312,8 +371,8 @@ export function restoreStateSnapshot(state: RunnerState, snapshot: StateSnapshot
         }
     }
 
-    const primarySlots = primarySlotsOf(snapshot);
-    restoreTaSlots(state.mainStream, primarySlots);
+    state.mainStream.taSlots.clear();
+    for (const [slotId, slot] of stagedTa) state.mainStream.taSlots.set(slotId, slot);
     restoreRunnerSlots(state.runtimeContext, primarySlots, state.mainStream.ohlcv.close.capacity);
     state.runtimeContext.orderPosition = primaryOrderPositionOf(snapshot);
 

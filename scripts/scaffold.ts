@@ -138,6 +138,13 @@ const SUBPATH_EXPORTS: Record<string, Record<string, SubpathExport>> = {
             default: "./dist/time/index.js",
         },
     },
+    "packages/runtime": {
+        "./structures": {
+            types: "./dist/structures/structures.d.ts",
+            import: "./dist/structures/structures.js",
+            default: "./dist/structures/structures.js",
+        },
+    },
     // `./diagnostics` is the formatter surface the CLI consumes; `./node` is
     // the fs-touching `convertFile` wrapper, split out so the package root
     // stays free of `node:*` imports and resolves in a browser.

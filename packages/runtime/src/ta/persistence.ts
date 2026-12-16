@@ -1,6 +1,13 @@
 // Copyright (c) 2026 Invinite. Licensed under the MIT License.
 // See the LICENSE file in the repo root for full license text.
 
+import {
+    isSupportResistanceSlot,
+    restoreSupportResistanceSlot,
+    serialiseSupportResistanceSlot,
+} from "./support-resistance/persistence.js";
+import type { SupportResistanceSlot } from "./supportResistanceZones.js";
+
 import type { JsonValue, Series } from "@invinite-org/chartlang-core";
 
 import {
@@ -52,7 +59,7 @@ type RestoredRsiSlot = RestoredBaseSlot & {
     prevClosedSrc: number;
 };
 
-type RestoredTaSlot = RestoredSmaSlot | RestoredEmaSlot | RestoredRsiSlot;
+type RestoredTaSlot = RestoredSmaSlot | RestoredEmaSlot | RestoredRsiSlot | SupportResistanceSlot;
 
 /**
  * Restore a record of named numeric fields, returning `null` if any one
@@ -258,6 +265,7 @@ function restoreRsi(snapshot: Readonly<Record<string, unknown>>): RestoredRsiSlo
 }
 
 function serialiseTaSlot(slot: unknown): JsonValue | null {
+    if (isSupportResistanceSlot(slot)) return serialiseSupportResistanceSlot(slot);
     if (!isRecord(slot)) return null;
     if (slot.kind === "ta.sma") return serialiseSma(slot);
     if (slot.kind === "ta.ema") return serialiseEma(slot);
@@ -267,6 +275,8 @@ function serialiseTaSlot(slot: unknown): JsonValue | null {
 
 function restoreTaSlot(snapshot: unknown): RestoredTaSlot | null {
     if (!isRecord(snapshot)) return null;
+    if (snapshot.kind === "ta.supportResistanceZones")
+        return restoreSupportResistanceSlot(snapshot);
     if (snapshot.kind === "ta.sma") return restoreSma(snapshot);
     if (snapshot.kind === "ta.ema") return restoreEma(snapshot);
     if (snapshot.kind === "ta.rsi") return restoreRsi(snapshot);
@@ -326,12 +336,25 @@ export function restoreTaSlots(
     stream: StreamState,
     slots: Readonly<Record<string, unknown>>,
 ): void {
+    const staged = stageTaSlots(slots);
     stream.taSlots.clear();
+    for (const [key, slot] of staged) stream.taSlots.set(key, slot);
+}
+
+export function stageTaSlots(
+    slots: Readonly<Record<string, unknown>>,
+    capacity?: number,
+): ReadonlyMap<string, RestoredTaSlot> {
+    const staged = new Map<string, RestoredTaSlot>();
     for (const [key, value] of Object.entries(slots)) {
         if (!isTaSlotSnapshotKey(key)) continue;
-        const slot = restoreTaSlot(value);
+        const slot =
+            isRecord(value) && value.kind === "ta.supportResistanceZones"
+                ? restoreSupportResistanceSlot(value, capacity)
+                : restoreTaSlot(value);
         if (slot !== null) {
-            stream.taSlots.set(key.slice(TA_SLOT_PREFIX.length), slot);
+            staged.set(key.slice(TA_SLOT_PREFIX.length), slot);
         }
     }
+    return staged;
 }
