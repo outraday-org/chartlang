@@ -1,7 +1,7 @@
 # `ta.supportResistanceZones`
 
 > **Stability:** stable
-> **Since:** unreleased
+> **Since:** 1.16
 
 Causal Support & Resistance Zones, confirmed at the close, with frozen bounds.
 Selector ranks 1-8 on both sides share an eight-channel budget; a terminal

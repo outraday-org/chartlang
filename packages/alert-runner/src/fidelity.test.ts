@@ -35,6 +35,9 @@ export default defineIndicator({
 
 // Each case compiles real scripts through esbuild; give them room.
 const COMPILE_TIMEOUT = 60_000;
+// Snapshot-kind conformance is not a production-default availability measurement.
+// Keep its clock explicit; the host's default 1 ms containment has its own tests.
+const SNAPSHOT_SEMANTIC_STEP_BUDGET_MS = 1000;
 
 describe("snapshotFidelityOf", () => {
     it(
@@ -132,7 +135,10 @@ describe("snapshotFidelityOf", () => {
                 maxLookback: 100,
                 maxTickHz: 1,
             };
-            const host = createQuickJsHost({ capabilities: caps });
+            const host = createQuickJsHost({
+                capabilities: caps,
+                limits: { maxStepMs: SNAPSHOT_SEMANTIC_STEP_BUDGET_MS },
+            });
             await host.load(c);
             for (const bar of walk(10))
                 await host.push({ kind: "close", bar: toRuntimeBar(bar, "X", "1h") });

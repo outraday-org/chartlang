@@ -350,7 +350,7 @@ function isZoneSlot(value: unknown): value is SupportResistanceSlot {
  * handling. The pure engine is @invinite-org/chartlang-runtime/structures.
  * @formula Confirmed pivots cluster at formation ATR; boundaries freeze until break/expiry.
  * @warmup max(lookback, minSpan) + leftBars + rightBars + atrLength (conservative sizing)
- * @since unreleased
+ * @since 1.16
  * @stable
  * @param opts Validated formation/lifecycle options; changing them resets the slot.
  * @returns Confirmed frame and sixteen statically named selector records.

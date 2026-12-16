@@ -1978,7 +1978,7 @@ handling. The pure engine is
 
 **Formula:** Confirmed pivots cluster at formation ATR; boundaries freeze until break/expiry.
 **Warmup:** max(lookback, minSpan) + leftBars + rightBars + atrLength (conservative sizing)
-**Since:** unreleased · stable
+**Since:** 1.16 · stable
 
 ### ta.tema
 

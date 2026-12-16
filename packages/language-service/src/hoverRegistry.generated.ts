@@ -8108,7 +8108,7 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
                 "doc": ""
             }
         ],
-        "since": "unreleased",
+        "since": "1.16",
         "stability": "stable"
     },
     "ta.tema": {

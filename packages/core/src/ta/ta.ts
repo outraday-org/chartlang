@@ -2436,7 +2436,7 @@ export type TaNamespace = {
     /** Causal close-only zones. Bounds freeze at confirmation; [n] reads prior known values.
      * @formula Confirmed pivots clustered at formation ATR; frozen until break/expiry.
      * @warmup max(lookback, minSpan) + leftBars + rightBars + atrLength
-     * @since unreleased
+     * @since 1.16
      * @stable
      * @example
      *     const sr = ta.supportResistanceZones({ maxZones: 6 });
