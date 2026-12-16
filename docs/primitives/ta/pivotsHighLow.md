@@ -9,7 +9,7 @@ each centre bar `c`, marks an **up-pivot** if `bar.high(c)` is
 strictly greater than every `bar.high` in the `leftLength`-bar
 left window AND greater-or-equal to every `bar.high` in the
 `rightLength`-bar right window (matches Pine `ta.pivothigh`
-tie-break — equal-high plateaus resolve to the LATER bar).
+tie-break — equal highs to the right do not disqualify the centre).
 Mirrors for **down-pivot** with `bar.low` (strict-less on left,
 leq on right).
 

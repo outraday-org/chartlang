@@ -211,8 +211,8 @@ describe("ta opts.offset audit", () => {
         );
     });
 
-    it("every options bag in the ta namespace exposes offset", () => {
+    it("numeric TA options bags expose offset; zone selectors retain their own causal histories", () => {
         expectTypeOf<AuditedOpts>().toMatchTypeOf<OffsetOpts>();
-        expect(Object.keys(TA_REGISTRY)).toHaveLength(100);
+        expect(Object.keys(TA_REGISTRY)).toHaveLength(101);
     });
 });

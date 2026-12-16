@@ -2,6 +2,7 @@
 // See the LICENSE file in the repo root for full license text.
 
 import ts from "typescript";
+import type { DrawingCounts } from "@invinite-org/chartlang-core";
 
 import { type CompileDiagnostic, createDiagnostic } from "../diagnostics.js";
 import { resolveCalleeName } from "../transformers/resolveCallee.js";
@@ -36,6 +37,7 @@ export type StructuralScriptOverrides = Readonly<{
      * @since 0.2
      */
     overlay?: boolean;
+    maxDrawings?: DrawingCounts;
     maxBarsBack?: number;
     format?: ValueFormat;
     precision?: number;
@@ -157,6 +159,7 @@ function extractOverrides(
     kind: "indicator" | "drawing" | "alert" | "alertCondition",
 ): StructuralScriptOverrides {
     let overlay: boolean | undefined;
+    let maxDrawings: DrawingCounts | undefined;
     let maxBarsBack: number | undefined;
     let format: ValueFormat | undefined;
     let precision: number | undefined;
@@ -172,6 +175,8 @@ function extractOverrides(
         if (propertyName.text === "overlay" && kind === "indicator") {
             if (initializer.kind === ts.SyntaxKind.TrueKeyword) overlay = true;
             else if (initializer.kind === ts.SyntaxKind.FalseKeyword) overlay = false;
+        } else if (propertyName.text === "maxDrawings") {
+            maxDrawings = readDrawingCounts(initializer);
         } else if (propertyName.text === "maxBarsBack" && kind !== "drawing") {
             if (ts.isNumericLiteral(initializer)) maxBarsBack = Number(initializer.text);
         } else if (propertyName.text === "format" && kind !== "alert") {
@@ -189,6 +194,7 @@ function extractOverrides(
 
     return Object.freeze({
         ...(overlay === undefined ? {} : { overlay }),
+        ...(maxDrawings === undefined ? {} : { maxDrawings }),
         ...(maxBarsBack === undefined ? {} : { maxBarsBack }),
         ...(format === undefined ? {} : { format }),
         ...(precision === undefined ? {} : { precision }),
@@ -479,4 +485,38 @@ export function runStructuralChecks(
         overrides: extractOverrides(argument, kind),
         bindings: frozenBindings,
     });
+}
+
+function readDrawingCounts(node: ts.Expression): DrawingCounts | undefined {
+    if (!ts.isObjectLiteralExpression(node)) return undefined;
+    const count = (name: string): number | undefined => {
+        const property = node.properties.find(
+            (entry) =>
+                ts.isPropertyAssignment(entry) &&
+                ts.isIdentifier(entry.name) &&
+                entry.name.text === name,
+        );
+        if (
+            property === undefined ||
+            !ts.isPropertyAssignment(property) ||
+            !ts.isNumericLiteral(property.initializer)
+        )
+            return undefined;
+        const value = Number(property.initializer.text);
+        return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+    };
+    const lines = count("lines");
+    const labels = count("labels");
+    const boxes = count("boxes");
+    const polylines = count("polylines");
+    const other = count("other");
+    if (
+        lines === undefined ||
+        labels === undefined ||
+        boxes === undefined ||
+        polylines === undefined ||
+        other === undefined
+    )
+        return undefined;
+    return Object.freeze({ lines, labels, boxes, polylines, other });
 }

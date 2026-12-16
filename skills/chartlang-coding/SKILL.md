@@ -167,6 +167,28 @@ Three levers control which mark renders on top of which:
   drawing beneath a plot: `draw.fillBetween(a, b, { z: -1 })` renders below a
   default `plot(...)`. See the `z-layering` example.
 
+### Automatic support/resistance zones
+
+Call `ta.supportResistanceZones(options)` once unconditionally per step (import
+`ta` AND destructure it from `compute`). It exposes current confirmed `frame`
+geometry plus `support1`…`support8` / `resistance1`…`resistance8` selectors.
+`const lower = sr.support1.lower; lower[1]` reads the prior KNOWN value; likewise
+`upper` and `generation` are real histories. `active` / `terminal` are 0/1 series;
+absent bounds/generation are NaN. Static/nested/rest renamed field destructuring
+retains history; arbitrary dynamic string selector keys are not accepted.
+
+Alert on a confirmed close against prior known bounds AND the same generation;
+first observation, replacement, expiry and rank movement are not price crossings.
+A broken previously selected identity reserves its slot for that close before
+active compaction. At most eight selectors are nonempty, including terminals;
+current geometry separately holds up to eight active zones. Ticks do not commit.
+The canonical automatic and alert examples are `support-resistance-zones.chart.ts`
+and `support-resistance-zone-alert.chart.ts`. Render with eight unrolled callsites,
+not draw calls in loops. Persist the previous geometry count: revisit a disappearing
+slot once to explicitly `remove()` its handles, skip already-absent slots, and revisit
+on reappearance to restore them. Recreating/removing every absent handle on every close
+wastes the sandbox budget. Anchor at confirmation, not an earlier evidence touch.
+
 ## 4. Inputs
 
 Declare user-tunable parameters in the `inputs:` field. The compiler

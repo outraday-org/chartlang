@@ -1,6 +1,21 @@
 // Copyright (c) 2026 Invinite. Licensed under the MIT License.
 // See the LICENSE file in the repo root for full license text.
 
+import { readFile } from "node:fs/promises";
+import {
+    createCanvas2dAdapter,
+    runRendererLoop,
+} from "../../../examples/canvas2d-adapter/src/createCanvas2dAdapter.js";
+import { MockCanvasContext } from "@invinite-org/chartlang-adapter-kit/canvas";
+import { compile } from "../../compiler/src/api.js";
+import { ZONE_RESOURCE_CASES } from "../../runtime/src/structures/__fixtures__/zone-resources.js";
+import { ZONE_HOST_SOURCE } from "../../runtime/src/structures/__fixtures__/zone-script.js";
+import {
+    SATURATED_ZONE_OPTIONS,
+    SATURATED_ZONE_STAGES,
+    saturatedZoneFixture,
+    zoneFixture,
+} from "../../runtime/src/structures/__fixtures__/zones.js";
 import { capabilities } from "@invinite-org/chartlang-adapter-kit";
 import type { Capabilities } from "@invinite-org/chartlang-adapter-kit";
 import type { Bar, ScriptManifest } from "@invinite-org/chartlang-core";
@@ -403,4 +418,309 @@ describe("host-worker integration", () => {
         expect(lastError).toBe("compute boom");
         host.dispose();
     });
+});
+
+describe("supportResistanceZones source Worker boot", () => {
+    it("matches uninterrupted vs imported histories and terminal breaks", async () => {
+        const compiled = await compile(ZONE_HOST_SOURCE, {
+            apiVersion: 1,
+            sourcePath: "zones-host.chart.ts",
+        });
+        const firstPair = pair();
+        const resumedPair = pair();
+        createWorkerBoot(firstPair.scope);
+        createWorkerBoot(resumedPair.scope);
+        const first = createWorkerHost({
+            capabilities: { ...makeCapabilities(), alerts: new Set(["default"]) },
+            workerLike: firstPair.worker,
+        });
+        const resumed = createWorkerHost({
+            capabilities: { ...makeCapabilities(), alerts: new Set(["default"]) },
+            workerLike: resumedPair.worker,
+        });
+        try {
+            await first.load(compiled);
+            await resumed.load(compiled);
+            const fixture = zoneFixture(90).map(({ closed: _closed, ...entry }) => ({
+                ...entry,
+                symbol: "X",
+                interval: "1m",
+                volume: 1,
+            }));
+            for (const entry of fixture.slice(0, 80))
+                await first.push({ kind: "close", bar: entry });
+            await first.drain();
+            const snapshot = await first.exportSnapshot();
+            if (snapshot === null) throw new Error("zone host snapshot missing");
+            await resumed.importSnapshot(JSON.parse(JSON.stringify(snapshot)));
+            for (const entry of [
+                ...fixture.slice(80),
+                { ...fixture[89], time: 90 * 60000, open: 80, high: 81, low: 79, close: 80 },
+            ]) {
+                for (const host of [first, resumed]) await host.push({ kind: "close", bar: entry });
+                expect(await resumed.drain()).toEqual(await first.drain());
+            }
+            const firstSnapshot = await first.exportSnapshot();
+            const secondSnapshot = await resumed.exportSnapshot();
+            expect(secondSnapshot?.snapshot.primary).toEqual(firstSnapshot?.snapshot.primary);
+            expect(secondSnapshot?.snapshot.streams).toEqual(firstSnapshot?.snapshot.streams);
+        } finally {
+            first.dispose();
+            resumed.dispose();
+        }
+    }, 60000);
+});
+
+describe("supportResistanceZones secondary closed clock", () => {
+    it("projects one scalar, ignores secondary ticks, and replays a bounded backlog after reconnect", async () => {
+        const source = `import { defineIndicator, request, ta, plot } from "@invinite-org/chartlang-core";
+        export default defineIndicator({ name: "Secondary zones", apiVersion: 1, compute({ request, ta, plot }) {
+            const lower = request.security({ interval: "1D" }, () => ta.supportResistanceZones({ lookback: 64, leftBars: 1, rightBars: 1, atrLength: 3, minTouches: 2, touchSpacing: 4, minSpan: 4 }).support1.lower.current);
+            plot(lower, { title: "Secondary support" });
+        } });`;
+        const compiled = await compile(source, {
+            apiVersion: 1,
+            sourcePath: "zones-secondary.chart.ts",
+        });
+        expect(compiled.manifest.securityExpressions).toHaveLength(1);
+        expect(
+            Object.keys(compiled.manifest.seriesCapacities).some((key) => key.startsWith("sr:")),
+        ).toBe(false);
+        const firstPair = pair();
+        const secondPair = pair();
+        createWorkerBoot(firstPair.scope);
+        createWorkerBoot(secondPair.scope);
+        const first = createWorkerHost({
+            capabilities: mtfCapabilities(),
+            workerLike: firstPair.worker,
+        });
+        const restarted = createWorkerHost({
+            capabilities: mtfCapabilities(),
+            workerLike: secondPair.worker,
+        });
+        const day = 86400000;
+        const secondary = zoneFixture(100).map(({ closed: _closed, ...entry }, index) => ({
+            ...entry,
+            time: index * day,
+            closeTime: (index + 1) * day,
+            symbol: "X",
+            interval: "1D",
+            volume: 1,
+        }));
+        const main = {
+            ...secondary[99],
+            time: 100 * day,
+            closeTime: 100 * day + 60000,
+            interval: "1m",
+        };
+        try {
+            await first.load(compiled);
+            await restarted.load(compiled);
+            await first.push({ kind: "history", streamKey: "1D", bars: secondary });
+            await first.push({ kind: "close", bar: main });
+            const initial = await first.drain();
+            expect(initial.plots[0]?.value).toBeTypeOf("number");
+            const snapshot = await first.exportSnapshot();
+            if (snapshot === null) throw new Error("secondary snapshot missing");
+            await restarted.importSnapshot(snapshot);
+            await first.push({
+                kind: "tick",
+                streamKey: "1D",
+                bar: { ...secondary[99], close: 1, low: 1 },
+            });
+            await first.push({ kind: "close", bar: { ...main, time: main.time + 60000 } });
+            expect((await first.drain()).plots[0]?.value).toBe(initial.plots[0]?.value);
+            await restarted.push({ kind: "close", bar: { ...main, time: main.time + 60000 } });
+            // Private fold state is deliberately NOT snapshot-exact. Its first
+            // capture uses only the bounded restored secondary stream, never the main clock.
+            expect((await restarted.drain()).plots[0]?.value).toBeTypeOf("number");
+        } finally {
+            first.dispose();
+            restarted.dispose();
+        }
+    }, 60000);
+});
+
+describe("supportResistanceZones real reference adapter", () => {
+    it("removes and restores automatic rectangles/labels without ghosts, including identity replacement and reconnect", async () => {
+        const source = await readFile(
+            new URL("../../../examples/scripts/support-resistance-zones.chart.ts", import.meta.url),
+            "utf8",
+        );
+        const compiled = await compile(source, {
+            apiVersion: 1,
+            sourcePath: "support-resistance-zones.chart.ts",
+        });
+        expect(compiled.manifest.maxDrawings).toEqual({
+            lines: 0,
+            boxes: 8,
+            labels: 8,
+            polylines: 0,
+            other: 0,
+        });
+        const fixture = saturatedZoneFixture().map(({ closed: _closed, ...entry }) => ({
+            ...entry,
+            symbol: "X",
+            interval: "1m",
+            volume: 1,
+        }));
+        const caps: Capabilities = {
+            ...makeCapabilities(),
+            drawings: new Set(["rectangle", "text"]),
+            inputs: new Set(["int", "float", "enum"]),
+            maxDrawingsPerScript: { lines: 0, boxes: 8, labels: 8, polylines: 0, other: 0 },
+        };
+        const bootPair = pair();
+        createWorkerBoot(bootPair.scope);
+        const ctx = new MockCanvasContext();
+        const states: boolean[] = [];
+        const labelCounts: number[] = [];
+        async function* candles() {
+            for (const entry of fixture) {
+                ctx.calls.length = 0;
+                yield { kind: "close", bar: entry } as const;
+                const labels = ctx.calls.filter(
+                    (call) => call.kind === "fillText" && call.text.includes("close-confirmed"),
+                ).length;
+                labelCounts.push(labels);
+                const visible = labels > 0;
+                if (states.at(-1) !== visible) states.push(visible);
+            }
+        }
+        const adapter = createCanvas2dAdapter({
+            canvas: { width: 640, height: 320 },
+            ctx,
+            capabilities: caps,
+            workerLike: bootPair.worker,
+            candleSource: candles(),
+            resolveInputs: () => SATURATED_ZONE_OPTIONS,
+        });
+        try {
+            await adapter.host.load(compiled);
+            await runRendererLoop(adapter);
+            expect(states.slice(0, 4)).toEqual([false, true, false, true]);
+            expect(labelCounts[SATURATED_ZONE_STAGES.formed]).toBe(8);
+            expect(labelCounts[SATURATED_ZONE_STAGES.cleared]).toBe(0);
+            expect(labelCounts[SATURATED_ZONE_STAGES.reformed]).toBe(8);
+            expect(Math.max(...labelCounts)).toBe(8);
+            console.info(
+                JSON.stringify({
+                    measurement: "source-worker-real-adapter-zone-saturation",
+                    bars: fixture.length,
+                    maxLabels: Math.max(...labelCounts),
+                    stageLabels: Object.values(SATURATED_ZONE_STAGES).map(
+                        (stage) => labelCounts[stage],
+                    ),
+                    limits: adapter.host.limits,
+                }),
+            );
+            const checkpoint = await adapter.host.exportSnapshot();
+            if (checkpoint === null) throw new Error("render checkpoint missing");
+            const reconnectPair = pair();
+            createWorkerBoot(reconnectPair.scope);
+            const reconnectCtx = new MockCanvasContext();
+            const reconnect = createCanvas2dAdapter({
+                canvas: { width: 640, height: 320 },
+                ctx: reconnectCtx,
+                capabilities: caps,
+                workerLike: reconnectPair.worker,
+                candleSource: candles(),
+                resolveInputs: () => SATURATED_ZONE_OPTIONS,
+            });
+            try {
+                await reconnect.host.load(compiled);
+                await reconnect.host.importSnapshot(checkpoint);
+                await reconnect.host.push({
+                    kind: "close",
+                    bar: {
+                        ...fixture[SATURATED_ZONE_STAGES.reformed],
+                        time: fixture.length * 60000,
+                    },
+                });
+                const emissions = await reconnect.host.drain();
+                reconnect.onEmissions(emissions);
+                expect(
+                    reconnectCtx.calls.filter(
+                        (call) => call.kind === "fillText" && call.text.includes("close-confirmed"),
+                    ),
+                ).toHaveLength(8);
+                expect(emissions.diagnostics).toEqual([]);
+            } finally {
+                reconnect.dispose();
+            }
+        } finally {
+            adapter.dispose();
+        }
+    }, 60000);
+});
+
+describe("supportResistanceZones source Worker resource measurements", () => {
+    for (const fixture of ZONE_RESOURCE_CASES)
+        it(`${fixture.name}: unchanged host limits and bounded state`, async () => {
+            const compiled = await compile(
+                `import { defineIndicator, ta, plot } from "@invinite-org/chartlang-core";
+            export default defineIndicator({ name: "Zone resources", apiVersion: 1, compute({ ta, plot }) {
+                const sr = ta.supportResistanceZones(${JSON.stringify(fixture.options)}); plot(sr.support1.lower);
+            } });`,
+                { apiVersion: 1, sourcePath: "zone-resources.chart.ts" },
+            );
+            const bootPair = pair();
+            createWorkerBoot(bootPair.scope);
+            const errors: string[] = [];
+            const overshoots: unknown[] = [];
+            const host = createWorkerHost({
+                capabilities: makeCapabilities(),
+                workerLike: bootPair.worker,
+                onWorkerError: (message) => errors.push(message),
+                onStepOvershoot: (event) => overshoots.push(event),
+            });
+            try {
+                await host.load(compiled);
+                const started = performance.now();
+                let maxRoundTripMs = 0;
+                let drops = 0;
+                for (const entry of zoneFixture(fixture.count)) {
+                    const index = entry.time / 60000;
+                    const period = fixture.name === "maximum" ? 512 : 40;
+                    const close = 100 + 10 * Math.sin((index * 2 * Math.PI) / period);
+                    const stepStarted = performance.now();
+                    await host.push({
+                        kind: "close",
+                        bar: {
+                            time: entry.time,
+                            open: close,
+                            high: close + 1,
+                            low: close - 1,
+                            close,
+                            volume: 1,
+                            symbol: "X",
+                            interval: "1m",
+                        },
+                    });
+                    const emissions = await host.drain();
+                    maxRoundTripMs = Math.max(maxRoundTripMs, performance.now() - stepStarted);
+                    drops += emissions.diagnostics.length;
+                }
+                const elapsedMs = performance.now() - started;
+                const snapshot = await host.exportSnapshot();
+                expect(snapshot).not.toBeNull();
+                expect(errors).toEqual([]);
+                expect(drops).toBe(0);
+                console.info(
+                    JSON.stringify({
+                        measurement: "source-worker-only-not-shipped-or-quickjs",
+                        fixture: fixture.name,
+                        bars: fixture.count,
+                        elapsedMs: Math.round(elapsedMs * 100) / 100,
+                        maxRoundTripMs: Math.round(maxRoundTripMs * 100) / 100,
+                        overshoots: overshoots.length,
+                        drops,
+                        snapshotBytes: Buffer.byteLength(JSON.stringify(snapshot)),
+                        limits: host.limits,
+                    }),
+                );
+            } finally {
+                host.dispose();
+            }
+        }, 60000);
 });

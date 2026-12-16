@@ -254,6 +254,73 @@ function intervalToSeconds(d) {
   return n * multiplier;
 }
 
+// ../core/dist/ta/support-resistance.js
+var frozenBounds = (minimum, maximum) => Object.freeze([minimum, maximum]);
+var SUPPORT_RESISTANCE_LIMITS = Object.freeze({
+  lookback: frozenBounds(16, 4096),
+  pivot: frozenBounds(1, 64),
+  atrLength: frozenBounds(1, 256),
+  minTouches: frozenBounds(2, 16),
+  touchSpacing: frozenBounds(1, 512),
+  minSpan: frozenBounds(1, 4095),
+  maxZones: frozenBounds(1, 8),
+  correctionBars: frozenBounds(1, 512),
+  toleranceAtr: frozenBounds(0.01, 10),
+  tolerancePercent: frozenBounds(1e-3, 20),
+  minWidthAtr: frozenBounds(0.01, 10),
+  breakBufferAtr: frozenBounds(0, 10),
+  candidates: 128,
+  activeZones: 32,
+  evidence: 64,
+  snapshotNodes: 15e4,
+  selectorHistory: 5001,
+  snapshotDepth: 12,
+  snapshotString: 128,
+  snapshotObjectKeys: 24,
+  maxBars: 1e9,
+  maxPrice: 1e100
+});
+var SUPPORT_RESISTANCE_DEFAULTS = Object.freeze({
+  lookback: 252,
+  leftBars: 5,
+  rightBars: 5,
+  atrLength: 14,
+  minTouches: 3,
+  touchSpacing: 8,
+  minSpan: 40,
+  maxZones: 6,
+  minWidthAtr: 0.5,
+  breakBufferAtr: 0.05,
+  correctionBars: 128,
+  mode: "atr",
+  toleranceAtr: 1
+});
+var SUPPORT_RESISTANCE_SELECTOR_FIELDS = Object.freeze([
+  "lower",
+  "upper",
+  "generation",
+  "active",
+  "terminal"
+]);
+var SUPPORT_RESISTANCE_SELECTOR_KEYS = Object.freeze([
+  "support1",
+  "support2",
+  "support3",
+  "support4",
+  "support5",
+  "support6",
+  "support7",
+  "support8",
+  "resistance1",
+  "resistance2",
+  "resistance3",
+  "resistance4",
+  "resistance5",
+  "resistance6",
+  "resistance7",
+  "resistance8"
+]);
+
 // ../core/dist/input/input.js
 function definedExternalSeriesMetadata(args) {
   return {
@@ -1374,6 +1441,7 @@ var STATEFUL_PRIMITIVE_ENTRIES = [
   { name: "ta.chandeKrollStop", slot: true },
   { name: "ta.williamsFractal", slot: true },
   { name: "ta.zigZag", slot: true },
+  { name: "ta.supportResistanceZones", slot: true },
   { name: "ta.pivotsHighLow", slot: true },
   { name: "ta.pivotsStandard", slot: true },
   { name: "ta.volatilityStop", slot: true },
@@ -1742,13 +1810,13 @@ function intervalSpacingMs(interval) {
     return Number.NaN;
   }
 }
-function medianSpacingMs(time2) {
-  const pairs = Math.min(time2.length - 1, 100);
+function medianSpacingMs(time3) {
+  const pairs = Math.min(time3.length - 1, 100);
   if (pairs < 1)
     return Number.NaN;
   const deltas = [];
   for (let i = 0; i < pairs; i += 1) {
-    const delta = time2.at(i) - time2.at(i + 1);
+    const delta = time3.at(i) - time3.at(i + 1);
     if (Number.isFinite(delta))
       deltas.push(delta);
   }
@@ -1758,24 +1826,24 @@ function medianSpacingMs(time2) {
   const mid = deltas.length >> 1;
   return deltas.length % 2 === 1 ? deltas[mid] : (deltas[mid - 1] + deltas[mid]) / 2;
 }
-function resolveBarPoint(time2, interval, currentTime, offset, price) {
-  const p = Number(price);
+function resolveBarPoint(time3, interval, currentTime, offset, price2) {
+  const p = Number(price2);
   if (offset === 0)
     return { time: currentTime, price: p };
   if (!Number.isFinite(offset))
     return { time: Number.NaN, price: p };
   if (offset < 0) {
-    const distance = -offset;
-    const newerIndex = Math.floor(distance);
-    const fraction = distance - newerIndex;
-    const newerTime = time2.at(newerIndex);
+    const distance2 = -offset;
+    const newerIndex = Math.floor(distance2);
+    const fraction = distance2 - newerIndex;
+    const newerTime = time3.at(newerIndex);
     if (fraction === 0)
       return { time: newerTime, price: p };
-    const olderTime = time2.at(newerIndex + 1);
+    const olderTime = time3.at(newerIndex + 1);
     return { time: newerTime + (olderTime - newerTime) * fraction, price: p };
   }
   const spacing = (() => {
-    const median2 = medianSpacingMs(time2);
+    const median2 = medianSpacingMs(time3);
     return Number.isFinite(median2) ? median2 : intervalSpacingMs(interval);
   })();
   return { time: currentTime + offset * spacing, price: p };
@@ -1882,7 +1950,7 @@ function createStreamState(args) {
     // `bar.interval` so offset-anchored drawings resolve against the real /
     // extrapolated time at compute time. The `WorldPoint` it returns is the
     // only persisted anchor frame — `bar.point` adds no new wire shape.
-    point: (offset, price) => resolveBarPoint(ohlcv.time, bar.interval, bar.time, offset, price)
+    point: (offset, price2) => resolveBarPoint(ohlcv.time, bar.interval, bar.time, offset, price2)
   };
   const stream = {
     interval,
@@ -3178,7 +3246,7 @@ function barFromStream(stream, age) {
     // Anchored at this materialised bar's own `age`: a negative offset
     // reads `time.at(age - offset)` (further back in this stream's
     // history) so a snapshot bar's offsets stay relative to itself.
-    point: (offset, price) => resolveBarPoint(stream.ohlcv.time, stream.bar.interval, barTime, offset - age, price)
+    point: (offset, price2) => resolveBarPoint(stream.ohlcv.time, stream.bar.interval, barTime, offset - age, price2)
   };
 }
 function ascendingBarsFor(ctx, stream) {
@@ -5803,6 +5871,863 @@ function buildRuntimeNamespace(ctx) {
   });
 }
 
+// ../runtime/dist/structures/options.js
+var SupportResistanceError = class extends Error {
+  constructor(code) {
+    super(code);
+    __publicField(this, "code");
+    this.code = code;
+    this.name = "SupportResistanceError";
+  }
+};
+function isPlainRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+function recordOf(value) {
+  return isPlainRecord(value) ? value : null;
+}
+function numberIn(value, min, max, integer) {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value));
+}
+function normalizeSupportResistanceOptions(input2) {
+  return readOptions(input2 === void 0 ? {} : input2);
+}
+function readOptions(input2) {
+  const bag = recordOf(input2);
+  if (bag === null)
+    throw new SupportResistanceError("invalid-options");
+  const defaults = SUPPORT_RESISTANCE_DEFAULTS;
+  const integer = (key, bounds) => {
+    const value = bag[key] === void 0 ? defaults[key] : bag[key];
+    if (!numberIn(value, bounds[0], bounds[1], true))
+      throw new SupportResistanceError("invalid-options");
+    return value;
+  };
+  const scalar = (key, fallback2, min, max) => {
+    const value = bag[key] === void 0 ? fallback2 : bag[key];
+    if (!numberIn(value, min, max, false))
+      throw new SupportResistanceError("invalid-options");
+    return value;
+  };
+  const common = {
+    lookback: integer("lookback", SUPPORT_RESISTANCE_LIMITS.lookback),
+    leftBars: integer("leftBars", SUPPORT_RESISTANCE_LIMITS.pivot),
+    rightBars: integer("rightBars", SUPPORT_RESISTANCE_LIMITS.pivot),
+    atrLength: integer("atrLength", SUPPORT_RESISTANCE_LIMITS.atrLength),
+    minTouches: integer("minTouches", SUPPORT_RESISTANCE_LIMITS.minTouches),
+    touchSpacing: integer("touchSpacing", SUPPORT_RESISTANCE_LIMITS.touchSpacing),
+    minSpan: integer("minSpan", SUPPORT_RESISTANCE_LIMITS.minSpan),
+    maxZones: integer("maxZones", SUPPORT_RESISTANCE_LIMITS.maxZones),
+    correctionBars: integer("correctionBars", SUPPORT_RESISTANCE_LIMITS.correctionBars),
+    minWidthAtr: scalar("minWidthAtr", defaults.minWidthAtr, ...SUPPORT_RESISTANCE_LIMITS.minWidthAtr),
+    breakBufferAtr: scalar("breakBufferAtr", defaults.breakBufferAtr, ...SUPPORT_RESISTANCE_LIMITS.breakBufferAtr)
+  };
+  if (common.leftBars + common.rightBars + 1 > common.lookback || common.atrLength > common.lookback || common.minSpan + common.rightBars >= common.lookback || (common.minTouches - 1) * common.touchSpacing + common.rightBars >= common.lookback)
+    throw new SupportResistanceError("invalid-options");
+  const mode = bag.mode === void 0 ? "atr" : bag.mode;
+  const allowed = /* @__PURE__ */ new Set([
+    ...Object.keys(common),
+    "mode",
+    mode === "atr" ? "toleranceAtr" : "tolerancePercent"
+  ]);
+  if (Object.keys(bag).some((key) => !allowed.has(key)))
+    throw new SupportResistanceError("invalid-options");
+  if (mode === "atr")
+    return Object.freeze({
+      ...common,
+      mode,
+      toleranceAtr: scalar("toleranceAtr", defaults.toleranceAtr, ...SUPPORT_RESISTANCE_LIMITS.toleranceAtr)
+    });
+  if (mode === "percent")
+    return Object.freeze({
+      ...common,
+      mode,
+      tolerancePercent: scalar("tolerancePercent", 0.5, ...SUPPORT_RESISTANCE_LIMITS.tolerancePercent)
+    });
+  throw new SupportResistanceError("invalid-options");
+}
+
+// ../runtime/dist/ta/lib/causal-kernels.js
+function confirmedPivot(at, left, right, side) {
+  const center = at(right);
+  if (!Number.isFinite(center))
+    return Number.NaN;
+  for (let age = 0; age <= left + right; age += 1) {
+    if (age === right)
+      continue;
+    const value = at(age);
+    if (!Number.isFinite(value))
+      return Number.NaN;
+    const strict = age > right;
+    if (side === "high" ? strict ? value >= center : value > center : strict ? value <= center : value < center)
+      return Number.NaN;
+  }
+  return center;
+}
+function scalarTrueRange(high, low, previous) {
+  return Number.isFinite(previous) ? Math.max(high - low, Math.abs(high - previous), Math.abs(low - previous)) : high - low;
+}
+function wilderSeed(sumBefore, sample, length) {
+  return (sumBefore + sample) / length;
+}
+
+// ../runtime/dist/ta/lib/wilderSmoothing.js
+function wilderStep(prev, sample, length) {
+  return (prev * (length - 1) + sample) / length;
+}
+
+// ../runtime/dist/structures/transition.js
+function emptyState() {
+  return {
+    index: -1,
+    startTime: null,
+    generation: 0,
+    candidateSerial: 0,
+    atr: null,
+    seedSum: 0,
+    bars: [],
+    candidates: [],
+    active: [],
+    events: []
+  };
+}
+function sameBar(first, second) {
+  return first.time === second.time && first.open === second.open && first.high === second.high && first.low === second.low && first.close === second.close;
+}
+function strengthOf(count, first, last, lookback) {
+  return count + Math.min((last.index - first.index) / lookback, 1);
+}
+function centerOf(evidence) {
+  return evidence.reduce((sum2, touch) => sum2 + touch.price / evidence.length, 0);
+}
+function candidateFor(candidates, price2, side, options) {
+  return candidates.filter((candidate) => {
+    if (candidate.side !== side)
+      return false;
+    const center = centerOf(candidate.evidence);
+    const tolerance = options.mode === "atr" ? candidate.seedAtr * options.toleranceAtr : Math.abs(center) * options.tolerancePercent / 100;
+    return Math.abs(price2 - center) <= tolerance;
+  }).sort((first, second) => Math.abs(price2 - centerOf(first.evidence)) - Math.abs(price2 - centerOf(second.evidence)) || first.serial - second.serial)[0];
+}
+function addTouch(zone, touch, options) {
+  if (touch.index - zone.lastTouch.index < options.touchSpacing)
+    return zone;
+  const touchCount = zone.touchCount + 1;
+  return {
+    ...zone,
+    lastTouch: touch,
+    touchCount,
+    evidence: [...zone.evidence, touch].slice(-SUPPORT_RESISTANCE_LIMITS.evidence),
+    strength: strengthOf(touchCount, zone.firstTouch, touch, options.lookback)
+  };
+}
+function advance(state2, bar, options, ownedBars) {
+  const index = state2.index + 1;
+  const previous = ownedBars === void 0 ? state2.bars.at(-1) : ownedBars.at(0);
+  const range = scalarTrueRange(bar.high, bar.low, previous?.close ?? Number.NaN);
+  const count = index + 1;
+  const atr2 = count < options.atrLength ? null : count === options.atrLength ? wilderSeed(state2.seedSum, range, options.atrLength) : wilderStep(state2.atr ?? 0, range, options.atrLength);
+  const seedSum = count <= options.atrLength ? state2.seedSum + range : state2.seedSum;
+  let bars = state2.bars;
+  if (ownedBars === void 0) {
+    const nextBars = state2.bars.slice(state2.bars.length >= options.lookback ? 1 : 0);
+    nextBars.push(bar);
+    bars = nextBars;
+  } else {
+    ownedBars.append(bar);
+  }
+  const retainedLength = ownedBars?.length ?? bars.length;
+  const barAt = (age) => ownedBars === void 0 ? bars[bars.length - 1 - age] : ownedBars.at(age);
+  const startTime = state2.startTime ?? bar.time;
+  const events = [];
+  let active = [];
+  for (const zone of state2.active) {
+    const buffer = zone.formationAtr * options.breakBufferAtr;
+    const broken = zone.side === "support" ? bar.close < zone.lower - buffer : bar.close > zone.upper + buffer;
+    if (broken)
+      events.push({ kind: "break", time: bar.time, index, close: bar.close, zone });
+    else if (index - zone.lastTouch.index <= options.lookback)
+      active.push(zone);
+  }
+  let candidates = state2.candidates.map((candidate) => ({
+    ...candidate,
+    evidence: candidate.evidence.filter((touch) => index - touch.index < options.lookback)
+  })).filter((candidate) => candidate.evidence.length > 0);
+  let generation = state2.generation;
+  let candidateSerial = state2.candidateSerial;
+  if (retainedLength >= options.leftBars + options.rightBars + 1) {
+    const anchor = barAt(options.rightBars);
+    if (anchor === void 0)
+      throw new Error("support-resistance-pivot-history-missing");
+    const pending = [];
+    for (const pivotSide of ["high", "low"]) {
+      const price2 = confirmedPivot((age) => barAt(age)?.[pivotSide] ?? Number.NaN, options.leftBars, options.rightBars, pivotSide);
+      if (!Number.isFinite(price2))
+        continue;
+      const side = pivotSide === "low" ? "support" : "resistance";
+      const touch = { index: index - options.rightBars, time: anchor.time, price: price2 };
+      const touched = active.find((zone) => price2 >= zone.lower && price2 <= zone.upper);
+      if (touched !== void 0) {
+        active = active.map((zone) => zone === touched ? addTouch(zone, touch, options) : zone);
+        continue;
+      }
+      pending.push({ side, touch });
+    }
+    for (const { side, touch } of pending) {
+      if (atr2 === null || atr2 <= 0)
+        break;
+      const price2 = touch.price;
+      let candidate = candidateFor(candidates, price2, side, options);
+      if (candidate === void 0) {
+        candidateSerial += 1;
+        candidate = { serial: candidateSerial, side, seedAtr: atr2, evidence: [] };
+        candidates.push(candidate);
+      }
+      const last = candidate.evidence.at(-1);
+      if (last !== void 0 && touch.index - last.index < options.touchSpacing)
+        continue;
+      const updated = {
+        ...candidate,
+        evidence: [...candidate.evidence, touch].slice(-SUPPORT_RESISTANCE_LIMITS.evidence)
+      };
+      candidates = candidates.map((entry) => entry.serial === updated.serial ? updated : entry);
+      const first = updated.evidence[0];
+      if (updated.evidence.length < options.minTouches || touch.index - first.index < options.minSpan)
+        continue;
+      const center = centerOf(updated.evidence);
+      const minimum = Math.min(...updated.evidence.map((entry) => entry.price));
+      const maximum = Math.max(...updated.evidence.map((entry) => entry.price));
+      const minimumWidth = options.minWidthAtr * atr2;
+      const padding = Math.max(0, minimumWidth - (maximum - minimum)) / 2;
+      const lower = Math.max(Number.MIN_VALUE, minimum / 2, minimum - padding);
+      const upper = Math.max(maximum + padding, lower + minimumWidth);
+      candidates = candidates.filter((entry) => entry.serial !== updated.serial);
+      if (active.some((zone2) => lower <= zone2.upper && upper >= zone2.lower))
+        continue;
+      generation += 1;
+      const zone = {
+        id: `sr:${startTime}:${generation}`,
+        generation,
+        lower,
+        upper,
+        side: bar.close > center ? "support" : bar.close < center ? "resistance" : side,
+        confirmedAt: bar.time,
+        confirmedIndex: index,
+        formationAtr: atr2,
+        firstTouch: first,
+        lastTouch: touch,
+        touchCount: updated.evidence.length,
+        evidence: updated.evidence,
+        strength: strengthOf(updated.evidence.length, first, touch, options.lookback)
+      };
+      active.push(zone);
+      if (active.length > SUPPORT_RESISTANCE_LIMITS.activeZones) {
+        const victim = [...active].sort((firstZone, secondZone) => firstZone.strength - secondZone.strength || firstZone.lastTouch.index - secondZone.lastTouch.index || firstZone.generation - secondZone.generation)[0];
+        active = active.filter((entry) => entry !== victim);
+      }
+    }
+  }
+  if (candidates.length > SUPPORT_RESISTANCE_LIMITS.candidates) {
+    candidates.sort((firstCandidate, secondCandidate) => secondCandidate.evidence[secondCandidate.evidence.length - 1].index - firstCandidate.evidence[firstCandidate.evidence.length - 1].index || secondCandidate.serial - firstCandidate.serial);
+    candidates = candidates.slice(0, SUPPORT_RESISTANCE_LIMITS.candidates);
+  }
+  return {
+    index,
+    startTime,
+    generation,
+    candidateSerial,
+    atr: atr2,
+    seedSum,
+    bars,
+    candidates,
+    active,
+    events
+  };
+}
+function distance(zone, close2) {
+  return close2 < zone.lower ? zone.lower - close2 : close2 > zone.upper ? close2 - zone.upper : 0;
+}
+function frameOf(state2, options, last = state2.bars.at(-1)) {
+  const zones = [...state2.active].sort((first, second) => distance(first, last?.close ?? 0) - distance(second, last?.close ?? 0) || second.strength - first.strength || first.lower - second.lower || first.generation - second.generation).slice(0, options.maxZones);
+  return {
+    status: state2.index + 1 < options.lookback ? "insufficient-history" : state2.atr === null || state2.atr <= 0 ? "zero-atr" : "ready",
+    time: last?.time ?? null,
+    index: state2.index,
+    atr: state2.atr,
+    zones,
+    support: zones.filter((zone) => zone.side === "support"),
+    resistance: zones.filter((zone) => zone.side === "resistance"),
+    events: state2.events
+  };
+}
+
+// ../runtime/dist/structures/snapshot.js
+function freezePublic(value) {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    for (const child of Object.values(value))
+      freezePublic(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+function malformed() {
+  throw new SupportResistanceError("snapshot-malformed");
+}
+function object(value) {
+  return recordOf(value) ?? malformed();
+}
+function number(value, min, max, integer = false) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max || integer && !Number.isSafeInteger(value))
+    return malformed();
+  return value;
+}
+function array2(value, max) {
+  if (!Array.isArray(value))
+    return malformed();
+  if (value.length > max)
+    throw new SupportResistanceError("snapshot-oversized");
+  return value;
+}
+var price = (value) => number(value, Number.MIN_VALUE, SUPPORT_RESISTANCE_LIMITS.maxPrice);
+var time2 = (value) => number(value, 0, Number.MAX_SAFE_INTEGER, true);
+var cursor = (value) => number(value, 0, SUPPORT_RESISTANCE_LIMITS.maxBars - 1, true);
+function readBar(value) {
+  const bag = object(value);
+  if (typeof bag.closed !== "boolean")
+    return malformed();
+  const result = {
+    time: time2(bag.time),
+    open: price(bag.open),
+    high: price(bag.high),
+    low: price(bag.low),
+    close: price(bag.close),
+    closed: bag.closed
+  };
+  if (result.high < Math.max(result.open, result.low, result.close) || result.low > Math.min(result.open, result.close))
+    return malformed();
+  return result;
+}
+function touchOf(value) {
+  const bag = object(value);
+  return { index: cursor(bag.index), time: time2(bag.time), price: price(bag.price) };
+}
+function evidenceOf(value, options, index, latestTime) {
+  const evidence = array2(value, SUPPORT_RESISTANCE_LIMITS.evidence).map(touchOf);
+  if (evidence.length === 0)
+    return malformed();
+  for (let position2 = 0; position2 < evidence.length; position2 += 1) {
+    const touch = evidence[position2];
+    const previous = evidence[position2 - 1];
+    if (touch.index > index - options.rightBars || touch.time > latestTime || previous !== void 0 && (touch.index - previous.index < options.touchSpacing || touch.time <= previous.time))
+      return malformed();
+  }
+  return evidence;
+}
+function sideOf(value) {
+  if (value !== "support" && value !== "resistance")
+    return malformed();
+  return value;
+}
+function zoneOf(value, options, stateIndex, latestTime, startTime, generation) {
+  const bag = object(value);
+  const zoneGeneration = number(bag.generation, 1, generation, true);
+  const id = `sr:${startTime}:${zoneGeneration}`;
+  if (bag.id !== id)
+    return malformed();
+  const evidence = evidenceOf(bag.evidence, options, stateIndex, latestTime);
+  const firstTouch = touchOf(bag.firstTouch);
+  const lastTouch = touchOf(bag.lastTouch);
+  const touchCount = number(bag.touchCount, options.minTouches, Math.min(SUPPORT_RESISTANCE_LIMITS.maxBars, stateIndex + 1), true);
+  const confirmedIndex = cursor(bag.confirmedIndex);
+  const confirmedAt = time2(bag.confirmedAt);
+  const lower = price(bag.lower);
+  const upper = number(bag.upper, lower, SUPPORT_RESISTANCE_LIMITS.maxPrice * 100);
+  const formationAtr = number(bag.formationAtr, Number.MIN_VALUE, SUPPORT_RESISTANCE_LIMITS.maxPrice * 2);
+  const strength = number(bag.strength, options.minTouches, SUPPORT_RESISTANCE_LIMITS.maxBars + 1);
+  if (confirmedIndex > stateIndex || confirmedIndex < firstTouch.index + options.rightBars || confirmedAt > latestTime || confirmedAt <= firstTouch.time || firstTouch.index > lastTouch.index || firstTouch.time > lastTouch.time || firstTouch.time < (startTime ?? 0) || lastTouch.index !== evidence.at(-1)?.index || lastTouch.time !== evidence.at(-1)?.time || lastTouch.price !== evidence.at(-1)?.price || firstTouch.index > evidence[0].index || touchCount < evidence.length || strength !== strengthOf(touchCount, firstTouch, lastTouch, options.lookback))
+    return malformed();
+  if (evidence.some((entry) => entry.price < lower || entry.price > upper || entry.time < (startTime ?? 0)) || firstTouch.price < lower || firstTouch.price > upper || touchCount > Math.floor((lastTouch.index - firstTouch.index) / options.touchSpacing) + 1 || evidence.length !== Math.min(touchCount, SUPPORT_RESISTANCE_LIMITS.evidence) || confirmedIndex < firstTouch.index + options.minSpan + options.rightBars)
+    return malformed();
+  if (touchCount <= SUPPORT_RESISTANCE_LIMITS.evidence && (firstTouch.index !== evidence[0].index || firstTouch.time !== evidence[0].time || firstTouch.price !== evidence[0].price))
+    return malformed();
+  return {
+    id,
+    generation: zoneGeneration,
+    lower,
+    upper,
+    side: sideOf(bag.side),
+    confirmedAt,
+    confirmedIndex,
+    formationAtr,
+    firstTouch,
+    lastTouch,
+    touchCount,
+    evidence,
+    strength
+  };
+}
+function stateOf(value, options) {
+  const bag = object(value);
+  const index = number(bag.index, -1, SUPPORT_RESISTANCE_LIMITS.maxBars - 1, true);
+  const startTime = bag.startTime === null ? null : time2(bag.startTime);
+  const generation = number(bag.generation, 0, 2 * (index + 1), true);
+  const candidateSerial = number(bag.candidateSerial, 0, 2 * (index + 1), true);
+  const atr2 = bag.atr === null ? null : number(bag.atr, 0, SUPPORT_RESISTANCE_LIMITS.maxPrice * 2);
+  const seedSum = number(bag.seedSum, 0, SUPPORT_RESISTANCE_LIMITS.maxPrice * 2 * options.atrLength);
+  const bars = array2(bag.bars, options.lookback).map(readBar);
+  if (bars.length !== Math.min(index + 1, options.lookback) || bars.some((bar, position2) => !bar.closed || position2 > 0 && bar.time <= bars[position2 - 1].time) || (index === -1 ? startTime !== null || generation !== 0 || candidateSerial !== 0 || seedSum !== 0 : startTime === null || startTime > bars[0].time) || index + 1 < options.atrLength !== (atr2 === null))
+    return malformed();
+  if (index + 1 <= options.lookback && index >= 0 && startTime !== bars[0].time)
+    return malformed();
+  const latestTime = bars.at(-1)?.time ?? 0;
+  const candidates = array2(bag.candidates, SUPPORT_RESISTANCE_LIMITS.candidates).map((entry) => {
+    const candidate = object(entry);
+    const evidence = evidenceOf(candidate.evidence, options, index, latestTime);
+    if (evidence.some((anchor) => index - anchor.index >= options.lookback))
+      return malformed();
+    return {
+      serial: number(candidate.serial, 1, candidateSerial, true),
+      side: sideOf(candidate.side),
+      seedAtr: number(candidate.seedAtr, Number.MIN_VALUE, SUPPORT_RESISTANCE_LIMITS.maxPrice * 2),
+      evidence
+    };
+  });
+  const active = array2(bag.active, SUPPORT_RESISTANCE_LIMITS.activeZones).map((entry) => zoneOf(entry, options, index, latestTime, startTime, generation));
+  if (new Set(candidates.map((entry) => entry.serial)).size !== candidates.length || new Set(active.map((entry) => entry.id)).size !== active.length || active.some((zone, position2) => index - zone.lastTouch.index > options.lookback || active.slice(position2 + 1).some((other) => zone.lower <= other.upper && zone.upper >= other.lower)))
+    return malformed();
+  const events = array2(bag.events, SUPPORT_RESISTANCE_LIMITS.activeZones).map((entry) => {
+    const event = object(entry);
+    if (event.kind !== "break" || event.index !== index || event.time !== latestTime || event.close !== bars.at(-1)?.close)
+      return malformed();
+    const zone = zoneOf(event.zone, options, index, latestTime, startTime, generation);
+    const buffer = zone.formationAtr * options.breakBufferAtr;
+    const close2 = price(event.close);
+    if (zone.confirmedIndex >= index || (zone.side === "support" ? close2 >= zone.lower - buffer : close2 <= zone.upper + buffer))
+      return malformed();
+    return { kind: "break", index, time: latestTime, close: close2, zone };
+  });
+  if ((/* @__PURE__ */ new Set([...active.map((entry) => entry.id), ...events.map((entry) => entry.zone.id)])).size !== active.length + events.length)
+    return malformed();
+  return {
+    index,
+    startTime,
+    generation,
+    candidateSerial,
+    atr: atr2,
+    seedSum,
+    bars,
+    candidates,
+    active,
+    events
+  };
+}
+function preflight(value) {
+  let remaining = SUPPORT_RESISTANCE_LIMITS.snapshotNodes;
+  const seen = /* @__PURE__ */ new Set();
+  function visit(node, depth) {
+    remaining -= 1;
+    if (remaining < 0 || depth > SUPPORT_RESISTANCE_LIMITS.snapshotDepth)
+      throw new SupportResistanceError("snapshot-oversized");
+    if (typeof node === "string") {
+      if (node.length > SUPPORT_RESISTANCE_LIMITS.snapshotString)
+        throw new SupportResistanceError("snapshot-oversized");
+      return;
+    }
+    if (typeof node === "number") {
+      if (!Number.isFinite(node))
+        malformed();
+      return;
+    }
+    if (node === null || typeof node === "boolean")
+      return;
+    if (typeof node !== "object" || seen.has(node))
+      malformed();
+    seen.add(node);
+    if (Array.isArray(node)) {
+      if (node.length > SUPPORT_RESISTANCE_LIMITS.lookback[1])
+        throw new SupportResistanceError("snapshot-oversized");
+      if (Object.getPrototypeOf(node) !== Array.prototype)
+        malformed();
+      for (const key in node) {
+        const position2 = Number(key);
+        if (!Number.isInteger(position2) || position2 < 0 || position2 >= node.length || String(position2) !== key)
+          malformed();
+      }
+      for (let position2 = 0; position2 < node.length; position2 += 1) {
+        const element = Object.getOwnPropertyDescriptor(node, position2);
+        if (element === void 0 || !("value" in element))
+          malformed();
+        visit(element.value, depth + 1);
+      }
+    } else {
+      const bag = object(node);
+      let keyCount = 0;
+      for (const key in bag) {
+        keyCount += 1;
+        if (keyCount > SUPPORT_RESISTANCE_LIMITS.snapshotObjectKeys || key.length > SUPPORT_RESISTANCE_LIMITS.snapshotString)
+          throw new SupportResistanceError("snapshot-oversized");
+        const descriptor = Object.getOwnPropertyDescriptor(bag, key);
+        if (descriptor === void 0 || !("value" in descriptor))
+          malformed();
+        visit(descriptor.value, depth + 1);
+      }
+    }
+    seen.delete(node);
+  }
+  visit(value, 0);
+}
+function readSnapshot(value, expected) {
+  preflight(value);
+  const bag = object(value);
+  if (bag.version !== 1)
+    throw new SupportResistanceError("snapshot-version");
+  let options;
+  try {
+    options = readOptions(bag.options);
+    const optionBag = object(bag.options);
+    if (Object.keys(optionBag).length !== Object.keys(options).length)
+      throw new SupportResistanceError("snapshot-options");
+  } catch {
+    throw new SupportResistanceError("snapshot-options");
+  }
+  if (expected !== void 0 && JSON.stringify(options) !== JSON.stringify(expected))
+    throw new SupportResistanceError("snapshot-options");
+  const checkpoint = stateOf(bag.checkpoint, options);
+  const suffix = array2(bag.suffix, options.correctionBars).map(readBar);
+  if (checkpoint.index >= 0 && suffix.length !== options.correctionBars)
+    return malformed();
+  let previousTime = checkpoint.bars.at(-1)?.time ?? -1;
+  for (const bar of suffix) {
+    if (!bar.closed || bar.time <= previousTime)
+      return malformed();
+    previousTime = bar.time;
+  }
+  if (checkpoint.index + suffix.length >= SUPPORT_RESISTANCE_LIMITS.maxBars)
+    return malformed();
+  return { version: 1, options, checkpoint, suffix };
+}
+
+// ../runtime/dist/structures/decisions.js
+var SUPPORT_RESISTANCE_DECISIONS = Object.freeze({
+  pivot: "strict left, non-strict right; high processed before low",
+  assignment: "same side; nearest arithmetic evidence mean within tolerance; oldest serial wins ties",
+  tolerance: "candidate seed ATR times toleranceAtr, or abs(candidate mean) times tolerancePercent / 100",
+  center: "arithmetic mean of retained independent anchors (latest 64, expired anchors removed)",
+  formationAtr: "ATR after the confirming closed bar, not the historical pivot anchor",
+  bounds: "evidence min/max, symmetrically padded to minWidthAtr * confirmation ATR; lower clamped to positive evidence minimum / 2 and upper extended to preserve minimum width",
+  activeTouches: "confirmed high or low anchors inside frozen bounds, spaced by anchor index; all pre-existing zones evaluated before any activation",
+  side: "confirmation close above/below center; at center retain low/support or high/resistance provenance",
+  strength: "independent touch count + min((last anchor index - first anchor index) / lookback, 1)",
+  candidateExpiry: "drop evidence older than lookback bars by anchor index; drop empty candidates",
+  activeExpiry: "current index - last touch anchor index > lookback; break takes precedence",
+  evidence: "latest 64 anchors; active first/last/count survive evidence eviction",
+  capacity: "128 candidates; 32 active; 1..8 selected; selection never erases active state",
+  candidateEviction: "oldest last anchor then oldest serial",
+  activeEviction: "lowest strength then oldest last anchor then oldest generation",
+  terminal: "all breaks on latest committed bar only (at most 32), including unselected zones",
+  order: "pre-existing breaks, expiry, confirmed pivot touches, candidate acceptance, selection",
+  overlap: "inclusive intersection with any active zone rejects activation and consumes candidate; no merge",
+  selection: "distance from close to band, higher strength, lower bound, older generation; side ranks preserve this order",
+  identity: "sr:<cold replay first epoch-ms>:<monotonic generation>; <=1e9 closed bars; restore preserves counters",
+  correction: "checkpoint immediately before suffix; replay entire retained suffix; older time reset-required; cold replay is discontinuous"
+});
+
+// ../runtime/dist/structures/structures.js
+function inputBar(input2) {
+  try {
+    return readBar(input2);
+  } catch {
+    return null;
+  }
+}
+function barWindow(bars, capacity) {
+  const window = new RingBuffer(capacity);
+  for (const incoming of bars)
+    window.append(incoming);
+  return window;
+}
+function chronologicalBars(window) {
+  const bars = [];
+  for (let age = window.length - 1; age >= 0; age -= 1) {
+    const retained = window.at(age);
+    if (retained === void 0)
+      throw new Error("support-resistance-history-missing");
+    bars.push(retained);
+  }
+  return bars;
+}
+function engineFrom(snapshot6) {
+  const options = snapshot6.options;
+  const checkpointBars = barWindow(snapshot6.checkpoint.bars, options.lookback);
+  let checkpoint = { ...snapshot6.checkpoint, bars: [] };
+  let suffix = [...snapshot6.suffix];
+  let stateBars = barWindow(snapshot6.checkpoint.bars, options.lookback);
+  let state2 = suffix.reduce((current, bar) => advance(current, bar, options, stateBars), checkpoint);
+  const currentFrame = () => freezePublic(frameOf(state2, options, stateBars.at(0)));
+  return Object.freeze({
+    options,
+    frame: currentFrame,
+    push(input2) {
+      const bar = inputBar(input2);
+      if (bar === null)
+        return { kind: "invalid-input" };
+      if (!bar.closed)
+        return { kind: "forming" };
+      const latest = stateBars.at(0);
+      if (latest !== void 0 && bar.time <= latest.time) {
+        const retained = suffix.find((entry) => entry.time === bar.time) ?? chronologicalBars(checkpointBars).find((entry) => entry.time === bar.time);
+        if (retained !== void 0) {
+          if (sameBar(retained, bar))
+            return { kind: "duplicate", frame: currentFrame() };
+          return {
+            kind: suffix.some((entry) => entry.time === bar.time) ? "correction-required" : "reset-required"
+          };
+        }
+        return { kind: "out-of-order" };
+      }
+      if (state2.index + 1 >= SUPPORT_RESISTANCE_LIMITS.maxBars)
+        return { kind: "history-limit" };
+      state2 = advance(state2, bar, options, stateBars);
+      suffix.push(bar);
+      if (suffix.length > options.correctionBars) {
+        checkpoint = advance(checkpoint, suffix[0], options, checkpointBars);
+        suffix.shift();
+      }
+      return { kind: "committed", frame: currentFrame() };
+    },
+    snapshot() {
+      return freezePublic({
+        version: 1,
+        options,
+        checkpoint: { ...checkpoint, bars: chronologicalBars(checkpointBars) },
+        suffix: [...suffix]
+      });
+    },
+    correct(input2) {
+      const bar = inputBar(input2);
+      if (bar === null)
+        return { kind: "invalid-input" };
+      if (!bar.closed)
+        return { kind: "forming" };
+      const position2 = suffix.findIndex((entry) => entry.time === bar.time);
+      if (position2 < 0)
+        return {
+          kind: bar.time <= (checkpointBars.at(0)?.time ?? -1) ? "reset-required" : "not-found"
+        };
+      if (sameBar(suffix[position2], bar))
+        return { kind: "duplicate" };
+      const replacement = suffix.map((entry, index) => index === position2 ? bar : entry);
+      const frames = [];
+      const replayBars = barWindow(chronologicalBars(checkpointBars), options.lookback);
+      let replayed = checkpoint;
+      for (const entry of replacement) {
+        replayed = advance(replayed, entry, options, replayBars);
+        frames.push(freezePublic(frameOf(replayed, options, replayBars.at(0))));
+      }
+      suffix = replacement;
+      state2 = replayed;
+      stateBars = replayBars;
+      return freezePublic({
+        kind: "corrected",
+        frames: frames.slice(position2),
+        frame: currentFrame()
+      });
+    }
+  });
+}
+function createSupportResistanceEngine(options) {
+  return engineFrom({
+    version: 1,
+    options: normalizeSupportResistanceOptions(options),
+    checkpoint: emptyState(),
+    suffix: []
+  });
+}
+function restoreSupportResistanceEngine(snapshot6, options) {
+  const expected = options === void 0 ? void 0 : normalizeSupportResistanceOptions(options);
+  return engineFrom(readSnapshot(snapshot6, expected));
+}
+
+// ../runtime/dist/ta/supportResistanceZones.js
+var SELECTOR_FIELDS = SUPPORT_RESISTANCE_SELECTOR_FIELDS;
+function selectorBuffers(capacity) {
+  return {
+    lower: new Float64RingBuffer(capacity),
+    upper: new Float64RingBuffer(capacity),
+    generation: new Float64RingBuffer(capacity),
+    active: new Float64RingBuffer(capacity),
+    terminal: new Float64RingBuffer(capacity)
+  };
+}
+function selectorView(buffers) {
+  return Object.freeze({
+    lower: makeSeriesView(buffers.lower),
+    upper: makeSeriesView(buffers.upper),
+    generation: makeSeriesView(buffers.generation),
+    active: makeSeriesView(buffers.active),
+    terminal: makeSeriesView(buffers.terminal)
+  });
+}
+function createSupportResistanceSlot(engine, capacity, restoredBuffers) {
+  const buffers = /* @__PURE__ */ new Map();
+  for (const key of SUPPORT_RESISTANCE_SELECTOR_KEYS)
+    buffers.set(key, restoredBuffers?.get(key) ?? selectorBuffers(capacity));
+  const views = /* @__PURE__ */ new Map();
+  const view = (key) => {
+    const cached = views.get(key);
+    if (cached !== void 0)
+      return cached;
+    const channel = buffers.get(key);
+    if (channel === void 0)
+      throw new Error("zone-selector-missing");
+    const created = selectorView(channel);
+    views.set(key, created);
+    return created;
+  };
+  const slot = {
+    kind: "ta.supportResistanceZones",
+    engine,
+    buffers,
+    assignments: /* @__PURE__ */ new Map(),
+    lastTime: null,
+    symbol: null,
+    interval: null,
+    frame: engine.frame(),
+    outputs: Object.freeze({
+      get support1() {
+        return view("support1");
+      },
+      get support2() {
+        return view("support2");
+      },
+      get support3() {
+        return view("support3");
+      },
+      get support4() {
+        return view("support4");
+      },
+      get support5() {
+        return view("support5");
+      },
+      get support6() {
+        return view("support6");
+      },
+      get support7() {
+        return view("support7");
+      },
+      get support8() {
+        return view("support8");
+      },
+      get resistance1() {
+        return view("resistance1");
+      },
+      get resistance2() {
+        return view("resistance2");
+      },
+      get resistance3() {
+        return view("resistance3");
+      },
+      get resistance4() {
+        return view("resistance4");
+      },
+      get resistance5() {
+        return view("resistance5");
+      },
+      get resistance6() {
+        return view("resistance6");
+      },
+      get resistance7() {
+        return view("resistance7");
+      },
+      get resistance8() {
+        return view("resistance8");
+      },
+      get frame() {
+        return slot.frame;
+      }
+    })
+  };
+  return slot;
+}
+function selectSupportResistanceAssignments(frame2, previousActive) {
+  const assignments = /* @__PURE__ */ new Map();
+  const reserved = /* @__PURE__ */ new Set();
+  for (const [key, generation] of previousActive) {
+    const broken = frame2.events.find((event) => event.zone.generation === generation);
+    if (broken === void 0)
+      continue;
+    assignments.set(key, { zone: broken.zone, terminal: true });
+    reserved.add(broken.zone.id);
+  }
+  for (const zone of frame2.zones) {
+    if (assignments.size >= SUPPORT_RESISTANCE_LIMITS.maxZones[1])
+      break;
+    if (reserved.has(zone.id))
+      continue;
+    const key = SUPPORT_RESISTANCE_SELECTOR_KEYS.find((entry) => entry.startsWith(zone.side) && !assignments.has(entry));
+    if (key !== void 0)
+      assignments.set(key, { zone, terminal: false });
+  }
+  return assignments;
+}
+function assignSupportResistanceSelectors(slot, frame2 = slot.engine.frame()) {
+  slot.frame = frame2;
+  const previousActive = /* @__PURE__ */ new Map();
+  for (const [key, previous] of slot.assignments) {
+    if (!previous.terminal)
+      previousActive.set(key, previous.zone.generation);
+  }
+  const assignments = selectSupportResistanceAssignments(frame2, previousActive);
+  slot.assignments = assignments;
+  for (const [key, channel] of slot.buffers) {
+    const selected = assignments.get(key);
+    const values = {
+      lower: selected?.zone.lower ?? Number.NaN,
+      upper: selected?.zone.upper ?? Number.NaN,
+      generation: selected?.zone.generation ?? Number.NaN,
+      active: selected === void 0 ? 0 : Number(!selected.terminal),
+      terminal: Number(selected?.terminal ?? false)
+    };
+    for (const field of SELECTOR_FIELDS)
+      channel[field].append(values[field]);
+  }
+}
+function isZoneSlot(value) {
+  return typeof value === "object" && value !== null && "kind" in value && value.kind === "ta.supportResistanceZones";
+}
+function supportResistanceZones(slotId, opts) {
+  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
+  if (ctx === null)
+    throw new Error("ta.supportResistanceZones called outside an active script step");
+  const normalized = normalizeSupportResistanceOptions(opts);
+  const existing = ctx.stream.taSlots.get(slotId);
+  let slot = isZoneSlot(existing) ? existing : void 0;
+  const bar = ctx.stream.bar;
+  if (slot === void 0 || JSON.stringify(slot.engine.options) !== JSON.stringify(normalized) || slot.symbol !== null && slot.symbol !== bar.symbol || slot.interval !== null && slot.interval !== bar.interval) {
+    slot = createSupportResistanceSlot(createSupportResistanceEngine(opts), ctx.stream.ohlcv.close.capacity);
+    ctx.stream.taSlots.set(slotId, slot);
+  }
+  slot.symbol = bar.symbol;
+  slot.interval = bar.interval;
+  if (ctx.isTick)
+    return slot.outputs;
+  const outcome = slot.engine.push({
+    time: bar.time,
+    open: Number(bar.open),
+    high: Number(bar.high),
+    low: Number(bar.low),
+    close: Number(bar.close),
+    closed: true
+  });
+  if (outcome.kind === "duplicate")
+    return slot.outputs;
+  if (outcome.kind !== "committed")
+    throw new Error(`support-resistance-${outcome.kind}`);
+  assignSupportResistanceSelectors(slot, outcome.frame);
+  slot.lastTime = bar.time;
+  return slot.outputs;
+}
+
 // ../runtime/dist/ta/adl.js
 function getCtx3() {
   const ctx = ACTIVE_RUNTIME_CONTEXT.current;
@@ -5891,11 +6816,11 @@ function emit(slot) {
     return Number.NaN;
   return slot.sumRanges / slot.length;
 }
-function closeStep(slot, high, low, time2) {
-  if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(time2)) {
+function closeStep(slot, high, low, time3) {
+  if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(time3)) {
     return emit(slot);
   }
-  const dayKey = Math.floor(time2 / MS_PER_DAY);
+  const dayKey = Math.floor(time3 / MS_PER_DAY);
   if (Number.isNaN(slot.currentDayKey)) {
     slot.currentDayKey = dayKey;
     slot.dailyHigh = high;
@@ -5926,18 +6851,13 @@ function adr(slotId, opts) {
   const bar = ctx.stream.bar;
   const high = +bar.high;
   const low = +bar.low;
-  const time2 = bar.time;
+  const time3 = bar.time;
   if (ctx.isTick) {
     slot.outBuffer.replaceHead(emit(slot));
   } else {
-    slot.outBuffer.append(closeStep(slot, high, low, time2));
+    slot.outBuffer.append(closeStep(slot, high, low, time3));
   }
   return slot.series;
-}
-
-// ../runtime/dist/ta/lib/wilderSmoothing.js
-function wilderStep(prev, sample, length) {
-  return (prev * (length - 1) + sample) / length;
 }
 
 // ../runtime/dist/ta/lib/directionalState.js
@@ -8010,12 +8930,12 @@ function crossLine(arg1, arg2, arg3) {
 
 // ../runtime/dist/emit/draw/lines/horizontalLine.js
 var OUTSIDE_CTX_MESSAGE55 = "draw.horizontalLine called outside an active script step";
-function horizontalLineImpl(slotId, price, opts) {
+function horizontalLineImpl(slotId, price2, opts) {
   const ctx = ACTIVE_RUNTIME_CONTEXT.current;
   if (ctx === null)
     throw new Error(OUTSIDE_CTX_MESSAGE55);
   const subId = nextSubId(ctx, slotId);
-  const state2 = { kind: "horizontal-line", price, style: opts };
+  const state2 = { kind: "horizontal-line", price: price2, style: opts };
   return createDrawingHandle(slotId, subId, "horizontal-line", state2);
 }
 function horizontalLine(arg1, arg2, arg3) {
@@ -8078,12 +8998,12 @@ function trendAngle(arg1, arg2, arg3, arg4) {
 
 // ../runtime/dist/emit/draw/lines/verticalLine.js
 var OUTSIDE_CTX_MESSAGE59 = "draw.verticalLine called outside an active script step";
-function verticalLineImpl(slotId, time2, opts) {
+function verticalLineImpl(slotId, time3, opts) {
   const ctx = ACTIVE_RUNTIME_CONTEXT.current;
   if (ctx === null)
     throw new Error(OUTSIDE_CTX_MESSAGE59);
   const subId = nextSubId(ctx, slotId);
-  const state2 = { kind: "vertical-line", time: time2, style: opts };
+  const state2 = { kind: "vertical-line", time: time3, style: opts };
   return createDrawingHandle(slotId, subId, "vertical-line", state2);
 }
 function verticalLine(arg1, arg2, arg3) {
@@ -8366,7 +9286,7 @@ var DRAW_NAMESPACE = new Proxy(KIND_IMPLS, {
 
 // ../runtime/dist/emit/hline.js
 var OUTSIDE_CTX_MESSAGE69 = "hline called outside an active script step";
-function hlineImpl(ctx, slotId, price, opts) {
+function hlineImpl(ctx, slotId, price2, opts) {
   const style = {
     kind: "horizontal-line",
     lineWidth: opts.lineWidth ?? 1,
@@ -8391,7 +9311,7 @@ function hlineImpl(ctx, slotId, price, opts) {
     style,
     bar: ctx.barIndex(),
     time: ctx.stream.bar.time,
-    value: Number.isFinite(price) ? price : null,
+    value: Number.isFinite(price2) ? price2 : null,
     color: opts.color ?? null,
     meta: {},
     pane,
@@ -8487,7 +9407,7 @@ var ORDER_LABEL_SLOT_SUFFIX = "#label";
 function freezePosition(size, avgPrice, entryBar) {
   return Object.freeze({ size, avgPrice, entryBar });
 }
-function applyOrderToPosition(prev, emission, bar, price) {
+function applyOrderToPosition(prev, emission, bar, price2) {
   if (emission.action === "close")
     return FLAT_ORDER_POSITION;
   const qty = emission.qty ?? 1;
@@ -8495,14 +9415,14 @@ function applyOrderToPosition(prev, emission, bar, price) {
   if (size === 0)
     return FLAT_ORDER_POSITION;
   if (prev.size === 0 || Math.sign(prev.size) !== Math.sign(size)) {
-    return freezePosition(size, finiteOrNull(price), bar);
+    return freezePosition(size, finiteOrNull(price2), bar);
   }
   const prevUnits = Math.abs(prev.size);
   const addedUnits = Math.abs(size) - prevUnits;
   if (addedUnits <= 0 || prev.avgPrice === null) {
     return freezePosition(size, prev.avgPrice, prev.entryBar);
   }
-  const weighted = (prev.avgPrice * prevUnits + price * addedUnits) / Math.abs(size);
+  const weighted = (prev.avgPrice * prevUnits + price2 * addedUnits) / Math.abs(size);
   return freezePosition(size, finiteOrNull(weighted), prev.entryBar);
 }
 function emitOrderMarkers(ctx, emission) {
@@ -8539,10 +9459,10 @@ function foldConfirmedOrders(ctx) {
   if (pending.length === 0)
     return;
   const bar = ctx.barIndex();
-  const price = Number(ctx.stream.bar.close);
+  const price2 = Number(ctx.stream.bar.close);
   let position2 = ctx.orderPosition;
   for (const record of pending) {
-    position2 = applyOrderToPosition(position2, record.emission, bar, price);
+    position2 = applyOrderToPosition(position2, record.emission, bar, price2);
     if (record.marker)
       emitOrderMarkers(ctx, record.emission);
   }
@@ -8646,22 +9566,22 @@ function volumeProfileConfigFromOpts(opts) {
 }
 function degenerateVolumeProfile(bars, bucketColor) {
   let totalVolume = 0;
-  let price = Number.NaN;
+  let price2 = Number.NaN;
   for (const bar of bars) {
     if (!Number.isFinite(bar.close))
       continue;
-    price = bar.close;
+    price2 = bar.close;
     if (Number.isFinite(bar.volume) && bar.volume > 0)
       totalVolume += bar.volume;
   }
-  if (!Number.isFinite(price) || totalVolume <= 0)
+  if (!Number.isFinite(price2) || totalVolume <= 0)
     return null;
-  const bucket = bucketColor === void 0 ? { price, volume: totalVolume } : { price, volume: totalVolume, color: bucketColor };
+  const bucket = bucketColor === void 0 ? { price: price2, volume: totalVolume } : { price: price2, volume: totalVolume, color: bucketColor };
   return {
     buckets: [bucket],
-    poc: price,
-    valHigh: price,
-    valLow: price
+    poc: price2,
+    valHigh: price2,
+    valLow: price2
   };
 }
 function emptyVolumeProfileSnapshot() {
@@ -8780,15 +9700,15 @@ function collectBars(ctx, anchor) {
   const { ohlcv } = ctx.stream;
   const bars = [];
   for (let lookback = ohlcv.close.length - 1; lookback >= 0; lookback -= 1) {
-    const time2 = ohlcv.time.at(lookback);
-    if (time2 < anchor)
+    const time3 = ohlcv.time.at(lookback);
+    if (time3 < anchor)
       continue;
     bars.push({
       close: ohlcv.close.at(lookback),
       high: ohlcv.high.at(lookback),
       low: ohlcv.low.at(lookback),
       open: ohlcv.open.at(lookback),
-      time: time2,
+      time: time3,
       volume: ohlcv.volume.at(lookback)
     });
   }
@@ -8848,8 +9768,8 @@ function readSource(ctx, source) {
       return +ctx.stream.bar.hlcc4;
   }
 }
-function fold(inCumPV, inCumV, inStarted, anchorTime, time2, src, volume) {
-  if (time2 < anchorTime) {
+function fold(inCumPV, inCumV, inStarted, anchorTime, time3, src, volume) {
+  if (time3 < anchorTime) {
     return { cumPV: inCumPV, cumV: inCumV, started: inStarted };
   }
   let cumPV = inCumPV;
@@ -8875,16 +9795,16 @@ function anchoredVwap(slotId, anchorTime, opts) {
   }
   const src = readSource(ctx, source);
   const volume = +ctx.stream.bar.volume;
-  const time2 = ctx.stream.bar.time;
+  const time3 = ctx.stream.bar.time;
   if (ctx.isTick) {
-    const next2 = fold(slot.prevClosedCumPV, slot.prevClosedCumV, slot.prevClosedStarted, slot.anchorTime, time2, src, volume);
+    const next2 = fold(slot.prevClosedCumPV, slot.prevClosedCumV, slot.prevClosedStarted, slot.anchorTime, time3, src, volume);
     slot.outBuffer.replaceHead(valueFromCum(next2.started, next2.cumPV, next2.cumV));
     return slot.series;
   }
   slot.prevClosedCumPV = slot.cumPV;
   slot.prevClosedCumV = slot.cumV;
   slot.prevClosedStarted = slot.started;
-  const next = fold(slot.cumPV, slot.cumV, slot.started, slot.anchorTime, time2, src, volume);
+  const next = fold(slot.cumPV, slot.cumV, slot.started, slot.anchorTime, time3, src, volume);
   slot.cumPV = next.cumPV;
   slot.cumV = next.cumV;
   slot.started = next.started;
@@ -9185,18 +10105,13 @@ function viewForOffset4(slot, offset) {
   }
   return view;
 }
-function trueRange2(high, low, prevClose) {
-  if (!Number.isFinite(prevClose))
-    return high - low;
-  return Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
-}
 function closeValue4(slot, high, low, close2) {
   if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close2)) {
     if (Number.isFinite(slot.atr))
       return slot.atr;
     return Number.NaN;
   }
-  const tr = trueRange2(high, low, slot.prevClose);
+  const tr = scalarTrueRange(high, low, slot.prevClose);
   slot.prevPrevClose = slot.prevClose;
   slot.prevClose = close2;
   slot.trCount += 1;
@@ -9205,8 +10120,8 @@ function closeValue4(slot, high, low, close2) {
     return Number.NaN;
   }
   if (slot.trCount === slot.length) {
+    slot.atr = wilderSeed(slot.seedTrSum, tr, slot.length);
     slot.seedTrSum += tr;
-    slot.atr = slot.seedTrSum / slot.length;
     slot.prevClosedAtr = slot.atr;
     return slot.atr;
   }
@@ -9220,7 +10135,7 @@ function tickValue4(slot, high, low, close2) {
   }
   if (slot.trCount < slot.length)
     return Number.NaN;
-  const tr = trueRange2(high, low, slot.prevPrevClose);
+  const tr = scalarTrueRange(high, low, slot.prevPrevClose);
   if (slot.trCount === slot.length) {
     return slot.atr;
   }
@@ -10231,7 +11146,7 @@ function initSlot26(length, capacity) {
     barCount: 0
   };
 }
-function trueRange3(high, low, prevClose) {
+function trueRange2(high, low, prevClose) {
   if (!Number.isFinite(prevClose))
     return high - low;
   return Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
@@ -10257,7 +11172,7 @@ function closeValue12(slot, high, low, close2, upper, lower) {
   if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close2)) {
     return Number.NaN;
   }
-  const tr = trueRange3(high, low, slot.prevClose);
+  const tr = trueRange2(high, low, slot.prevClose);
   slot.prevClosedSumTr = slot.sumTr;
   const evicted = slot.trWindow.length === slot.length ? slot.trWindow.at(slot.length - 1) : Number.NaN;
   slot.prevClosedEvictedTr = evicted;
@@ -10277,7 +11192,7 @@ function tickValue12(slot, high, low, close2, upper, lower) {
   }
   if (slot.barCount === 0)
     return Number.NaN;
-  const tr = trueRange3(high, low, slot.prevPrevClose);
+  const tr = trueRange2(high, low, slot.prevPrevClose);
   let synthSum = slot.prevClosedSumTr;
   if (Number.isFinite(slot.prevClosedEvictedTr))
     synthSum -= slot.prevClosedEvictedTr;
@@ -11768,15 +12683,15 @@ function collectBars2(ctx, from, to) {
   const { ohlcv } = ctx.stream;
   const bars = [];
   for (let lookback = ohlcv.close.length - 1; lookback >= 0; lookback -= 1) {
-    const time2 = ohlcv.time.at(lookback);
-    if (time2 < from || time2 > to)
+    const time3 = ohlcv.time.at(lookback);
+    if (time3 < from || time3 > to)
       continue;
     bars.push({
       close: ohlcv.close.at(lookback),
       high: ohlcv.high.at(lookback),
       low: ohlcv.low.at(lookback),
       open: ohlcv.open.at(lookback),
-      time: time2,
+      time: time3,
       volume: ohlcv.volume.at(lookback)
     });
   }
@@ -13368,46 +14283,10 @@ function initSlot63(capacity, leftLength, rightLength) {
   };
 }
 function scanUpPivot(highWindow, headHigh, leftLength, rightLength) {
-  const centreAge = rightLength;
-  const centreHigh = highWindow.at(centreAge);
-  if (!Number.isFinite(centreHigh))
-    return Number.NaN;
-  for (let k = 0; k < rightLength; k += 1) {
-    const v = k === 0 ? headHigh : highWindow.at(k);
-    if (!Number.isFinite(v))
-      return Number.NaN;
-    if (v > centreHigh)
-      return Number.NaN;
-  }
-  for (let k = centreAge + 1; k <= centreAge + leftLength; k += 1) {
-    const v = highWindow.at(k);
-    if (!Number.isFinite(v))
-      return Number.NaN;
-    if (v >= centreHigh)
-      return Number.NaN;
-  }
-  return centreHigh;
+  return confirmedPivot((age) => age === 0 && rightLength !== 0 ? headHigh : highWindow.at(age), leftLength, rightLength, "high");
 }
 function scanDownPivot(lowWindow, headLow, leftLength, rightLength) {
-  const centreAge = rightLength;
-  const centreLow = lowWindow.at(centreAge);
-  if (!Number.isFinite(centreLow))
-    return Number.NaN;
-  for (let k = 0; k < rightLength; k += 1) {
-    const v = k === 0 ? headLow : lowWindow.at(k);
-    if (!Number.isFinite(v))
-      return Number.NaN;
-    if (v < centreLow)
-      return Number.NaN;
-  }
-  for (let k = centreAge + 1; k <= centreAge + leftLength; k += 1) {
-    const v = lowWindow.at(k);
-    if (!Number.isFinite(v))
-      return Number.NaN;
-    if (v <= centreLow)
-      return Number.NaN;
-  }
-  return centreLow;
+  return confirmedPivot((age) => age === 0 && rightLength !== 0 ? headLow : lowWindow.at(age), leftLength, rightLength, "low");
 }
 function pivotsHighLow(slotId, opts) {
   const ctx = getCtx69();
@@ -13613,8 +14492,8 @@ function emitLevels(slot, levels, isTick) {
     slot.s3Buffer.append(levels.s3);
   }
 }
-function closeStep3(slot, time2, high, low, close2) {
-  const dayKey = Math.floor(time2 / MS_PER_DAY2);
+function closeStep3(slot, time3, high, low, close2) {
+  const dayKey = Math.floor(time3 / MS_PER_DAY2);
   snapshot(slot);
   if (slot.barCount === 0) {
     slot.barCount = 1;
@@ -13641,11 +14520,11 @@ function closeStep3(slot, time2, high, low, close2) {
   slot.barCount += 1;
   return computeLevels(slot);
 }
-function tickStep2(slot, time2, _high, _low, _close) {
+function tickStep2(slot, time3, _high, _low, _close) {
   if (slot.prevClosedBarCount === 0) {
     return makeNaNLevels();
   }
-  const dayKey = Math.floor(time2 / MS_PER_DAY2);
+  const dayKey = Math.floor(time3 / MS_PER_DAY2);
   const snapKey = slot.prevClosedCurrentDayKey;
   const snapPrevHigh = slot.prevClosedPrevDayHigh;
   const snapPrevLow = slot.prevClosedPrevDayLow;
@@ -14696,16 +15575,16 @@ function resultForOffset10(slot, offset) {
   }
   return cached;
 }
-function utcDayStart(time2) {
-  return Math.floor(time2 / DAY_MS) * DAY_MS;
+function utcDayStart(time3) {
+  return Math.floor(time3 / DAY_MS) * DAY_MS;
 }
-function sessionBoundaryFromDescriptor(time2, session2) {
+function sessionBoundaryFromDescriptor(time3, session2) {
   const parsed = parseSessionWindowMinutes(session2);
   if (parsed === null)
     return null;
-  const dayStart = utcDayStart(time2);
+  const dayStart = utcDayStart(time3);
   const boundary = dayStart + parsed.startMinutes * 6e4;
-  return time2 >= boundary ? boundary : boundary - DAY_MS;
+  return time3 >= boundary ? boundary : boundary - DAY_MS;
 }
 function diagnoseMissingSession(ctx, slotId) {
   const key = `session-info-missing|${slotId}`;
@@ -14740,15 +15619,15 @@ function collectBars3(ctx, sessionStart) {
   const { ohlcv } = ctx.stream;
   const bars = [];
   for (let lookback = ohlcv.close.length - 1; lookback >= 0; lookback -= 1) {
-    const time2 = ohlcv.time.at(lookback);
-    if (time2 <= sessionStart)
+    const time3 = ohlcv.time.at(lookback);
+    if (time3 <= sessionStart)
       continue;
     bars.push({
       close: ohlcv.close.at(lookback),
       high: ohlcv.high.at(lookback),
       low: ohlcv.low.at(lookback),
       open: ohlcv.open.at(lookback),
-      time: time2,
+      time: time3,
       volume: ohlcv.volume.at(lookback)
     });
   }
@@ -15669,15 +16548,15 @@ function collectBars4(ctx) {
   const { fromTime, toTime } = ctx.stream.bar.viewport;
   const bars = [];
   for (let lookback = ohlcv.close.length - 1; lookback >= 0; lookback -= 1) {
-    const time2 = ohlcv.time.at(lookback);
-    if (time2 < fromTime || time2 > toTime)
+    const time3 = ohlcv.time.at(lookback);
+    if (time3 < fromTime || time3 > toTime)
       continue;
     bars.push({
       close: ohlcv.close.at(lookback),
       high: ohlcv.high.at(lookback),
       low: ohlcv.low.at(lookback),
       open: ohlcv.open.at(lookback),
-      time: time2,
+      time: time3,
       volume: ohlcv.volume.at(lookback)
     });
   }
@@ -15870,7 +16749,7 @@ function getCtx96() {
   }
   return ctx;
 }
-function trueRange4(high, low, prevClose) {
+function trueRange3(high, low, prevClose) {
   if (!Number.isFinite(prevClose))
     return high - low;
   return Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
@@ -15934,7 +16813,7 @@ function closeStep8(slot, high, low, close2) {
   slot.prevClosedRunningPlus = slot.runningPlus;
   slot.prevClosedRunningMinus = slot.runningMinus;
   slot.prevClosedRunningTr = slot.runningTr;
-  const tr = trueRange4(high, low, slot.prevClose);
+  const tr = trueRange3(high, low, slot.prevClose);
   const vmPlus = Number.isFinite(slot.prevLow) ? Math.abs(high - slot.prevLow) : 0;
   const vmMinus = Number.isFinite(slot.prevHigh) ? Math.abs(low - slot.prevHigh) : 0;
   slot.prevPrevHigh = slot.prevHigh;
@@ -15975,7 +16854,7 @@ function tickStep7(slot, high, low, close2) {
   if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close2)) {
     return { plus: Number.NaN, minus: Number.NaN };
   }
-  const tr = trueRange4(high, low, slot.prevPrevClose);
+  const tr = trueRange3(high, low, slot.prevPrevClose);
   const vmPlus = Number.isFinite(slot.prevPrevLow) ? Math.abs(high - slot.prevPrevLow) : 0;
   const vmMinus = Number.isFinite(slot.prevPrevHigh) ? Math.abs(low - slot.prevPrevHigh) : 0;
   const runningPlus = slot.prevClosedRunningPlus - slot.evictedPlus + vmPlus;
@@ -16046,8 +16925,8 @@ function readSource2(ctx, source) {
       return +ctx.stream.bar.hlcc4;
   }
 }
-function dayKeyOf(time2) {
-  return Math.floor(time2 / MS_PER_DAY3);
+function dayKeyOf(time3) {
+  return Math.floor(time3 / MS_PER_DAY3);
 }
 function fold7(inCumPV, inCumV, inDayKey, dayKey, src, volume) {
   let cumPV = inCumPV;
@@ -16498,6 +17377,7 @@ function zigZag(slotId, opts) {
 
 // ../runtime/dist/ta/registry.js
 var TA_REGISTRY = Object.freeze({
+  supportResistanceZones,
   sma,
   ema,
   stdev,
@@ -17695,7 +18575,45 @@ function isStreamSnapshot(value) {
   return bufferKeys.every((key) => isBufferArray(buffers[key]));
 }
 function isSlotsRecord(value) {
-  return isRecord2(value) && Object.values(value).every((entry) => isJsonValue2(entry));
+  return isRecord2(value) && Object.values(value).every((entry) => {
+    if (isRecord2(entry) && entry.kind === "ta.supportResistanceZones") {
+      const fields = [
+        "kind",
+        "version",
+        "engine",
+        "lastTime",
+        "stream",
+        "assignments",
+        "channels"
+      ];
+      if (Object.keys(entry).some((key) => !fields.includes(key)))
+        return false;
+      if (typeof entry.version !== "number" || !(entry.lastTime === null || typeof entry.lastTime === "number" && Number.isSafeInteger(entry.lastTime)))
+        return false;
+      if (!Array.isArray(entry.assignments) || entry.assignments.length > SUPPORT_RESISTANCE_LIMITS.maxZones[1])
+        return false;
+      if (!entry.assignments.every((assignment) => isRecord2(assignment) && Object.keys(assignment).length === 3 && typeof assignment.key === "string" && typeof assignment.generation === "number" && typeof assignment.terminal === "boolean"))
+        return false;
+      if (!isRecord2(entry.stream) || Object.keys(entry.stream).length !== 2 || ![entry.stream.symbol, entry.stream.interval].every((identity) => identity === null || typeof identity === "string" && identity.length <= SUPPORT_RESISTANCE_LIMITS.snapshotString))
+        return false;
+      try {
+        readSnapshot(entry.engine, void 0);
+      } catch {
+        return false;
+      }
+      if (!isRecord2(entry.channels) || Object.keys(entry.channels).length !== SUPPORT_RESISTANCE_SELECTOR_KEYS.length)
+        return false;
+      for (const channel of Object.values(entry.channels)) {
+        if (!isRecord2(channel) || Object.keys(channel).length !== SUPPORT_RESISTANCE_SELECTOR_FIELDS.length)
+          return false;
+        for (const buffer of Object.values(channel)) {
+          if (!isRecord2(buffer) || Object.keys(buffer).length !== 3 || typeof buffer.headIndex !== "number" || typeof buffer.filled !== "number" || !Array.isArray(buffer.values) || buffer.values.length > SUPPORT_RESISTANCE_LIMITS.selectorHistory || !buffer.values.every((cell) => cell === null || typeof cell === "number"))
+            return false;
+        }
+      }
+    }
+    return isJsonValue2(entry);
+  });
 }
 function isOrderPosition(value) {
   if (!isRecord2(value))
@@ -17740,6 +18658,170 @@ function validateSnapshot(snap) {
     return true;
   }
   return isSlotsRecord(snap.slots);
+}
+
+// ../runtime/dist/ta/support-resistance/persistence.js
+var MAX_SELECTOR_CAPACITY = SUPPORT_RESISTANCE_LIMITS.selectorHistory;
+var invalid = () => {
+  throw new SnapshotError("support-resistance-snapshot-invalid");
+};
+function jsonData(value) {
+  if (value === null || typeof value === "string" || typeof value === "boolean")
+    return value;
+  if (typeof value === "number" && Number.isFinite(value))
+    return value;
+  if (Array.isArray(value))
+    return value.map((entry) => jsonData(entry));
+  if (isRecord(value))
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, jsonData(entry)]));
+  return invalid();
+}
+function serialiseSupportResistanceSlot(slot) {
+  return {
+    kind: slot.kind,
+    version: 1,
+    engine: jsonData(slot.engine.snapshot()),
+    lastTime: slot.lastTime,
+    stream: { symbol: slot.symbol, interval: slot.interval },
+    assignments: [...slot.assignments].map(([key, entry]) => ({
+      key,
+      generation: entry.zone.generation,
+      terminal: entry.terminal
+    })),
+    channels: Object.fromEntries([...slot.buffers].map(([key, channel]) => [
+      key,
+      Object.fromEntries(SELECTOR_FIELDS.map((field) => [field, serialiseBuffer(channel[field])]))
+    ]))
+  };
+}
+function channelBuffer(value, capacity, headIndex) {
+  if (!isRecord(value) || !Array.isArray(value.values) || value.values.length !== capacity || value.headIndex !== headIndex || !isBufferSnapshot(value))
+    return invalid();
+  return restoreBuffer(value, capacity) ?? invalid();
+}
+function readChannel(value, capacity, headIndex) {
+  if (!isRecord(value) || Object.keys(value).length !== SELECTOR_FIELDS.length)
+    return invalid();
+  return {
+    lower: channelBuffer(value.lower, capacity, headIndex),
+    upper: channelBuffer(value.upper, capacity, headIndex),
+    generation: channelBuffer(value.generation, capacity, headIndex),
+    active: channelBuffer(value.active, capacity, headIndex),
+    terminal: channelBuffer(value.terminal, capacity, headIndex)
+  };
+}
+function selectorKey(value) {
+  return SUPPORT_RESISTANCE_SELECTOR_KEYS.find((key) => key === value) ?? null;
+}
+function restoreSupportResistanceSlot(value, expectedCapacity) {
+  try {
+    if (!isRecord(value) || value.kind !== "ta.supportResistanceZones" || value.version !== 1 || !isRecord(value.channels))
+      return invalid();
+    if (Object.keys(value.channels).length !== SUPPORT_RESISTANCE_SELECTOR_KEYS.length)
+      return invalid();
+    const firstChannel = value.channels.support1;
+    if (!isRecord(firstChannel) || !isRecord(firstChannel.lower) || !Array.isArray(firstChannel.lower.values) || firstChannel.lower.values.length > MAX_SELECTOR_CAPACITY || !isBufferSnapshot(firstChannel.lower))
+      return invalid();
+    const capacity = firstChannel.lower.values.length;
+    if (capacity < 1 || capacity > MAX_SELECTOR_CAPACITY || expectedCapacity !== void 0 && expectedCapacity !== capacity)
+      return invalid();
+    const engine = restoreSupportResistanceEngine(value.engine);
+    const frame2 = engine.frame();
+    if (value.lastTime !== frame2.time)
+      return invalid();
+    if (!Array.isArray(value.assignments) || value.assignments.length > SUPPORT_RESISTANCE_LIMITS.maxZones[1])
+      return invalid();
+    const buffers = /* @__PURE__ */ new Map();
+    const expectedLength = Math.min(frame2.index + 1, capacity);
+    for (const key of SUPPORT_RESISTANCE_SELECTOR_KEYS) {
+      const channel = readChannel(value.channels[key], capacity, frame2.index < 0 ? -1 : frame2.index % capacity);
+      if (SELECTOR_FIELDS.some((field) => channel[field].length !== expectedLength))
+        return invalid();
+      for (let age = 0; age < expectedLength; age += 1) {
+        const lower = channel.lower.at(age);
+        const upper = channel.upper.at(age);
+        const generation = channel.generation.at(age);
+        const active = channel.active.at(age);
+        const terminal = channel.terminal.at(age);
+        if (active !== 0 && active !== 1 || terminal !== 0 && terminal !== 1 || active + terminal > 1)
+          return invalid();
+        if (active + terminal === 0) {
+          if (![lower, upper, generation].every(Number.isNaN))
+            return invalid();
+        } else if (!(lower > 0 && upper >= lower && Number.isSafeInteger(generation) && generation > 0 && generation <= 2 * (frame2.index + 1)))
+          return invalid();
+        if (terminal === 1 && age + 1 < expectedLength && (channel.generation.at(age + 1) !== generation || channel.active.at(age + 1) !== 1 || channel.lower.at(age + 1) !== lower || channel.upper.at(age + 1) !== upper))
+          return invalid();
+      }
+      buffers.set(key, channel);
+    }
+    for (let age = 0; age < expectedLength; age += 1) {
+      const seen = /* @__PURE__ */ new Set();
+      let occupied = 0;
+      for (const channel of buffers.values()) {
+        const generation = channel.generation.at(age);
+        if (Number.isNaN(generation))
+          continue;
+        if (seen.has(generation))
+          return invalid();
+        seen.add(generation);
+        occupied += 1;
+      }
+      if (occupied > SUPPORT_RESISTANCE_LIMITS.maxZones[1])
+        return invalid();
+    }
+    const slot = createSupportResistanceSlot(engine, capacity, buffers);
+    const assignments = /* @__PURE__ */ new Map();
+    const generations = /* @__PURE__ */ new Set();
+    for (const rawEntry of value.assignments) {
+      if (!isRecord(rawEntry) || typeof rawEntry.terminal !== "boolean")
+        return invalid();
+      const key = selectorKey(rawEntry.key);
+      const zone = rawEntry.terminal ? frame2.events.find((event) => event.zone.generation === rawEntry.generation)?.zone : frame2.zones.find((entry) => entry.generation === rawEntry.generation);
+      if (key === null || zone === void 0 || !key.startsWith(zone.side) || assignments.has(key) || generations.has(zone.generation))
+        return invalid();
+      assignments.set(key, { zone, terminal: rawEntry.terminal });
+      generations.add(zone.generation);
+    }
+    if (expectedLength > 0)
+      for (const [key, channel] of buffers) {
+        const assignment = assignments.get(key);
+        if (assignment === void 0) {
+          if (!Number.isNaN(channel.generation.at(0)))
+            return invalid();
+        } else if (channel.generation.at(0) !== assignment.zone.generation || channel.lower.at(0) !== assignment.zone.lower || channel.upper.at(0) !== assignment.zone.upper || channel.terminal.at(0) !== Number(assignment.terminal))
+          return invalid();
+      }
+    const previousActive = /* @__PURE__ */ new Map();
+    for (const [key, channel] of buffers) {
+      if (expectedLength > 1 && channel.active.at(1) === 1)
+        previousActive.set(key, channel.generation.at(1));
+      else if (capacity === 1 && assignments.get(key)?.terminal)
+        previousActive.set(key, channel.generation.at(0));
+    }
+    const expectedAssignments = selectSupportResistanceAssignments(frame2, previousActive);
+    if (assignments.size !== expectedAssignments.size || [...expectedAssignments].some(([key, expected]) => {
+      const actual = assignments.get(key);
+      return actual === void 0 || actual.zone.generation !== expected.zone.generation || actual.terminal !== expected.terminal;
+    }))
+      return invalid();
+    const stream = value.stream;
+    const validIdentity = (entry) => entry === null || typeof entry === "string" && entry.length <= SUPPORT_RESISTANCE_LIMITS.snapshotString;
+    if (!isRecord(stream) || Object.keys(stream).length !== 2 || !validIdentity(stream.symbol) || !validIdentity(stream.interval))
+      return invalid();
+    slot.symbol = stream.symbol;
+    slot.interval = stream.interval;
+    slot.assignments = assignments;
+    slot.lastTime = frame2.time;
+    return slot;
+  } catch (error) {
+    if (error instanceof SnapshotError)
+      throw error;
+    return invalid();
+  }
+}
+function isSupportResistanceSlot(value) {
+  return isRecord(value) && value.kind === "ta.supportResistanceZones" && "engine" in value;
 }
 
 // ../runtime/dist/ta/persistence.js
@@ -17895,6 +18977,8 @@ function restoreRsi(snapshot6) {
   };
 }
 function serialiseTaSlot(slot) {
+  if (isSupportResistanceSlot(slot))
+    return serialiseSupportResistanceSlot(slot);
   if (!isRecord(slot))
     return null;
   if (slot.kind === "ta.sma")
@@ -17908,6 +18992,8 @@ function serialiseTaSlot(slot) {
 function restoreTaSlot(snapshot6) {
   if (!isRecord(snapshot6))
     return null;
+  if (snapshot6.kind === "ta.supportResistanceZones")
+    return restoreSupportResistanceSlot(snapshot6);
   if (snapshot6.kind === "ta.sma")
     return restoreSma(snapshot6);
   if (snapshot6.kind === "ta.ema")
@@ -17929,16 +19015,17 @@ function serialiseTaSlots(stream) {
   }
   return Object.freeze(out);
 }
-function restoreTaSlots(stream, slots) {
-  stream.taSlots.clear();
+function stageTaSlots(slots, capacity) {
+  const staged = /* @__PURE__ */ new Map();
   for (const [key, value] of Object.entries(slots)) {
     if (!isTaSlotSnapshotKey(key))
       continue;
-    const slot = restoreTaSlot(value);
+    const slot = isRecord(value) && value.kind === "ta.supportResistanceZones" ? restoreSupportResistanceSlot(value, capacity) : restoreTaSlot(value);
     if (slot !== null) {
-      stream.taSlots.set(key.slice(TA_SLOT_PREFIX.length), slot);
+      staged.set(key.slice(TA_SLOT_PREFIX.length), slot);
     }
   }
+  return staged;
 }
 
 // ../runtime/dist/persistentStateStore.runtime.js
@@ -18084,6 +19171,53 @@ function restoreDependencySections(state2, dependencies) {
   }
 }
 function restoreStateSnapshot(state2, snapshot6) {
+  const primarySlots = primarySlotsOf(snapshot6);
+  const stagedTa = stageTaSlots(primarySlots, state2.mainStream.ohlcv.close.capacity);
+  for (const slot of stagedTa.values()) {
+    if (slot.kind === "ta.supportResistanceZones" && slot.lastTime !== snapshot6.lastBarTime && !(snapshot6.barIndex < 0 && slot.lastTime === null)) {
+      throw new SnapshotError("support-resistance-snapshot-clock-mismatch");
+    }
+  }
+  if (snapshot6.barIndex >= 0)
+    for (const key of Object.keys(state2.primary?.manifest.seriesCapacities ?? {})) {
+      if (key.startsWith("sr:") && !stagedTa.has(key.slice(3))) {
+        throw new SnapshotError("support-resistance-snapshot-missing-slot");
+      }
+    }
+  if ([...stagedTa.values()].some((slot) => slot.kind === "ta.supportResistanceZones")) {
+    try {
+      const mainSnapshot = resolveMainStreamSnapshot(snapshot6, state2.mainStream.bar.interval);
+      if (mainSnapshot === void 0)
+        throw new SnapshotError("support-resistance-snapshot-missing-stream");
+      const stagedMain = createStreamState({
+        interval: state2.mainStream.interval,
+        symbol: state2.mainStream.bar.symbol,
+        capacity: state2.mainStream.ohlcv.close.capacity
+      });
+      stagedMain.restoreFromSnapshot(mainSnapshot);
+      for (const slot of stagedTa.values())
+        if (slot.kind === "ta.supportResistanceZones" && slot.interval !== null && slot.interval !== mainSnapshot.interval) {
+          throw new SnapshotError("support-resistance-snapshot-stream-mismatch");
+        }
+      if (stagedMain.bar.time !== snapshot6.lastBarTime)
+        throw new SnapshotError("support-resistance-snapshot-clock-mismatch");
+      for (const [key, secondary] of state2.runtimeContext.secondaryStreams) {
+        const secondarySnapshot = snapshot6.streams[key];
+        if (secondarySnapshot === void 0)
+          continue;
+        const stagedSecondary = createStreamState({
+          interval: secondary.interval,
+          symbol: secondary.bar.symbol,
+          capacity: secondary.ohlcv.close.capacity
+        });
+        stagedSecondary.restoreFromSnapshot(secondarySnapshot);
+      }
+    } catch (error) {
+      if (error instanceof SnapshotError)
+        throw error;
+      throw new SnapshotError("support-resistance-snapshot-stream-invalid");
+    }
+  }
   state2.barIndex = Math.max(state2.barIndex, snapshot6.barIndex + 1);
   const stream = resolveMainStreamSnapshot(snapshot6, state2.mainStream.bar.interval);
   if (stream !== void 0) {
@@ -18095,8 +19229,9 @@ function restoreStateSnapshot(state2, snapshot6) {
       secondary.restoreFromSnapshot(secondarySnapshot);
     }
   }
-  const primarySlots = primarySlotsOf(snapshot6);
-  restoreTaSlots(state2.mainStream, primarySlots);
+  state2.mainStream.taSlots.clear();
+  for (const [slotId, slot] of stagedTa)
+    state2.mainStream.taSlots.set(slotId, slot);
   restoreRunnerSlots(state2.runtimeContext, primarySlots, state2.mainStream.ohlcv.close.capacity);
   state2.runtimeContext.orderPosition = primaryOrderPositionOf(snapshot6);
   if (snapshot6.siblings !== void 0) {
@@ -18469,8 +19604,17 @@ function createScriptRunner(args) {
       const snap = await store.load();
       if (snap === null)
         return;
-      if (!validateSnapshot(snap))
+      if (!validateSnapshot(snap)) {
+        pushDiagnostic(state2.emissions, {
+          kind: "diagnostic",
+          severity: "warning",
+          code: "state-snapshot-malformed",
+          message: "state snapshot failed validation",
+          slotId: null,
+          bar: state2.barIndex
+        });
         return;
+      }
       if (snap.lastBarTime >= currentMainBarTime) {
         pushDiagnostic(state2.emissions, {
           kind: "diagnostic",
@@ -18494,7 +19638,21 @@ function createScriptRunner(args) {
         }
         return;
       }
-      restoreStateSnapshot(state2, snap);
+      try {
+        restoreStateSnapshot(state2, snap);
+      } catch (error) {
+        if (!(error instanceof SnapshotError))
+          throw error;
+        pushDiagnostic(state2.emissions, {
+          kind: "diagnostic",
+          severity: "warning",
+          code: "state-snapshot-malformed",
+          message: error.message,
+          slotId: null,
+          bar: state2.barIndex
+        });
+        return;
+      }
       state2.runtimeContext.lastPersistTime = snap.savedAt;
       pushDiagnostic(state2.emissions, {
         kind: "diagnostic",

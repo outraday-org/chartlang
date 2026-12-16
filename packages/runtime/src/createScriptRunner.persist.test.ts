@@ -131,7 +131,7 @@ describe("createScriptRunner persistence", () => {
         expect(warm.drain().diagnostics).toEqual([]);
     });
 
-    it("warmStart ignores malformed loaded snapshots (here: a version-1 payload)", async () => {
+    it("warmStart reports malformed loaded snapshots without restoring them (here: a version-1 payload)", async () => {
         const store: PersistentStateStore = {
             key: key(),
             async load() {
@@ -155,7 +155,10 @@ describe("createScriptRunner persistence", () => {
 
         await runner.warmStart(makeBar(0).time);
 
-        expect(runner.drain().diagnostics).toEqual([]);
+        expect(runner.drain().diagnostics).toMatchObject([
+            { code: "state-snapshot-malformed", severity: "warning" },
+        ]);
+        expect(runner.exportSnapshot()?.barIndex).toBe(-1);
     });
 
     it("warmStart tolerates valid snapshots with no stream entries", async () => {

@@ -2,6 +2,12 @@
 // See the LICENSE file in the repo root for full license text.
 
 import type {
+    SupportResistanceOptions,
+    SupportResistanceResult,
+} from "@invinite-org/chartlang-core";
+import { supportResistanceZones } from "./supportResistanceZones.js";
+
+import type {
     AdlOpts,
     AdrOpts,
     AdxOpts,
@@ -260,6 +266,10 @@ import { zigZag } from "./zigZag.js";
  *     //     ({ current: NaN, length: 0 }) as never;
  */
 export type RuntimeTaNamespace = {
+    supportResistanceZones(
+        slotId: string,
+        opts?: SupportResistanceOptions,
+    ): SupportResistanceResult;
     sma(slotId: string, source: ScalarOrSeries, length: number, opts?: SmaOpts): Series<number>;
     ema(slotId: string, source: ScalarOrSeries, length: number, opts?: EmaOpts): Series<number>;
     stdev(slotId: string, source: ScalarOrSeries, length: number, opts?: StdevOpts): Series<number>;
@@ -471,6 +481,7 @@ export type RuntimeTaNamespace = {
  *     // const keys = Object.keys(TA_REGISTRY);
  */
 export const TA_REGISTRY = Object.freeze({
+    supportResistanceZones,
     sma,
     ema,
     stdev,

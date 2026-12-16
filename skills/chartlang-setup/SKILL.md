@@ -122,6 +122,39 @@ not a Vite dev middleware). Browser editors should inject
 `createLanguageService({ compileToDiagnostics })` so diagnostics call
 that server boundary, while hover/completion stay local; see `embed.md`.
 
+## Context-free structure detection
+
+For browser/Lab S/R detection, import `createSupportResistanceEngine`,
+`restoreSupportResistanceEngine` and `replaySupportResistance` from
+`@invinite-org/chartlang-runtime/structures`; no compiler or script host is
+needed. Push scalar `{ time, open, high, low, close, closed }` bars (time is
+nonnegative safe-integer epoch milliseconds). Inspect the named push outcome
+and its committed frame, not array positions as identities. Options and budgets
+are shared core contracts; `SUPPORT_RESISTANCE_DECISIONS` freezes formation and
+lifecycle rules. Snapshot the engine, not just trailing candles: exact correction
+uses `engine.correct(bar)` over a retained suffix plus its preceding checkpoint;
+`reset-required` means continuity cannot be reconstructed. Cold replay is a reset,
+not an exact continuation. Never reimplement clustering or use latest ATR to
+resize confirmed boundaries.
+
+## Hosted zone detection and persistence
+
+`ta.supportResistanceZones` folds that same engine in a callsite slot. Its
+lower/upper/generation/active/terminal selector histories and terminal reservations
+are included in the versioned TA payload. Required zone slots are staged before
+cursor or stream mutation on explicit import and warm-start; corrupt, incompatible
+or missing zone state means a named snapshot refusal and bounded replay/not-ready,
+never half restoration. Draw-free primary-clock zone scripts are snapshot-exact;
+drawings, external-series feeds and secondary expression folds remain lossy.
+Project only one scalar channel INSIDE a `request.security` callback; its private
+fold still replays bounded secondary history after reconnect.
+
+Rebuild BOTH the Worker boot and QuickJS dispatcher when authorized before
+claiming artifact conformance. Source tests do not update those bundles. The
+automatic example requires rectangle/text capabilities and 8 boxes + 8 labels;
+pin the actual venue's bag, and measure min/default/max settings at unchanged
+host limits, including the QuickJS step budget. A timeout/drop is not parity.
+
 ## 4. Capability gating (cross-cutting)
 
 The runtime queries the adapter's `Capabilities` before it emits.

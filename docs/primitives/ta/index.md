@@ -123,6 +123,7 @@ This index page is hand-maintained.
 
 | ID | Page | Output | Warmup |
 |---|---|---|---|
+| `supportResistanceZones` | [`./supportResistanceZones.md`](./supportResistanceZones.md) | current `frame` + `support1`…`support8` / `resistance1`…`resistance8` historical selectors | full configured lookback and positive ATR; a ready frame may have no zones |
 | `psar` | [`./psar.md`](./psar.md) | `{ sar, direction }` | `1` |
 | `supertrend` | [`./supertrend.md`](./supertrend.md) | `{ line, direction }` | `length` |
 | `chandelier` | [`./chandelier.md`](./chandelier.md) | `{ long, short }` | `length` |

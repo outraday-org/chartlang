@@ -103,6 +103,7 @@ const EXPECTED_SLOT_TRUE = [
     "ta.chandeKrollStop",
     "ta.williamsFractal",
     "ta.zigZag",
+    "ta.supportResistanceZones",
     "ta.pivotsHighLow",
     "ta.pivotsStandard",
     "ta.volatilityStop",
@@ -420,6 +421,7 @@ const FROZEN_API_V1_NAMES: ReadonlyArray<string> = [
     "ta.stoch",
     "ta.stochRsi",
     "ta.supertrend",
+    "ta.supportResistanceZones",
     "ta.tema",
     "ta.trendStrengthIndex",
     "ta.trix",
@@ -450,11 +452,11 @@ const FROZEN_API_V1_NAMES: ReadonlyArray<string> = [
 ];
 
 describe("STATEFUL_PRIMITIVES", () => {
-    it("contains exactly 204 entries after the order.* addition", () => {
-        expect(STATEFUL_PRIMITIVES.size).toBe(204);
+    it("contains exactly 205 entries after the zone primitive addition", () => {
+        expect(STATEFUL_PRIMITIVES.size).toBe(205);
     });
 
-    it("locks the apiVersion-1 registry to the exact 204-entry name set", () => {
+    it("locks the apiVersion-1 registry to the exact 205-entry name set", () => {
         const names = [...STATEFUL_PRIMITIVES].map((e) => e.name).sort();
         expect(names).toEqual(FROZEN_API_V1_NAMES);
     });
@@ -473,14 +475,14 @@ describe("STATEFUL_PRIMITIVES", () => {
         expect(new Set(namesByFlag.keys())).toEqual(new Set(EXPECTED_ALL_NAMES));
     });
 
-    it("has exactly 188 slot: true entries and exactly 16 slot: false entries", () => {
+    it("has exactly 189 slot: true entries and exactly 16 slot: false entries", () => {
         let trueCount = 0;
         let falseCount = 0;
         for (const entry of STATEFUL_PRIMITIVES) {
             if (entry.slot) trueCount += 1;
             else falseCount += 1;
         }
-        expect(trueCount).toBe(188);
+        expect(trueCount).toBe(189);
         expect(falseCount).toBe(16);
     });
 

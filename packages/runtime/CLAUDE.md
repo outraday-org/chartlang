@@ -5,6 +5,38 @@
 
 ## Invariants
 
+- **Zone TA slots are close-only and explicitly persisted.** Terminal breaks
+  reserve prior selector slots before active rank allocation; at most eight
+  selectors are nonempty, independent of the eight current geometry zones.
+  The engine's safe-integer generation follows identity across rank changes.
+  Ticks return the cached confirmed frame and never advance or rewrite history.
+  Selector series views materialize lazily on first read, then retain identity;
+  their rings record every close even before that read (geometry needs no proxies).
+  A symbol/timeframe change resets the slot rather than mixing two clocks; its
+  scalar stream binding rides the payload alongside the last committed time.
+  Zone payload v1 includes engine checkpoint/suffix, all selector rings and
+  assignments. Restore re-projects current selector ranking and terminal reservations
+  through the live assignment owner; individually valid but missing/swapped channels
+  are corrupt, not an empty side. Required main-clock slots are staged/validated before ANY cursor
+  or stream restore; malformed/missing state throws SnapshotError (warm-start
+  reports `state-snapshot-malformed` and remains replayable), never a fresh slot.
+  `request.security` private folds are still lossy and are not serialized.
+
+- **`./structures` is context-free and owns the causal S/R transition.**
+  `src/structures/structures.ts` is the public subpath; browser, Lab and TA
+  wrappers must fold its engine, never recluster using a latest ATR. Formation
+  and lifecycle rules live in `src/structures/decisions.ts`; numeric budgets
+  live in core's `ta/support-resistance.ts`. Bounds and side freeze at birth,
+  selection never deletes active state, and only a buffered closed-bar break
+  emits a terminal event (retained for that committed bar). Exact corrections
+  replay the retained suffix from its PRECEDING checkpoint; outside that
+  horizon the named outcome is `reset-required`, never a trailing-window
+  continuation. Snapshots are versioned, validated before replay, JSON-clean
+  and deeply frozen. Cold histories/options are separate ATR/identity histories.
+  Live/checkpoint bars are private O(1) rings; snapshots materialize independent
+  chronological arrays before freezing. Pure `advance` retains its array path;
+  the ring path passes the latest bar explicitly to the shared frame projection.
+
 - **`buildBundleFromModule(mod)` (`loadBundle.ts`) is THE module→runner
   entry — every host calls it, no host re-implements the merge.** Given a
   compiled bundle's module namespace it merges the authoritative `__manifest`

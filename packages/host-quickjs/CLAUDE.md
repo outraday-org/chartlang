@@ -6,6 +6,23 @@ server-side and untrusted-script execution. It mirrors `host-worker`'s public
 
 ## Invariants
 
+- **Zone TA conformance and availability are separate artifact gates.** The
+  zone integration cell explicitly skips as BLOCKED while either dispatcher
+  artifact lacks the primitive; it never builds implicitly. The semantic arm
+  uses an explicitly test-only 1000 ms step budget and requires every fixture
+  bar's emissions to match Node, including min/default/max draw-free and drawing
+  workloads, eight live boxes/eight labels, removal, new identities and restore.
+  The availability arm keeps production's 1 ms/heap defaults: completed work is
+  COMPLETED or OVERSHOOT, a typed `time` abort is TIMEOUT, never availability PASS.
+  Only that abort may end this measurement early, after proving drain and both
+  snapshot verbs refuse, subsequent push no-ops, and disposal succeeds. Every
+  other error and every completed-bar mismatch stays red. This follows Task 2
+  §4's measure/disclose-timeouts contract: wall-clock includes host descheduling,
+  so all-bars completion is a semantic assertion, not a universal 1 ms promise.
+  A real-QuickJS ordinary-SMA clock-pause cell pins that fail-closed distinction.
+  Input-extrema sweeps are not geometry saturation; `saturatedZoneFixture`
+  separately proves eight live boxes/eight labels and snapshot continuation.
+
 - **Dispatcher source is evaluated once per QuickJS context.** The host reads
   `dist/dispatcher.js`, evaluates it during the first `load()`, then calls only
   `__chartlang_load(json)`, `__chartlang_push(json)`,

@@ -2,6 +2,11 @@
 // See the LICENSE file in the repo root for full license text.
 
 import ts from "typescript";
+import {
+    SUPPORT_RESISTANCE_LIMITS,
+    SUPPORT_RESISTANCE_DEFAULTS,
+} from "@invinite-org/chartlang-core";
+import { callsiteIdFor } from "../transformers/callsiteIdInjection.js";
 
 import { type CompileDiagnostic, createDiagnostic } from "../diagnostics.js";
 import { resolveCalleeName } from "../transformers/resolveCallee.js";
@@ -94,6 +99,12 @@ export function extractMaxLookback(
                 return;
             }
             if (calleeName?.startsWith("ta.")) {
+                if (calleeName === "ta.supportResistanceZones") {
+                    const warmup = readZoneWarmup(node, checker, scope, inputLoopBounds);
+                    maxLookback = Math.max(maxLookback, warmup);
+                    if (!inSecurityCallback)
+                        seriesCapacities[`sr:${callsiteIdFor(sourceFile, node, sourcePath)}`] = 1;
+                }
                 const barsDepth = readHighestLowestBarsDepth(calleeName, node);
                 if (barsDepth > maxLookback) maxLookback = barsDepth;
                 if (inSecurityCallback) {
@@ -364,6 +375,15 @@ function isSeriesShapedAccess(
     externalSeriesInputKeys: ReadonlySet<string>,
 ): boolean {
     const expression = node.expression;
+    // Follow the actual type, so nested fields, renamed/nested destructuring and
+    // field aliases all retain their numeric Series identity. Raw arrays lack current.
+    const expressionType = checker.getTypeAtLocation(expression);
+    if (
+        expressionType.getProperty("current") !== undefined &&
+        expressionType.getProperty("length") !== undefined &&
+        checker.getIndexTypeOfType(expressionType, ts.IndexKind.Number) !== undefined
+    )
+        return true;
     if (ts.isPropertyAccessExpression(expression)) {
         if (OHLCV_FIELDS.has(expression.name.text)) return true;
         // Direct `inputs.<externalSeriesKey>[N]` without an intermediate binding.
@@ -381,4 +401,63 @@ function isSeriesShapedAccess(
         if (seriesVarNames.has(expression.text)) return true;
     }
     return false;
+}
+
+function readZoneWarmup(
+    call: ts.CallExpression,
+    checker: ts.TypeChecker,
+    scope: ts.Node,
+    inputLoopBounds: InputLoopBounds,
+): number {
+    const options = call.arguments[0];
+    const uncertainOptions =
+        options !== undefined &&
+        (!ts.isObjectLiteralExpression(options) ||
+            options.properties.some(
+                (property) =>
+                    (!ts.isPropertyAssignment(property) &&
+                        !ts.isShorthandPropertyAssignment(property)) ||
+                    (property.name !== undefined && ts.isComputedPropertyName(property.name)),
+            ));
+    const maxima = new Map<string, number>();
+    if (options !== undefined && ts.isObjectLiteralExpression(options))
+        for (const property of options.properties) {
+            if (
+                (!ts.isPropertyAssignment(property) &&
+                    !ts.isShorthandPropertyAssignment(property)) ||
+                (!ts.isIdentifier(property.name) && !ts.isStringLiteralLike(property.name))
+            )
+                continue;
+            const initializer = unwrapParens(
+                ts.isShorthandPropertyAssignment(property) ? property.name : property.initializer,
+            );
+            let bound = resolveIndexUpperBound(initializer, call, {
+                checker,
+                inputLoopBounds,
+                constEnv: collectConstNumberEnv(initializer, scope),
+            });
+            if (
+                ts.isPropertyAccessExpression(initializer) &&
+                ts.isIdentifier(initializer.expression) &&
+                initializer.expression.text === "inputs"
+            )
+                bound = inputLoopBounds.get(initializer.name.text) ?? null;
+            maxima.set(property.name.text, bound ?? Number.POSITIVE_INFINITY);
+        }
+    // Unknown/nonliteral option objects use contract maxima, never guessed defaults.
+    const limit = SUPPORT_RESISTANCE_LIMITS;
+    const get = (
+        key: "lookback" | "minSpan" | "leftBars" | "rightBars" | "atrLength",
+        maximum: number,
+    ) =>
+        Math.min(
+            uncertainOptions ? maximum : (maxima.get(key) ?? SUPPORT_RESISTANCE_DEFAULTS[key]),
+            maximum,
+        );
+    return (
+        Math.max(get("lookback", limit.lookback[1]), get("minSpan", limit.minSpan[1])) +
+        get("leftBars", limit.pivot[1]) +
+        get("rightBars", limit.pivot[1]) +
+        get("atrLength", limit.atrLength[1])
+    );
 }

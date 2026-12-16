@@ -30,6 +30,12 @@ New chartlang helpers (no upstream source) ship with the standard
 
 ## Invariants
 
+- **`causal-kernels.ts` shares the executable pivot inequality and ATR TR/seed
+  between the context-free zone engine and the existing pivot/ATR slots.**
+  Pivot centers are strict against the left and non-strict against the right;
+  an equal right-hand extreme does NOT move confirmation to a later equal bar.
+  Wilder recurrence remains `wilderSmoothing.ts::wilderStep` for both consumers.
+
 - **Float64 compute cores + shared primitive helpers.** The majority
   of files here are pure compute cores (`Float64Array`-in /
   `Float64Array`-out, no `Bar`, no `RuntimeContext`, no slot state)

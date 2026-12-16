@@ -2,6 +2,16 @@
 
 Example `.chart.ts` scripts compiled by `packages/cli/src/e2e.test.ts`.
 
+## Zone handle lifecycle
+
+The automatic S/R example uses eight fixed rectangle/text callsites, at most
+8 boxes + 8 labels. Persist the prior geometry count and revisit disappearing
+slots once to explicitly remove their handles; never recreate/remove every absent
+slot on every close (that exhausted QuickJS's default step budget). Merely skipping
+an occupied call leaves a persistent stale drawing.
+Anchors begin at confirmation, never the earlier evidence touches. The alert
+example guards prior bounds with the same generation and confirmed-close clock.
+
 ## Shipped scripts
 
 - Phase 1 ships `ema-cross.chart.ts`, `bollinger-bands.chart.ts`, and

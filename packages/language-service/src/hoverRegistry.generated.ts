@@ -4349,6 +4349,17 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "since": "0.2",
         "stability": "stable"
     },
+    "NormalizedSupportResistanceOptions": {
+        "fqn": "NormalizedSupportResistanceOptions",
+        "kind": "type",
+        "title": "NormalizedSupportResistanceOptions",
+        "summary": "Complete validated settings and the selected mode tolerance.",
+        "examples": [
+            "```ts\nconst options: NormalizedSupportResistanceOptions = SUPPORT_RESISTANCE_DEFAULTS;\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
     "NumberSeriesSlot": {
         "fqn": "NumberSeriesSlot",
         "kind": "type",
@@ -6164,6 +6175,248 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "since": "0.2",
         "stability": "stable"
     },
+    "SUPPORT_RESISTANCE_DEFAULTS": {
+        "fqn": "SUPPORT_RESISTANCE_DEFAULTS",
+        "kind": "property",
+        "title": "SUPPORT_RESISTANCE_DEFAULTS",
+        "summary": "Frozen default formation, clustering and lifecycle settings.",
+        "examples": [
+            "```ts\nconst defaultLookback = SUPPORT_RESISTANCE_DEFAULTS.lookback; // 252 closed bars\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SUPPORT_RESISTANCE_LIMITS": {
+        "fqn": "SUPPORT_RESISTANCE_LIMITS",
+        "kind": "property",
+        "title": "SUPPORT_RESISTANCE_LIMITS",
+        "summary": "Inclusive option ranges and bounded state budgets shared by the engine and hosts.",
+        "examples": [
+            "```ts\nconst maximumZones = SUPPORT_RESISTANCE_LIMITS.maxZones[1]; // 8\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SUPPORT_RESISTANCE_SELECTOR_FIELDS": {
+        "fqn": "SUPPORT_RESISTANCE_SELECTOR_FIELDS",
+        "kind": "property",
+        "title": "SUPPORT_RESISTANCE_SELECTOR_FIELDS",
+        "summary": "Canonical historical channel fields for a selector slot.",
+        "examples": [
+            "```ts\nconst fields = [...SUPPORT_RESISTANCE_SELECTOR_FIELDS];\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SUPPORT_RESISTANCE_SELECTOR_KEYS": {
+        "fqn": "SUPPORT_RESISTANCE_SELECTOR_KEYS",
+        "kind": "property",
+        "title": "SUPPORT_RESISTANCE_SELECTOR_KEYS",
+        "summary": "Sixteen statically addressable ranks; at most eight selector identities are nonempty at a close.",
+        "examples": [
+            "```ts\nconst firstSupport = SUPPORT_RESISTANCE_SELECTOR_KEYS[0]; // support1\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceBar": {
+        "fqn": "SupportResistanceBar",
+        "kind": "type",
+        "title": "SupportResistanceBar",
+        "summary": "Timestamp is epoch milliseconds, an integer in [0, Number.MAX_SAFE_INTEGER].",
+        "examples": [
+            "```ts\nconst bar: SupportResistanceBar = { time: 0, open: 100, high: 101, low: 99, close: 100, closed: true };\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceCandidate": {
+        "fqn": "SupportResistanceCandidate",
+        "kind": "type",
+        "title": "SupportResistanceCandidate",
+        "summary": "Bounded unconfirmed cluster with immutable seed ATR and retained independent anchors.",
+        "examples": [
+            "```ts\ndeclare const candidate: SupportResistanceCandidate;\nconst seedAtr = candidate.seedAtr;\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceClustering": {
+        "fqn": "SupportResistanceClustering",
+        "kind": "type",
+        "title": "SupportResistanceClustering",
+        "summary": "Mode-discriminated clustering tolerance; percent values are percentages, not fractions.",
+        "examples": [
+            "```ts\nconst clustering: SupportResistanceClustering = { mode: \"percent\", tolerancePercent: 0.5 };\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceCorrectionOutcome": {
+        "fqn": "SupportResistanceCorrectionOutcome",
+        "kind": "type",
+        "title": "SupportResistanceCorrectionOutcome",
+        "summary": "Correction either replays from the retained checkpoint or returns a named no-change/reset outcome.",
+        "examples": [
+            "```ts\ndeclare const outcome: SupportResistanceCorrectionOutcome;\nif (outcome.kind === \"corrected\") console.log(outcome.frames.length);\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceEngine": {
+        "fqn": "SupportResistanceEngine",
+        "kind": "type",
+        "title": "SupportResistanceEngine",
+        "summary": "Context-free close-only engine; push, snapshot and correction share one causal transition.",
+        "examples": [
+            "```ts\ndeclare const engine: SupportResistanceEngine;\nconst current = engine.frame();\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceFrame": {
+        "fqn": "SupportResistanceFrame",
+        "kind": "type",
+        "title": "SupportResistanceFrame",
+        "summary": "Confirmed geometry and break events for one close; this object is not a historical series.",
+        "examples": [
+            "```ts\ndeclare const frame: SupportResistanceFrame;\nconst currentSupport = frame.support;\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceOptions": {
+        "fqn": "SupportResistanceOptions",
+        "kind": "type",
+        "title": "SupportResistanceOptions",
+        "summary": "Optional caller settings with mutually exclusive ATR or percentage clustering.",
+        "examples": [
+            "```ts\nconst options: SupportResistanceOptions = { mode: \"atr\", maxZones: 8, toleranceAtr: 1 };\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistancePushOutcome": {
+        "fqn": "SupportResistancePushOutcome",
+        "kind": "type",
+        "title": "SupportResistancePushOutcome",
+        "summary": "Named admission result; only committed or duplicate outcomes carry a frame.",
+        "examples": [
+            "```ts\ndeclare const outcome: SupportResistancePushOutcome;\nif (outcome.kind === \"committed\") console.log(outcome.frame.index);\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceReadiness": {
+        "fqn": "SupportResistanceReadiness",
+        "kind": "type",
+        "title": "SupportResistanceReadiness",
+        "summary": "Distinguishes missing warmup, valid zero ATR and a ready frame that may contain no zones.",
+        "examples": [
+            "```ts\nconst readiness: SupportResistanceReadiness = \"ready\";\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceResult": {
+        "fqn": "SupportResistanceResult",
+        "kind": "type",
+        "title": "SupportResistanceResult",
+        "summary": "Current confirmed geometry plus history-readable selector channels.",
+        "examples": [
+            "```ts\ndeclare const result: SupportResistanceResult;\nconst lower = result.support1.lower;\nconst prior = lower[1];\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceSelector": {
+        "fqn": "SupportResistanceSelector",
+        "kind": "type",
+        "title": "SupportResistanceSelector",
+        "summary": "A selector is historical data, not a snapshot of today's geometry.\n`active` and `terminal` are 0/1 series; absent prices/generation are NaN.",
+        "examples": [
+            "```ts\ndeclare const selector: SupportResistanceSelector;\nconst lower = selector.lower;\nconst priorKnownLower = lower[1];\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceSelectorKey": {
+        "fqn": "SupportResistanceSelectorKey",
+        "kind": "type",
+        "title": "SupportResistanceSelectorKey",
+        "summary": "A statically named support or resistance selector rank.",
+        "examples": [
+            "```ts\nconst key: SupportResistanceSelectorKey = \"support1\";\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceSettings": {
+        "fqn": "SupportResistanceSettings",
+        "kind": "type",
+        "title": "SupportResistanceSettings",
+        "summary": "Resolved numeric settings; counts are bars and widths use formation ATR.",
+        "examples": [
+            "```ts\nconst settings: SupportResistanceSettings = SUPPORT_RESISTANCE_DEFAULTS;\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceSnapshot": {
+        "fqn": "SupportResistanceSnapshot",
+        "kind": "type",
+        "title": "SupportResistanceSnapshot",
+        "summary": "Version-one engine envelope holding validated options, a preceding checkpoint and replay suffix.",
+        "examples": [
+            "```ts\ndeclare const snapshot: SupportResistanceSnapshot;\nconst wire = JSON.stringify(snapshot);\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceState": {
+        "fqn": "SupportResistanceState",
+        "kind": "type",
+        "title": "SupportResistanceState",
+        "summary": "JSON-clean checkpoint; null encodes ATR warmup, never NaN.",
+        "examples": [
+            "```ts\ndeclare const state: SupportResistanceState;\nconst nextGeneration = state.generation + 1;\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceTerminalEvent": {
+        "fqn": "SupportResistanceTerminalEvent",
+        "kind": "type",
+        "title": "SupportResistanceTerminalEvent",
+        "summary": "One buffered break at a committed close; retirement is not emitted again on later bars.",
+        "examples": [
+            "```ts\ndeclare const event: SupportResistanceTerminalEvent;\nconst retiredIdentity = event.zone.id;\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceTouch": {
+        "fqn": "SupportResistanceTouch",
+        "kind": "type",
+        "title": "SupportResistanceTouch",
+        "summary": "An independent confirmed pivot anchor; its index and timestamp address the original bar.",
+        "examples": [
+            "```ts\nconst touch: SupportResistanceTouch = { index: 3, time: 180000, price: 90 };\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
+    "SupportResistanceZone": {
+        "fqn": "SupportResistanceZone",
+        "kind": "type",
+        "title": "SupportResistanceZone",
+        "summary": "Frozen confirmed bounds with stable identity, formation ATR and independent touch evidence.",
+        "examples": [
+            "```ts\ndeclare const zone: SupportResistanceZone;\nconst band = [zone.lower, zone.upper];\n```"
+        ],
+        "since": "1.16",
+        "stability": "stable"
+    },
     "SymbolDescriptor": {
         "fqn": "SymbolDescriptor",
         "kind": "type",
@@ -7841,6 +8094,21 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
             }
         ],
         "since": "0.1",
+        "stability": "stable"
+    },
+    "ta.supportResistanceZones": {
+        "fqn": "ta.supportResistanceZones",
+        "kind": "function",
+        "title": "ta.supportResistanceZones(opts?)",
+        "summary": "Causal close-only zones. Bounds freeze at confirmation; [n] reads prior known values.",
+        "paramTable": [
+            {
+                "name": "opts",
+                "type": "SupportResistanceOptions",
+                "doc": ""
+            }
+        ],
+        "since": "1.16",
         "stability": "stable"
     },
     "ta.tema": {

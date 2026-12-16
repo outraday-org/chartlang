@@ -5,6 +5,7 @@ import type {
     AlertConditionDefinition,
     CapabilityId,
     DependencyDeclaration,
+    DrawingCounts,
     OutputDeclaration,
     PlotSlotDescriptor,
     RequestedFeed,
@@ -46,6 +47,7 @@ export function buildManifest(args: {
     readonly maxLookback: number;
     readonly inputs: ManifestInputDescriptors;
     readonly overlay?: boolean;
+    readonly maxDrawings?: DrawingCounts;
     readonly maxBarsBack?: number;
     readonly format?: ValueFormat;
     readonly precision?: number;
@@ -149,6 +151,9 @@ export function buildManifest(args: {
         // built by this compiler", never "the caller forgot".
         compilerVersion: COMPILER_VERSION,
         ...(args.overlay === undefined ? {} : { overlay: args.overlay }),
+        ...(args.maxDrawings === undefined
+            ? {}
+            : { maxDrawings: Object.freeze({ ...args.maxDrawings }) }),
         ...(args.maxBarsBack === undefined ? {} : { maxBarsBack: args.maxBarsBack }),
         ...(args.format === undefined ? {} : { format: args.format }),
         ...(args.precision === undefined ? {} : { precision: args.precision }),

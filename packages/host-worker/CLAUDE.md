@@ -7,6 +7,11 @@ same `ScriptHost` shape with real preemption + hard heap caps.
 
 ## Invariants
 
+- **New zone primitives require a rebuilt boot artifact**, not merely a green
+  `createWorkerBoot` source integration cell. Zone restore validation is the
+  runtime's pre-mutation staging seam; a snapshotError keeps the host replayable.
+  Secondary expression folds remain bounded-replay/lossy after reconnect.
+
 - **Module load uses `data:` URLs, not `Blob` + `createObjectURL`.**
   A single code path runs in both browsers and Node (vitest tests).
   Production browsers, Node 18+, and the Worker spec all accept

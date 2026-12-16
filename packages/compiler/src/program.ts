@@ -641,7 +641,141 @@ declare module "@invinite-org/chartlang-core" {
     }>;
     export type ValuewhenOpts = Readonly<{ offset?: number }>;
     export type BarssinceOpts = Readonly<{ offset?: number }>;
+    export interface SupportResistanceBar {
+        readonly time: number;
+        readonly open: number;
+        readonly high: number;
+        readonly low: number;
+        readonly close: number;
+        readonly closed: boolean;
+    }
+    export interface SupportResistanceSettings {
+        readonly lookback: number;
+        readonly leftBars: number;
+        readonly rightBars: number;
+        readonly atrLength: number;
+        readonly minTouches: number;
+        readonly touchSpacing: number;
+        readonly minSpan: number;
+        readonly maxZones: number;
+        readonly minWidthAtr: number;
+        readonly breakBufferAtr: number;
+        readonly correctionBars: number;
+    }
+    export type SupportResistanceClustering = {
+        readonly mode: "atr";
+        readonly toleranceAtr: number;
+    } | {
+        readonly mode: "percent";
+        readonly tolerancePercent: number;
+    };
+    export type SupportResistanceOptions = Partial<SupportResistanceSettings> & ({
+        readonly mode?: "atr";
+        readonly toleranceAtr?: number;
+    } | {
+        readonly mode: "percent";
+        readonly tolerancePercent?: number;
+    });
+    export type NormalizedSupportResistanceOptions = SupportResistanceSettings & SupportResistanceClustering;
+    export interface SupportResistanceTouch {
+        readonly index: number;
+        readonly time: number;
+        readonly price: number;
+    }
+    export interface SupportResistanceZone {
+        readonly id: string;
+        readonly generation: number;
+        readonly lower: number;
+        readonly upper: number;
+        readonly side: "support" | "resistance";
+        readonly confirmedAt: number;
+        readonly confirmedIndex: number;
+        readonly formationAtr: number;
+        readonly firstTouch: SupportResistanceTouch;
+        readonly lastTouch: SupportResistanceTouch;
+        readonly touchCount: number;
+        readonly evidence: readonly SupportResistanceTouch[];
+        readonly strength: number;
+    }
+    export interface SupportResistanceTerminalEvent {
+        readonly kind: "break";
+        readonly time: number;
+        readonly index: number;
+        readonly close: number;
+        readonly zone: SupportResistanceZone;
+    }
+    export type SupportResistanceReadiness = "insufficient-history" | "zero-atr" | "ready";
+    export interface SupportResistanceFrame {
+        readonly status: SupportResistanceReadiness;
+        readonly time: number | null;
+        readonly index: number;
+        readonly atr: number | null;
+        readonly zones: readonly SupportResistanceZone[];
+        readonly support: readonly SupportResistanceZone[];
+        readonly resistance: readonly SupportResistanceZone[];
+        readonly events: readonly SupportResistanceTerminalEvent[];
+    }
+    export type SupportResistancePushOutcome = {
+        readonly kind: "committed" | "duplicate";
+        readonly frame: SupportResistanceFrame;
+    } | {
+        readonly kind: "forming" | "invalid-input" | "out-of-order" | "correction-required" | "reset-required" | "history-limit";
+    };
+    export interface SupportResistanceCandidate {
+        readonly serial: number;
+        readonly side: "support" | "resistance";
+        readonly seedAtr: number;
+        readonly evidence: readonly SupportResistanceTouch[];
+    }
+    export interface SupportResistanceState {
+        readonly index: number;
+        readonly startTime: number | null;
+        readonly generation: number;
+        readonly candidateSerial: number;
+        readonly atr: number | null;
+        readonly seedSum: number;
+        readonly bars: readonly SupportResistanceBar[];
+        readonly candidates: readonly SupportResistanceCandidate[];
+        readonly active: readonly SupportResistanceZone[];
+        readonly events: readonly SupportResistanceTerminalEvent[];
+    }
+    export interface SupportResistanceSnapshot {
+        readonly version: 1;
+        readonly options: NormalizedSupportResistanceOptions;
+        readonly checkpoint: SupportResistanceState;
+        readonly suffix: readonly SupportResistanceBar[];
+    }
+    export type SupportResistanceCorrectionOutcome = {
+        readonly kind: "corrected";
+        readonly frames: readonly SupportResistanceFrame[];
+        readonly frame: SupportResistanceFrame;
+    } | {
+        readonly kind: "duplicate" | "reset-required" | "invalid-input" | "forming" | "not-found";
+    };
+    export interface SupportResistanceEngine {
+        readonly options: NormalizedSupportResistanceOptions;
+        push(bar: SupportResistanceBar): SupportResistancePushOutcome;
+        frame(): SupportResistanceFrame;
+        snapshot(): SupportResistanceSnapshot;
+        correct(bar: SupportResistanceBar): SupportResistanceCorrectionOutcome;
+    }
+    export interface SupportResistanceSelector {
+        readonly lower: Series<number>;
+        readonly upper: Series<number>;
+        readonly generation: Series<number>;
+        readonly active: Series<number>;
+        readonly terminal: Series<number>;
+    }
+    export type SupportResistanceSelectorKey = (typeof SUPPORT_RESISTANCE_SELECTOR_KEYS)[number];
+    export type SupportResistanceResult = Readonly<Record<SupportResistanceSelectorKey, SupportResistanceSelector>> & {
+        readonly frame: SupportResistanceFrame;
+    };
+    export const SUPPORT_RESISTANCE_LIMITS: Readonly<{ readonly lookback: readonly [16, 4096]; readonly pivot: readonly [1, 64]; readonly atrLength: readonly [1, 256]; readonly minTouches: readonly [2, 16]; readonly touchSpacing: readonly [1, 512]; readonly minSpan: readonly [1, 4095]; readonly maxZones: readonly [1, 8]; readonly correctionBars: readonly [1, 512]; readonly toleranceAtr: readonly [0.01, 10]; readonly tolerancePercent: readonly [0.001, 20]; readonly minWidthAtr: readonly [0.01, 10]; readonly breakBufferAtr: readonly [0, 10]; readonly candidates: 128; readonly activeZones: 32; readonly evidence: 64; readonly snapshotNodes: 150000; readonly selectorHistory: 5001; readonly snapshotDepth: 12; readonly snapshotString: 128; readonly snapshotObjectKeys: 24; readonly maxBars: 1000000000; readonly maxPrice: 1e+100; }>;
+    export const SUPPORT_RESISTANCE_DEFAULTS: Readonly<{ readonly lookback: 252; readonly leftBars: 5; readonly rightBars: 5; readonly atrLength: 14; readonly minTouches: 3; readonly touchSpacing: 8; readonly minSpan: 40; readonly maxZones: 6; readonly minWidthAtr: 0.5; readonly breakBufferAtr: 0.05; readonly correctionBars: 128; readonly mode: "atr"; readonly toleranceAtr: 1; }>;
+    export const SUPPORT_RESISTANCE_SELECTOR_KEYS: readonly ["support1", "support2", "support3", "support4", "support5", "support6", "support7", "support8", "resistance1", "resistance2", "resistance3", "resistance4", "resistance5", "resistance6", "resistance7", "resistance8"];
+    export const SUPPORT_RESISTANCE_SELECTOR_FIELDS: readonly ["lower", "upper", "generation", "active", "terminal"];
     export type TaNamespace = {
+        supportResistanceZones(opts?: SupportResistanceOptions): SupportResistanceResult;
         sma(source: ScalarOrSeries, length: number, opts?: SmaOpts): Series<number>;
         ema(source: ScalarOrSeries, length: number, opts?: EmaOpts): Series<number>;
         stdev(source: ScalarOrSeries, length: number, opts?: StdevOpts): Series<number>;

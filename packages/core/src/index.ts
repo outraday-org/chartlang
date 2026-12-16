@@ -57,6 +57,7 @@ export type {
     ScriptOverrides,
     ValueFormat,
 } from "./define/index.js";
+export * from "./ta/support-resistance.js";
 export { ta } from "./ta/index.js";
 export type {
     AdlOpts,
@@ -400,3 +401,15 @@ export type {
     XabcdPatternState,
     ZOrdered,
 } from "./draw/index.js";
+
+export {
+    SUPPORT_RESISTANCE_SELECTOR_KEYS,
+    SUPPORT_RESISTANCE_SELECTOR_FIELDS,
+} from "./ta/support-resistance.js";
+export type {
+    SupportResistanceSelector,
+    SupportResistanceSelectorKey,
+    SupportResistanceResult,
+} from "./ta/support-resistance.js";
+
+export { SUPPORT_RESISTANCE_DEFAULTS } from "./ta/support-resistance.js";

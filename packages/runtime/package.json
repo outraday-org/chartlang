@@ -12,6 +12,11 @@
             "import": "./dist/index.js",
             "default": "./dist/index.js"
         },
+        "./structures": {
+            "types": "./dist/structures/structures.d.ts",
+            "import": "./dist/structures/structures.js",
+            "default": "./dist/structures/structures.js"
+        },
         "./internal": {
             "types": "./dist/internal.d.ts",
             "import": "./dist/internal.js",
