@@ -1,5 +1,16 @@
 # chartlang-site
 
+## 0.0.33
+
+### Patch Changes
+
+- Updated dependencies [e746cda]
+  - @invinite-org/chartlang-core@1.16.0
+  - @invinite-org/chartlang-host-worker@1.8.0
+  - @invinite-org/chartlang-language-service@1.6.8
+  - @invinite-org/chartlang-editor@2.5.9
+  - @invinite-org/chartlang-pine-converter@0.10.1
+
 ## 0.0.32
 
 ### Patch Changes
