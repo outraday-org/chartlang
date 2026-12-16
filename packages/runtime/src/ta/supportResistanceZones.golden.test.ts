@@ -19,6 +19,9 @@ import {
     assignSupportResistanceSelectors,
 } from "./supportResistanceZones.js";
 
+// Golden emission parity is semantic conformance, not default-limit availability.
+const GOLDEN_SEMANTIC_STEP_BUDGET_MS = 1000;
+
 it("primitive documentation derives the exact defaults and inclusive option bounds", () => {
     const page = readFileSync(
         new URL("../../../../docs/primitives/ta/supportResistanceZones.md", import.meta.url),
@@ -83,6 +86,7 @@ it("the canonical close-entry and guarded-break example runs on Node and shipped
     const failures: string[] = [];
     const quick = createQuickJsHost({
         capabilities: caps,
+        limits: { maxStepMs: GOLDEN_SEMANTIC_STEP_BUDGET_MS },
         onHostError: (message) => failures.push(message),
     });
     const bars = Array.from({ length: 400 }, (_, index) => {
@@ -130,9 +134,9 @@ it("the canonical close-entry and guarded-break example runs on Node and shipped
             for (const condition of actual.alertConditions)
                 if (condition.fired) fired.push({ conditionId: condition.conditionId, bar: index });
         }
-        // Post-step wall-clock overshoots are measurement notices, not failed executions.
-        // Exact emission parity above still refuses a timeout, halted step or dropped signal.
-        expect(failures.filter((message) => !message.startsWith("step overshoot "))).toEqual([]);
+        // No timeout, dropped signal, diagnostic or slow-step warning is accepted
+        // by this semantic arm; unchanged-default availability is measured separately.
+        expect(failures).toEqual([]);
         console.info(
             JSON.stringify({
                 measurement: "canonical-zone-alert-functional-parity",
