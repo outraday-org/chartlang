@@ -32,6 +32,9 @@
 }
 
 @layer base {
+  * {
+    border-color: var(--border);
+  }
   html {
     color-scheme: light;
   }

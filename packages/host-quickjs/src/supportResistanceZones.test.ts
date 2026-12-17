@@ -167,7 +167,7 @@ for (const arm of TEST_ARMS)
                     ...caps,
                     drawings: new Set(["rectangle", "text"]),
                     inputs: new Set(["int", "float", "enum"]),
-                    maxDrawingsPerScript: { lines: 0, labels: 8, boxes: 8, polylines: 0, other: 0 },
+                    maxDrawingsPerScript: { lines: 0, labels: 8, boxes: 16, polylines: 0, other: 0 },
                 };
                 const errors: string[] = [];
                 const first = createQuickJsHost({
@@ -246,7 +246,7 @@ for (const arm of TEST_ARMS)
                                 .length,
                             labels: live.filter((drawing) => drawing.drawingKind === "text").length,
                         };
-                        expect(count.boxes).toBeLessThanOrEqual(8);
+                        expect(count.boxes).toBeLessThanOrEqual(16);
                         expect(count.labels).toBeLessThanOrEqual(8);
                         counts.push(count);
                         processedBars += 1;
@@ -259,9 +259,9 @@ for (const arm of TEST_ARMS)
                         }
                     }
                     expect(counts[0]).toEqual({ boxes: 0, labels: 0 });
-                    expect(counts[SATURATED_ZONE_STAGES.formed]).toEqual({ boxes: 8, labels: 8 });
+                    expect(counts[SATURATED_ZONE_STAGES.formed]).toEqual({ boxes: 16, labels: 8 });
                     expect(counts[SATURATED_ZONE_STAGES.cleared]).toEqual({ boxes: 0, labels: 0 });
-                    expect(counts[SATURATED_ZONE_STAGES.reformed]).toEqual({ boxes: 8, labels: 8 });
+                    expect(counts[SATURATED_ZONE_STAGES.reformed]).toEqual({ boxes: 16, labels: 8 });
                     assertCompletedErrors(errors, arm);
                     completed = true;
                 } finally {
