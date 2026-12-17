@@ -1,5 +1,14 @@
 # @invinite-org/chartlang-editor
 
+## 2.5.10
+
+### Patch Changes
+
+- Updated dependencies [5512b35]
+  - @invinite-org/chartlang-core@1.17.0
+  - @invinite-org/chartlang-adapter-kit@1.14.0
+  - @invinite-org/chartlang-language-service@1.6.9
+
 ## 2.5.9
 
 ### Patch Changes

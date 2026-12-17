@@ -1,5 +1,14 @@
 # @invinite-org/chartlang-alert-runner
 
+## 1.2.1
+
+### Patch Changes
+
+- Updated dependencies [5512b35]
+  - @invinite-org/chartlang-core@1.17.0
+  - @invinite-org/chartlang-adapter-kit@1.14.0
+  - @invinite-org/chartlang-host-quickjs@1.10.1
+
 ## 1.2.0
 
 ### Minor Changes
