@@ -49,6 +49,9 @@
   kbd {
     font-family: var(--font-mono);
   }
+  dialog {
+    margin: auto;
+  }
 }
 
 /* Shiki dual-theme (defaultColor: false). Light tokens by default; the

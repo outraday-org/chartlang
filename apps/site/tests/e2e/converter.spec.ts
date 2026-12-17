@@ -130,3 +130,41 @@ test("a bare /converter self-heals ?script= to the first sample", async ({ page 
     .poll(() => new URL(page.url()).searchParams.get("script"), { timeout: 30_000 })
     .toBe("ema-cross")
 })
+
+test("converter Browse examples dialog is centered and supports search", async ({ page }) => {
+  await page.goto("/converter")
+
+  const converter = page.locator(".cl-converter")
+  await expect(converter.locator(".pane-editor .cm-content")).toBeVisible({ timeout: 30_000 })
+
+  await converter.locator("button.example-browser-trigger").click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toBeVisible()
+
+  // Verify the dialog is centered in the viewport (both X and Y).
+  const box = await dialog.boundingBox()
+  const viewport = page.viewportSize()
+  expect(box).not.toBeNull()
+  expect(viewport).not.toBeNull()
+  if (box && viewport) {
+    const centerX = box.x + box.width / 2
+    const centerY = box.y + box.height / 2
+    expect(Math.abs(centerX - viewport.width / 2)).toBeLessThan(8)
+    expect(Math.abs(centerY - viewport.height / 2)).toBeLessThan(8)
+  }
+
+  // Search across categories for a rejection sample and pick it.
+  const search = dialog.getByRole("searchbox", { name: "Search examples" })
+  await expect(search).toBeVisible()
+  await search.fill("for…in")
+
+  const result = dialog.locator(".example-browser-item", { hasText: "for…in over handles" })
+  await expect(result).toBeVisible()
+  await result.click()
+
+  await expect(dialog).toBeHidden()
+  await expect(converter.locator("button.example-browser-trigger")).toContainText(
+    "for…in over handles",
+    { timeout: 30_000 },
+  )
+})

@@ -103,3 +103,39 @@ test("?script= deep-links straight to the requested example", async ({ page }) =
     page.getByRole("dialog").getByRole("button", { name: /TA · Bands & Volatility/ }),
   ).toHaveAttribute("aria-current", "true")
 })
+
+test("the Browse examples dialog is centered and searches across categories", async ({ page }) => {
+  await page.goto("/#demo")
+
+  const demo = page.locator("#demo")
+  const editor = demo.locator(".cm-content")
+  await expect(editor).toBeVisible({ timeout: 30_000 })
+
+  await demo.getByRole("button", { name: "Browse examples" }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toBeVisible()
+
+  // Verify the dialog is centered in the viewport (both X and Y).
+  const box = await dialog.boundingBox()
+  const viewport = page.viewportSize()
+  expect(box).not.toBeNull()
+  expect(viewport).not.toBeNull()
+  if (box && viewport) {
+    const centerX = box.x + box.width / 2
+    const centerY = box.y + box.height / 2
+    expect(Math.abs(centerX - viewport.width / 2)).toBeLessThan(8)
+    expect(Math.abs(centerY - viewport.height / 2)).toBeLessThan(8)
+  }
+
+  // Search for an example from another category without switching tabs first.
+  const search = dialog.getByRole("searchbox", { name: "Search examples" })
+  await expect(search).toBeVisible()
+  await search.fill("Bollinger Bands")
+
+  const result = dialog.getByRole("button", { name: /Bollinger Bands/ })
+  await expect(result).toBeVisible()
+  await result.click()
+
+  await expect(dialog).toBeHidden()
+  await expect(editor).toContainText("Bollinger Bands")
+})

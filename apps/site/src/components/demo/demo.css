@@ -335,6 +335,7 @@
 .cl-demo .example-browser-dialog {
   width: min(820px, 92vw);
   max-height: 80vh;
+  margin: auto;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -350,6 +351,7 @@
 .cl-demo .example-browser {
   display: flex;
   flex-direction: column;
+  height: min(640px, 80vh);
   max-height: 80vh;
 }
 
@@ -359,6 +361,57 @@
   justify-content: space-between;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border);
+}
+
+.cl-demo .example-browser-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+}
+
+.cl-demo .example-browser-search-icon {
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+
+.cl-demo .example-browser-search-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.4;
+  outline: none;
+}
+
+.cl-demo .example-browser-search-input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.cl-demo .example-browser-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.cl-demo .example-browser-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  padding: 2px;
+  cursor: pointer;
+}
+
+.cl-demo .example-browser-search-clear:hover {
+  background: var(--muted);
+  color: var(--foreground);
 }
 
 .cl-demo .example-browser-title {
@@ -384,6 +437,7 @@
 .cl-demo .example-browser-body {
   display: grid;
   grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+  flex: 1;
   min-height: 0;
   overflow: hidden;
 }
@@ -478,12 +532,59 @@
   background: var(--muted);
 }
 
+.cl-demo .example-browser-item-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .cl-demo .example-browser-item-label {
   font-size: 13px;
   font-weight: 600;
 }
 
+.cl-demo .example-browser-item-category {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+}
+
 .cl-demo .example-browser-item-desc {
   font-size: 12px;
   color: var(--muted-foreground);
+}
+
+.cl-demo .example-browser-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.cl-demo .example-browser-empty-text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.cl-demo .example-browser-empty-reset {
+  background: var(--muted);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.cl-demo .example-browser-empty-reset:hover {
+  border-color: var(--primary);
 }
