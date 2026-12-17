@@ -106,10 +106,21 @@ export default defineIndicator({
                 fill: "#64748b",
                 fillAlpha: 0.14,
             });
+            const labelAnchor0 = {
+                time: zone0?.confirmedAt ?? bar.time,
+                price:
+                    zone0?.side === "support"
+                        ? (zone0.lower ?? bar.close.current)
+                        : (zone0?.upper ?? bar.close.current),
+            };
             const label0 = draw.text(
-                end0,
+                labelAnchor0,
                 zone0?.side === "support" ? "S · close-confirmed" : "R · close-confirmed",
-                { color: "#64748b" },
+                {
+                    color: "#64748b",
+                    halign: "left",
+                    valign: zone0?.side === "support" ? "top" : "bottom",
+                },
             );
             if (zone0 === undefined || zone0.firstTouch.time >= zone0.confirmedAt) {
                 formation0.remove();
@@ -145,10 +156,21 @@ export default defineIndicator({
                 fill: "#64748b",
                 fillAlpha: 0.14,
             });
+            const labelAnchor1 = {
+                time: zone1?.confirmedAt ?? bar.time,
+                price:
+                    zone1?.side === "support"
+                        ? (zone1.lower ?? bar.close.current)
+                        : (zone1?.upper ?? bar.close.current),
+            };
             const label1 = draw.text(
-                end1,
+                labelAnchor1,
                 zone1?.side === "support" ? "S · close-confirmed" : "R · close-confirmed",
-                { color: "#64748b" },
+                {
+                    color: "#64748b",
+                    halign: "left",
+                    valign: zone1?.side === "support" ? "top" : "bottom",
+                },
             );
             if (zone1 === undefined || zone1.firstTouch.time >= zone1.confirmedAt) {
                 formation1.remove();
@@ -184,10 +206,21 @@ export default defineIndicator({
                 fill: "#64748b",
                 fillAlpha: 0.14,
             });
+            const labelAnchor2 = {
+                time: zone2?.confirmedAt ?? bar.time,
+                price:
+                    zone2?.side === "support"
+                        ? (zone2.lower ?? bar.close.current)
+                        : (zone2?.upper ?? bar.close.current),
+            };
             const label2 = draw.text(
-                end2,
+                labelAnchor2,
                 zone2?.side === "support" ? "S · close-confirmed" : "R · close-confirmed",
-                { color: "#64748b" },
+                {
+                    color: "#64748b",
+                    halign: "left",
+                    valign: zone2?.side === "support" ? "top" : "bottom",
+                },
             );
             if (zone2 === undefined || zone2.firstTouch.time >= zone2.confirmedAt) {
                 formation2.remove();
@@ -223,10 +256,21 @@ export default defineIndicator({
                 fill: "#64748b",
                 fillAlpha: 0.14,
             });
+            const labelAnchor3 = {
+                time: zone3?.confirmedAt ?? bar.time,
+                price:
+                    zone3?.side === "support"
+                        ? (zone3.lower ?? bar.close.current)
+                        : (zone3?.upper ?? bar.close.current),
+            };
             const label3 = draw.text(
-                end3,
+                labelAnchor3,
                 zone3?.side === "support" ? "S · close-confirmed" : "R · close-confirmed",
-                { color: "#64748b" },
+                {
+                    color: "#64748b",
+                    halign: "left",
+                    valign: zone3?.side === "support" ? "top" : "bottom",
+                },
             );
             if (zone3 === undefined || zone3.firstTouch.time >= zone3.confirmedAt) {
                 formation3.remove();
@@ -262,10 +306,21 @@ export default defineIndicator({
                 fill: "#64748b",
                 fillAlpha: 0.14,
             });
+            const labelAnchor4 = {
+                time: zone4?.confirmedAt ?? bar.time,
+                price:
+                    zone4?.side === "support"
+                        ? (zone4.lower ?? bar.close.current)
+                        : (zone4?.upper ?? bar.close.current),
+            };
             const label4 = draw.text(
-                end4,
+                labelAnchor4,
                 zone4?.side === "support" ? "S · close-confirmed" : "R · close-confirmed",
-                { color: "#64748b" },
+                {
+                    color: "#64748b",
+                    halign: "left",
+                    valign: zone4?.side === "support" ? "top" : "bottom",
+                },
             );
             if (zone4 === undefined || zone4.firstTouch.time >= zone4.confirmedAt) {
                 formation4.remove();
@@ -301,10 +356,21 @@ export default defineIndicator({
                 fill: "#64748b",
                 fillAlpha: 0.14,
             });
+            const labelAnchor5 = {
+                time: zone5?.confirmedAt ?? bar.time,
+                price:
+                    zone5?.side === "support"
+                        ? (zone5.lower ?? bar.close.current)
+                        : (zone5?.upper ?? bar.close.current),
+            };
             const label5 = draw.text(
-                end5,
+                labelAnchor5,
                 zone5?.side === "support" ? "S · close-confirmed" : "R · close-confirmed",
-                { color: "#64748b" },
+                {
+                    color: "#64748b",
+                    halign: "left",
+                    valign: zone5?.side === "support" ? "top" : "bottom",
+                },
             );
             if (zone5 === undefined || zone5.firstTouch.time >= zone5.confirmedAt) {
                 formation5.remove();
@@ -340,10 +406,21 @@ export default defineIndicator({
                 fill: "#64748b",
                 fillAlpha: 0.14,
             });
+            const labelAnchor6 = {
+                time: zone6?.confirmedAt ?? bar.time,
+                price:
+                    zone6?.side === "support"
+                        ? (zone6.lower ?? bar.close.current)
+                        : (zone6?.upper ?? bar.close.current),
+            };
             const label6 = draw.text(
-                end6,
+                labelAnchor6,
                 zone6?.side === "support" ? "S · close-confirmed" : "R · close-confirmed",
-                { color: "#64748b" },
+                {
+                    color: "#64748b",
+                    halign: "left",
+                    valign: zone6?.side === "support" ? "top" : "bottom",
+                },
             );
             if (zone6 === undefined || zone6.firstTouch.time >= zone6.confirmedAt) {
                 formation6.remove();
@@ -379,10 +456,21 @@ export default defineIndicator({
                 fill: "#64748b",
                 fillAlpha: 0.14,
             });
+            const labelAnchor7 = {
+                time: zone7?.confirmedAt ?? bar.time,
+                price:
+                    zone7?.side === "support"
+                        ? (zone7.lower ?? bar.close.current)
+                        : (zone7?.upper ?? bar.close.current),
+            };
             const label7 = draw.text(
-                end7,
+                labelAnchor7,
                 zone7?.side === "support" ? "S · close-confirmed" : "R · close-confirmed",
-                { color: "#64748b" },
+                {
+                    color: "#64748b",
+                    halign: "left",
+                    valign: zone7?.side === "support" ? "top" : "bottom",
+                },
             );
             if (zone7 === undefined || zone7.firstTouch.time >= zone7.confirmedAt) {
                 formation7.remove();
