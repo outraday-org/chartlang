@@ -27,7 +27,7 @@ export default defineIndicator({
         rightBars: input.int(5, { min: 1, max: 64, title: "Pivot confirmation delay (bars)" }),
         atrLength: input.int(14, { min: 1, max: 256, title: "Wilder ATR length" }),
         mode: input.enum("atr", ["atr", "percent"], { title: "Clustering mode" }),
-        toleranceAtr: input.float(2, {
+        toleranceAtr: input.float(1, {
             min: 0.01,
             max: 10,
             title: "Clustering tolerance (ATR mode)",
@@ -42,7 +42,7 @@ export default defineIndicator({
             max: 10,
             title: "Minimum width (formation ATR)",
         }),
-        minTouches: input.int(2, { min: 2, max: 16, title: "Minimum independent touches" }),
+        minTouches: input.int(3, { min: 2, max: 16, title: "Minimum independent touches" }),
         touchSpacing: input.int(4, { min: 1, max: 512, title: "Touch spacing (bars)" }),
         minSpan: input.int(15, { min: 1, max: 4095, title: "Minimum touch span (bars)" }),
         maxZones: input.int(6, { min: 1, max: 8, title: "Visible zones (total)" }),
