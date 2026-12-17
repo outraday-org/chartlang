@@ -2,6 +2,7 @@
 // See the LICENSE file in the repo root for full license text.
 import {
     SUPPORT_RESISTANCE_LIMITS as LIMITS,
+    SUPPORT_RESISTANCE_DEFAULT_TOLERANCE_PERCENT,
     SUPPORT_RESISTANCE_DEFAULTS,
 } from "@invinite-org/chartlang-core";
 import type {
@@ -36,7 +37,15 @@ export class SupportResistanceError extends Error {
     }
 }
 export { SUPPORT_RESISTANCE_DEFAULTS } from "@invinite-org/chartlang-core";
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
+/** Plain own-data record check used before reading untrusted option or snapshot bags.
+ * @since 1.16
+ * @internal
+ * @example
+ * ```ts
+ * const plain = isPlainRecord({ lookback: 252 }); // true
+ * ```
+ */
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
     return (
         typeof value === "object" &&
         value !== null &&
@@ -44,16 +53,36 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
         Object.getPrototypeOf(value) === Object.prototype
     );
 }
-/** Read a plain own-data record without invoking foreign accessors.
+const SETTING_KEYS = [
+    "lookback",
+    "leftBars",
+    "rightBars",
+    "atrLength",
+    "minTouches",
+    "touchSpacing",
+    "minSpan",
+    "maxZones",
+    "correctionBars",
+    "minWidthAtr",
+    "breakBufferAtr",
+] as const satisfies readonly (keyof NormalizedSupportResistanceOptions)[];
+/** Compare two normalized option sets field by field, including the active mode tolerance.
  * @since 1.16
  * @internal
  * @example
  * ```ts
- * const record = recordOf({ lookback: 252 });
+ * const defaults = normalizeSupportResistanceOptions();
+ * const same = sameSupportResistanceOptions(defaults, normalizeSupportResistanceOptions({})); // true
  * ```
  */
-export function recordOf(value: unknown): Record<string, unknown> | null {
-    return isPlainRecord(value) ? value : null;
+export function sameSupportResistanceOptions(
+    first: NormalizedSupportResistanceOptions,
+    second: NormalizedSupportResistanceOptions,
+): boolean {
+    if (SETTING_KEYS.some((key) => first[key] !== second[key])) return false;
+    if (first.mode === "atr")
+        return second.mode === "atr" && first.toleranceAtr === second.toleranceAtr;
+    return second.mode === "percent" && first.tolerancePercent === second.tolerancePercent;
 }
 function numberIn(value: unknown, min: number, max: number, integer: boolean): value is number {
     return (
@@ -85,8 +114,8 @@ export function normalizeSupportResistanceOptions(
  * ```
  */
 export function readOptions(input: unknown): NormalizedSupportResistanceOptions {
-    const bag = recordOf(input);
-    if (bag === null) throw new SupportResistanceError("invalid-options");
+    if (!isPlainRecord(input)) throw new SupportResistanceError("invalid-options");
+    const bag = input;
     const defaults = SUPPORT_RESISTANCE_DEFAULTS;
     const integer = (key: keyof typeof defaults, bounds: readonly [number, number]): number => {
         const value = bag[key] === undefined ? defaults[key] : bag[key];
@@ -137,7 +166,11 @@ export function readOptions(input: unknown): NormalizedSupportResistanceOptions 
         return Object.freeze({
             ...common,
             mode,
-            tolerancePercent: scalar("tolerancePercent", 0.5, ...LIMITS.tolerancePercent),
+            tolerancePercent: scalar(
+                "tolerancePercent",
+                SUPPORT_RESISTANCE_DEFAULT_TOLERANCE_PERCENT,
+                ...LIMITS.tolerancePercent,
+            ),
         });
     throw new SupportResistanceError("invalid-options");
 }

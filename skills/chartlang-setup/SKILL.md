@@ -146,12 +146,16 @@ cursor or stream mutation on explicit import and warm-start; corrupt, incompatib
 or missing zone state means a named snapshot refusal and bounded replay/not-ready,
 never half restoration. Draw-free primary-clock zone scripts are snapshot-exact;
 drawings, external-series feeds and secondary expression folds remain lossy.
+A close the engine refuses is skipped (no append) with a `support-resistance-bar-skipped`
+warning; changed values at an already committed time reset the slot with a
+`support-resistance-reset` warning. Neither throws.
 Project only one scalar channel INSIDE a `request.security` callback; its private
 fold still replays bounded secondary history after reconnect.
 
 Rebuild BOTH the Worker boot and QuickJS dispatcher when authorized before
 claiming artifact conformance. Source tests do not update those bundles. The
-automatic example requires rectangle/text capabilities and 8 boxes + 8 labels;
+automatic example requires rectangle/text capabilities and 16 boxes (8 formation +
+8 confirmed) + 8 labels;
 pin the actual venue's bag, and measure min/default/max settings at unchanged
 host limits, including the QuickJS step budget. A timeout/drop is not parity.
 

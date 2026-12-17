@@ -12,6 +12,10 @@
   Ticks return the cached confirmed frame and never advance or rewrite history.
   Selector series views materialize lazily on first read, then retain identity;
   their rings record every close even before that read (geometry needs no proxies).
+  A close the engine refuses (invalid/forming/out-of-order/history-limit) is
+  skipped with no append and a deduped `support-resistance-bar-skipped` warning;
+  a changed committed close (correction-/reset-required) resets the slot with
+  `support-resistance-reset` — selector rings cannot follow an engine correction.
   A symbol/timeframe change resets the slot rather than mixing two clocks; its
   scalar stream binding rides the payload alongside the last committed time.
   Zone payload v1 includes engine checkpoint/suffix, all selector rings and

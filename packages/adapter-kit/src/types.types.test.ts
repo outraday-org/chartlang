@@ -223,6 +223,8 @@ describe("type assertions", () => {
             | "session-info-missing"
             | "tz-dst-unsupported"
             | "fixed-range-inverted"
+            | "support-resistance-bar-skipped"
+            | "support-resistance-reset"
             | "state-snapshot-restored"
             | "state-snapshot-future-dated"
             | "state-snapshot-malformed"

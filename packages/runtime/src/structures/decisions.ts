@@ -24,7 +24,7 @@ export const SUPPORT_RESISTANCE_DECISIONS = Object.freeze({
     strength:
         "independent touch count + min((last anchor index - first anchor index) / lookback, 1)",
     candidateExpiry:
-        "drop evidence older than lookback bars by anchor index; drop empty candidates",
+        "drop evidence at or older than lookback bars by anchor index (current index - anchor index >= lookback); drop empty candidates",
     activeExpiry: "current index - last touch anchor index > lookback; break takes precedence",
     evidence: "latest 64 anchors; active first/last/count survive evidence eviction",
     capacity: "128 candidates; 32 active; 1..8 selected; selection never erases active state",

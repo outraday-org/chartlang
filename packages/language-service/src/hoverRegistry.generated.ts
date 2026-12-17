@@ -6175,6 +6175,17 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "since": "0.2",
         "stability": "stable"
     },
+    "SUPPORT_RESISTANCE_DEFAULT_TOLERANCE_PERCENT": {
+        "fqn": "SUPPORT_RESISTANCE_DEFAULT_TOLERANCE_PERCENT",
+        "kind": "property",
+        "title": "SUPPORT_RESISTANCE_DEFAULT_TOLERANCE_PERCENT",
+        "summary": "Default percent-mode clustering tolerance, in percent (0.5 means 0.5%, not a fraction).\nKept beside, not inside, `SUPPORT_RESISTANCE_DEFAULTS`: that object is the atr-mode\nnormalized default, and percent mode refuses an atr tolerance field.",
+        "examples": [
+            "```ts\nconst percent = SUPPORT_RESISTANCE_DEFAULT_TOLERANCE_PERCENT; // 0.5 percent\n```"
+        ],
+        "since": "1.17",
+        "stability": "stable"
+    },
     "SUPPORT_RESISTANCE_DEFAULTS": {
         "fqn": "SUPPORT_RESISTANCE_DEFAULTS",
         "kind": "property",

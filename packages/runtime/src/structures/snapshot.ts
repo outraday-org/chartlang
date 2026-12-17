@@ -11,7 +11,12 @@ import type {
     SupportResistanceTouch,
     SupportResistanceZone,
 } from "@invinite-org/chartlang-core";
-import { recordOf, readOptions, SupportResistanceError } from "./options.js";
+import {
+    isPlainRecord,
+    readOptions,
+    sameSupportResistanceOptions,
+    SupportResistanceError,
+} from "./options.js";
 import { strengthOf } from "./transition.js";
 
 /** Recursively freeze detached public snapshots rather than engine-owned mutable state.
@@ -33,7 +38,7 @@ function malformed(): never {
     throw new SupportResistanceError("snapshot-malformed");
 }
 function object(value: unknown): Record<string, unknown> {
-    return recordOf(value) ?? malformed();
+    return isPlainRecord(value) ? value : malformed();
 }
 function number(value: unknown, min: number, max: number, integer = false): number {
     if (
@@ -361,10 +366,14 @@ export function readSnapshot(
         const optionBag = object(bag.options);
         if (Object.keys(optionBag).length !== Object.keys(options).length)
             throw new SupportResistanceError("snapshot-options");
-    } catch {
-        throw new SupportResistanceError("snapshot-options");
+    } catch (error) {
+        // Any named option/shape refusal is an options incompatibility; a
+        // foreign failure is a bug and must not be relabelled.
+        if (error instanceof SupportResistanceError)
+            throw new SupportResistanceError("snapshot-options");
+        throw error;
     }
-    if (expected !== undefined && JSON.stringify(options) !== JSON.stringify(expected))
+    if (expected !== undefined && !sameSupportResistanceOptions(options, expected))
         throw new SupportResistanceError("snapshot-options");
     const checkpoint = stateOf(bag.checkpoint, options);
     const suffix = array(bag.suffix, options.correctionBars).map(readBar);

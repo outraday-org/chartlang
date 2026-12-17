@@ -24,19 +24,23 @@ export function confirmedPivot(
         if (age === right) continue;
         const value = at(age);
         if (!Number.isFinite(value)) return Number.NaN;
-        const strict = age > right;
-        if (
-            side === "high"
-                ? strict
-                    ? value >= center
-                    : value > center
-                : strict
-                  ? value <= center
-                  : value < center
-        )
-            return Number.NaN;
+        if (disqualifiesPivot(value, center, side, age > right)) return Number.NaN;
     }
     return center;
+}
+/** Older (left, strict) bars may not tie the center; newer (right) bars may. */
+function disqualifiesPivot(
+    value: number,
+    center: number,
+    side: "high" | "low",
+    strict: boolean,
+): boolean {
+    if (side === "high") {
+        if (strict) return value >= center;
+        return value > center;
+    }
+    if (strict) return value <= center;
+    return value < center;
 }
 
 /** First bar has no previous close; its TR is high-low.

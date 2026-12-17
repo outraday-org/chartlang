@@ -7,11 +7,12 @@ server-side and untrusted-script execution. It mirrors `host-worker`'s public
 ## Invariants
 
 - **Zone TA conformance and availability are separate artifact gates.** The
-  zone integration cell explicitly skips as BLOCKED while either dispatcher
-  artifact lacks the primitive; it never builds implicitly. The semantic arm
+  zone integration cells FAIL by name while either dispatcher artifact lacks the
+  primitive (skip only with `CHARTLANG_ALLOW_MISSING_HOST_ARTIFACTS=1`); they never
+  build implicitly. The semantic arm
   uses an explicitly test-only 1000 ms step budget and requires every fixture
   bar's emissions to match Node, including min/default/max draw-free and drawing
-  workloads, eight live boxes/eight labels, removal, new identities and restore.
+  workloads, sixteen live boxes (formation + confirmed)/eight labels, removal, new identities and restore.
   The availability arm keeps production's 1 ms/heap defaults: completed work is
   COMPLETED or OVERSHOOT, a typed `time` abort is TIMEOUT, never availability PASS.
   Only that abort may end this measurement early, after proving drain and both

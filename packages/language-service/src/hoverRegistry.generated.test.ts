@@ -8,6 +8,7 @@ import { HOVER_REGISTRY } from "./hoverRegistry.generated.js";
 const SUPPORT_RESISTANCE_HOVER_SYMBOLS = [
     "ta.supportResistanceZones",
     "NormalizedSupportResistanceOptions",
+    "SUPPORT_RESISTANCE_DEFAULT_TOLERANCE_PERCENT",
     "SUPPORT_RESISTANCE_DEFAULTS",
     "SUPPORT_RESISTANCE_LIMITS",
     "SUPPORT_RESISTANCE_SELECTOR_FIELDS",

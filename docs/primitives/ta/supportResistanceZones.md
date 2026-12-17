@@ -60,6 +60,10 @@ before mutation; use bounded replay/not-ready instead. Draw-free primary-clock
 scripts can restore exactly; drawings and external/secondary folds remain lossy.
 Cold replay is a reset, not proof of continuity. Changing options/symbol/interval
 resets this slot. Ticks do not commit zones or advance selector history.
+A close the engine refuses (invalid, forming, out-of-order, history limit) is
+skipped with a support-resistance-bar-skipped warning and the previous outputs
+stay; changed values at an already committed time reset the slot with a
+support-resistance-reset warning. Each warns once per slot and kind per mount.
 
 See the canonical support-resistance-zones and support-resistance-zone-alert
 examples: fixed eight draw callsites, close-entry, guarded edge and empty-side

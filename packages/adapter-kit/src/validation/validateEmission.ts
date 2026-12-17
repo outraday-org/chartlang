@@ -166,6 +166,8 @@ const DIAGNOSTIC_CODE_PRESENCE: Readonly<Record<DiagnosticCode, true>> = {
     "session-info-missing": true,
     "tz-dst-unsupported": true,
     "fixed-range-inverted": true,
+    "support-resistance-bar-skipped": true,
+    "support-resistance-reset": true,
     "state-snapshot-restored": true,
     "state-snapshot-future-dated": true,
     "state-snapshot-malformed": true,

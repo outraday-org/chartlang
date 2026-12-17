@@ -8,7 +8,9 @@ same `ScriptHost` shape with real preemption + hard heap caps.
 ## Invariants
 
 - **New zone primitives require a rebuilt boot artifact**, not merely a green
-  `createWorkerBoot` source integration cell. Zone restore validation is the
+  `createWorkerBoot` source integration cell. A missing `dist/worker-boot.js`
+  FAILS the artifact suite by name; only `CHARTLANG_ALLOW_MISSING_HOST_ARTIFACTS=1`
+  skips it. Zone restore validation is the
   runtime's pre-mutation staging seam; a snapshotError keeps the host replayable.
   Secondary expression folds remain bounded-replay/lossy after reconnect.
 

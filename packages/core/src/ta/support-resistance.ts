@@ -86,6 +86,19 @@ export const SUPPORT_RESISTANCE_DEFAULTS = Object.freeze({
     toleranceAtr: 1,
 } as const);
 
+/** Default percent-mode clustering tolerance, in percent (0.5 means 0.5%, not a fraction).
+ * Kept beside, not inside, `SUPPORT_RESISTANCE_DEFAULTS`: that object is the atr-mode
+ * normalized default, and percent mode refuses an atr tolerance field.
+ * @since 1.17
+ * @formula Data contract for causal formation, frozen bounds and historical selector identity.
+ * @stable
+ * @example
+ * ```ts
+ * const percent = SUPPORT_RESISTANCE_DEFAULT_TOLERANCE_PERCENT; // 0.5 percent
+ * ```
+ */
+export const SUPPORT_RESISTANCE_DEFAULT_TOLERANCE_PERCENT = 0.5;
+
 /** Resolved numeric settings; counts are bars and widths use formation ATR.
  * @since 1.16
  * @formula Data contract for causal formation, frozen bounds and historical selector identity.

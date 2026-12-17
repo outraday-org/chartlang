@@ -2,10 +2,10 @@
 // See the LICENSE file in the repo root for full license text.
 
 import {
-    isSupportResistanceSlot,
     restoreSupportResistanceSlot,
     serialiseSupportResistanceSlot,
 } from "./support-resistance/persistence.js";
+import { isSupportResistanceSlot } from "./supportResistanceZones.js";
 import type { SupportResistanceSlot } from "./supportResistanceZones.js";
 
 import type { JsonValue, Series } from "@invinite-org/chartlang-core";

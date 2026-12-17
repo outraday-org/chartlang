@@ -2,6 +2,7 @@
 // See the LICENSE file in the repo root for full license text.
 import { Worker } from "node:worker_threads";
 import { existsSync, readFileSync } from "node:fs";
+import type { SupportResistanceFrame } from "@invinite-org/chartlang-core";
 import { createCanvas2dAdapter } from "../../../examples/canvas2d-adapter/src/createCanvas2dAdapter.js";
 import { MockCanvas2DContext } from "../../../examples/canvas2d-adapter/src/testing.js";
 import { createSupportResistanceEngine } from "../../runtime/src/structures/structures.js";
@@ -21,6 +22,21 @@ import { createWorkerHost } from "./createWorkerHost.js";
 import type { WorkerLike } from "./types.js";
 
 const boot = new URL("../dist/worker-boot.js", import.meta.url);
+// An unbuilt artifact must not read as green. Opt into skipping explicitly.
+const allowMissingArtifact = process.env.CHARTLANG_ALLOW_MISSING_HOST_ARTIFACTS === "1";
+const artifactBuilt = existsSync(boot);
+const skipArtifact = !artifactBuilt && allowMissingArtifact;
+function requireArtifact(): void {
+    if (!artifactBuilt)
+        throw new Error(
+            "host-worker artifact not built (dist/worker-boot.js) — run `pnpm --filter @invinite-org/chartlang-host-worker build` (or set CHARTLANG_ALLOW_MISSING_HOST_ARTIFACTS=1 to skip)",
+        );
+}
+/** Formation evidence renders only when it spans time before confirmation. */
+function paintedBoxes(frame: SupportResistanceFrame): number {
+    const formation = frame.zones.filter((zone) => zone.firstTouch.time < zone.confirmedAt).length;
+    return formation + frame.zones.length;
+}
 const caps: Capabilities = {
     plots: capabilities.allLines(),
     drawings: new Set(),
@@ -63,9 +79,10 @@ async function artifactWorker(): Promise<WorkerLike> {
 }
 
 describe("supportResistanceZones actual Worker artifact", () => {
-    it.skipIf(!existsSync(boot))(
-        "paints eight canonical boxes and labels through the real adapter, removes, replaces and restarts",
+    it.skipIf(skipArtifact)(
+        "paints formation and confirmed boxes plus labels through the real adapter, removes, replaces and restarts",
         async () => {
+            requireArtifact();
             const source = readFileSync(
                 new URL(
                     "../../../examples/scripts/support-resistance-zones.chart.ts",
@@ -84,7 +101,7 @@ describe("supportResistanceZones actual Worker artifact", () => {
                 ...caps,
                 drawings: new Set(["rectangle", "text"]),
                 inputs: new Set(["int", "float", "enum"]),
-                maxDrawingsPerScript: { lines: 0, labels: 8, boxes: 8, polylines: 0, other: 0 },
+                maxDrawingsPerScript: { lines: 0, labels: 8, boxes: 16, polylines: 0, other: 0 },
             };
             const node = createScriptRunner({
                 compiled: buildBundleFromModule(loaded),
@@ -162,10 +179,11 @@ describe("supportResistanceZones actual Worker artifact", () => {
                     // Count actual paint, not emitted creates: skipped remove calls
                     // would leave persistent adapter drawings and fail this equality.
                     expect(count).toEqual({
-                        boxes: frame.zones.length,
+                        boxes: paintedBoxes(frame),
                         labels: frame.zones.length,
                     });
-                    expect(count.boxes).toBeLessThanOrEqual(8);
+                    expect(count.boxes).toBeLessThanOrEqual(16);
+                    expect(count.labels).toBeLessThanOrEqual(8);
                     counts.push(count);
                     if (index > SATURATED_ZONE_STAGES.formed) {
                         await resumed.push(event);
@@ -189,9 +207,9 @@ describe("supportResistanceZones actual Worker artifact", () => {
                         ).toBe(true);
                 }
                 expect(counts[0]).toEqual({ boxes: 0, labels: 0 });
-                expect(counts[SATURATED_ZONE_STAGES.formed]).toEqual({ boxes: 8, labels: 8 });
+                expect(counts[SATURATED_ZONE_STAGES.formed]).toEqual({ boxes: 16, labels: 8 });
                 expect(counts[SATURATED_ZONE_STAGES.cleared]).toEqual({ boxes: 0, labels: 0 });
-                expect(counts[SATURATED_ZONE_STAGES.reformed]).toEqual({ boxes: 8, labels: 8 });
+                expect(counts[SATURATED_ZONE_STAGES.reformed]).toEqual({ boxes: 16, labels: 8 });
                 expect(replacementObserved).toBe(true);
                 console.info(
                     JSON.stringify({
@@ -213,9 +231,10 @@ describe("supportResistanceZones actual Worker artifact", () => {
         },
         60000,
     );
-    it.skipIf(!existsSync(boot))(
+    it.skipIf(skipArtifact)(
         "executes the shipped boot in a real worker thread and resumes exactly",
         async () => {
+            requireArtifact();
             const compiled = await compile(ZONE_HOST_SOURCE, {
                 apiVersion: 1,
                 sourcePath: "zones-host.chart.ts",

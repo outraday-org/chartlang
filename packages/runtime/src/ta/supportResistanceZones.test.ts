@@ -15,6 +15,7 @@ import {
     supportResistanceZones,
     createSupportResistanceSlot,
     assignSupportResistanceSelectors,
+    isSupportResistanceSlot,
 } from "./supportResistanceZones.js";
 import {
     serialiseSupportResistanceSlot,
@@ -372,4 +373,3 @@ function serialiseCurrent(value: unknown) {
     if (!isSupportResistanceSlot(value)) throw new Error("test slot malformed");
     return serialiseSupportResistanceSlot(value);
 }
-import { isSupportResistanceSlot } from "./support-resistance/persistence.js";

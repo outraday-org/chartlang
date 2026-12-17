@@ -19,7 +19,10 @@
   option/resource bounds and JSON checkpoint/frame types; it imports no runtime.
   An adapter explicitly supplies `closed`, epoch milliseconds and positive
   OHLC (at most `SUPPORT_RESISTANCE_LIMITS.maxPrice`). Changing settings starts
-  a new replay; a snapshot may restore only its normalized settings.
+  a new replay; a snapshot may restore only its normalized settings. The
+  percent-mode default is `SUPPORT_RESISTANCE_DEFAULT_TOLERANCE_PERCENT`, kept
+  OUTSIDE the atr-mode `SUPPORT_RESISTANCE_DEFAULTS` (normalization refuses the
+  inactive mode's tolerance key).
 
 - **Primitive callables are sentinel holes, not implementations.** Every
   script-facing call (`ta.*`, `draw.*`, `request.*`, `plot`, `state.*`, …)

@@ -401,15 +401,3 @@ export type {
     XabcdPatternState,
     ZOrdered,
 } from "./draw/index.js";
-
-export {
-    SUPPORT_RESISTANCE_SELECTOR_KEYS,
-    SUPPORT_RESISTANCE_SELECTOR_FIELDS,
-} from "./ta/support-resistance.js";
-export type {
-    SupportResistanceSelector,
-    SupportResistanceSelectorKey,
-    SupportResistanceResult,
-} from "./ta/support-resistance.js";
-
-export { SUPPORT_RESISTANCE_DEFAULTS } from "./ta/support-resistance.js";

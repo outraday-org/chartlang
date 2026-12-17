@@ -5,33 +5,28 @@ import {
     SUPPORT_RESISTANCE_SELECTOR_KEYS,
     SUPPORT_RESISTANCE_SELECTOR_FIELDS,
     SUPPORT_RESISTANCE_LIMITS,
+    type SupportResistanceBar,
     type SupportResistanceEngine,
     type SupportResistanceFrame,
     type SupportResistanceOptions,
+    type SupportResistancePushOutcome,
     type SupportResistanceResult,
     type SupportResistanceSelector,
     type SupportResistanceSelectorKey,
     type SupportResistanceZone,
 } from "@invinite-org/chartlang-core";
+import type { DiagnosticCode } from "@invinite-org/chartlang-adapter-kit";
+import { isRecord } from "../bufferSnapshot.js";
+import { pushDiagnostic } from "../emit/index.js";
 import { Float64RingBuffer } from "../ringBuffer.js";
-import { ACTIVE_RUNTIME_CONTEXT } from "../runtimeContext.js";
+import { ACTIVE_RUNTIME_CONTEXT, type RuntimeContext } from "../runtimeContext.js";
 import { makeSeriesView } from "../seriesView.js";
+import { sameSupportResistanceOptions } from "../structures/options.js";
 import {
     createSupportResistanceEngine,
     normalizeSupportResistanceOptions,
 } from "../structures/structures.js";
 
-/** Canonical scalar ring fields used by every selector payload.
- * @since 1.16
- * @formula Canonical scalar ring fields used by every selector payload.
- * @stable
- * @internal
- * @example
- * ```ts
- * const fields = [...SELECTOR_FIELDS];
- * ```
- */
-export const SELECTOR_FIELDS = SUPPORT_RESISTANCE_SELECTOR_FIELDS;
 /** One field name in a historical selector ring set.
  * @since 1.16
  * @formula One field name in a historical selector ring set.
@@ -42,7 +37,7 @@ export const SELECTOR_FIELDS = SUPPORT_RESISTANCE_SELECTOR_FIELDS;
  * const field: SelectorField = "generation";
  * ```
  */
-export type SelectorField = (typeof SELECTOR_FIELDS)[number];
+export type SelectorField = (typeof SUPPORT_RESISTANCE_SELECTOR_FIELDS)[number];
 /** The five bounded scalar histories for one selector slot.
  * @since 1.16
  * @formula The five bounded scalar histories for one selector slot.
@@ -274,17 +269,63 @@ export function assignSupportResistanceSelectors(
             active: selected === undefined ? 0 : Number(!selected.terminal),
             terminal: Number(selected?.terminal ?? false),
         };
-        for (const field of SELECTOR_FIELDS) channel[field].append(values[field]);
+        for (const field of SUPPORT_RESISTANCE_SELECTOR_FIELDS)
+            channel[field].append(values[field]);
     }
 }
 
-function isZoneSlot(value: unknown): value is SupportResistanceSlot {
-    return (
-        typeof value === "object" &&
-        value !== null &&
-        "kind" in value &&
-        value.kind === "ta.supportResistanceZones"
+/** Narrow a runtime slot to the zone state family without changing it.
+ * @since 1.16
+ * @formula Narrow a runtime slot to the zone state family without changing it.
+ * @stable
+ * @internal
+ * @example
+ * ```ts
+ * const recognized = isSupportResistanceSlot(undefined); // false
+ * ```
+ */
+export function isSupportResistanceSlot(value: unknown): value is SupportResistanceSlot {
+    return isRecord(value) && value.kind === "ta.supportResistanceZones" && "engine" in value;
+}
+
+type ZoneDiagnosticCode = Extract<
+    DiagnosticCode,
+    "support-resistance-bar-skipped" | "support-resistance-reset"
+>;
+/** Once per slot, code and outcome kind per mount: a refused feed must not flood the channel. */
+function diagnoseZoneOutcome(
+    ctx: RuntimeContext,
+    slotId: string,
+    code: ZoneDiagnosticCode,
+    kind: SupportResistancePushOutcome["kind"],
+): void {
+    const key = `${code}|${slotId}|${kind}`;
+    if (ctx.diagnosedRequestKeys.has(key)) return;
+    ctx.diagnosedRequestKeys.add(key);
+    const message =
+        code === "support-resistance-reset"
+            ? `ta.supportResistanceZones received a ${kind} close (changed values at an already committed time); the slot was reset and restarts from this close.`
+            : `ta.supportResistanceZones skipped a ${kind} close; zones and selector histories keep the previous close.`;
+    pushDiagnostic(ctx.emissions, {
+        kind: "diagnostic",
+        severity: "warning",
+        code,
+        message,
+        slotId,
+        bar: ctx.barIndex(),
+    });
+}
+function freshSlot(
+    ctx: RuntimeContext,
+    slotId: string,
+    opts: SupportResistanceOptions | undefined,
+): SupportResistanceSlot {
+    const slot = createSupportResistanceSlot(
+        createSupportResistanceEngine(opts),
+        ctx.stream.ohlcv.close.capacity,
     );
+    ctx.stream.taSlots.set(slotId, slot);
+    return slot;
 }
 
 /** Causal Support & Resistance Zones, confirmed at the close, with frozen bounds.
@@ -344,6 +385,10 @@ function isZoneSlot(value: unknown): value is SupportResistanceSlot {
  * scripts can restore exactly; drawings and external/secondary folds remain lossy.
  * Cold replay is a reset, not proof of continuity. Changing options/symbol/interval
  * resets this slot. Ticks do not commit zones or advance selector history.
+ * A close the engine refuses (invalid, forming, out-of-order, history limit) is
+ * skipped with a support-resistance-bar-skipped warning and the previous outputs
+ * stay; changed values at an already committed time reset the slot with a
+ * support-resistance-reset warning. Each warns once per slot and kind per mount.
  *
  * See the canonical support-resistance-zones and support-resistance-zone-alert
  * examples: fixed eight draw callsites, close-entry, guarded edge and empty-side
@@ -371,33 +416,41 @@ export function supportResistanceZones(
         throw new Error("ta.supportResistanceZones called outside an active script step");
     const normalized = normalizeSupportResistanceOptions(opts);
     const existing = ctx.stream.taSlots.get(slotId);
-    let slot = isZoneSlot(existing) ? existing : undefined;
+    let slot = isSupportResistanceSlot(existing) ? existing : undefined;
     const bar = ctx.stream.bar;
     if (
         slot === undefined ||
-        JSON.stringify(slot.engine.options) !== JSON.stringify(normalized) ||
+        !sameSupportResistanceOptions(slot.engine.options, normalized) ||
         (slot.symbol !== null && slot.symbol !== bar.symbol) ||
         (slot.interval !== null && slot.interval !== bar.interval)
-    ) {
-        slot = createSupportResistanceSlot(
-            createSupportResistanceEngine(opts),
-            ctx.stream.ohlcv.close.capacity,
-        );
-        ctx.stream.taSlots.set(slotId, slot);
-    }
+    )
+        slot = freshSlot(ctx, slotId, opts);
     slot.symbol = bar.symbol;
     slot.interval = bar.interval;
     if (ctx.isTick) return slot.outputs;
-    const outcome = slot.engine.push({
+    const close: SupportResistanceBar = {
         time: bar.time,
         open: Number(bar.open),
         high: Number(bar.high),
         low: Number(bar.low),
         close: Number(bar.close),
         closed: true,
-    });
+    };
+    let outcome = slot.engine.push(close);
+    if (outcome.kind === "correction-required" || outcome.kind === "reset-required") {
+        // Selector histories already recorded the old close; an engine-side
+        // correction would rewrite history they cannot follow. Restart instead.
+        diagnoseZoneOutcome(ctx, slotId, "support-resistance-reset", outcome.kind);
+        slot = freshSlot(ctx, slotId, opts);
+        slot.symbol = bar.symbol;
+        slot.interval = bar.interval;
+        outcome = slot.engine.push(close);
+    }
     if (outcome.kind === "duplicate") return slot.outputs;
-    if (outcome.kind !== "committed") throw new Error(`support-resistance-${outcome.kind}`);
+    if (outcome.kind !== "committed") {
+        diagnoseZoneOutcome(ctx, slotId, "support-resistance-bar-skipped", outcome.kind);
+        return slot.outputs;
+    }
     assignSupportResistanceSelectors(slot, outcome.frame);
     slot.lastTime = bar.time;
     return slot.outputs;

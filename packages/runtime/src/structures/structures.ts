@@ -12,7 +12,7 @@ import type {
     SupportResistanceState,
 } from "@invinite-org/chartlang-core";
 import { RingBuffer } from "../ringBuffer.js";
-import { normalizeSupportResistanceOptions } from "./options.js";
+import { normalizeSupportResistanceOptions, SupportResistanceError } from "./options.js";
 import { freezePublic, readBar, readSnapshot } from "./snapshot.js";
 import { advance, emptyState, frameOf, sameBar } from "./transition.js";
 
@@ -44,8 +44,9 @@ export type {
 function inputBar(input: SupportResistanceBar): SupportResistanceBar | null {
     try {
         return readBar(input);
-    } catch {
-        return null;
+    } catch (error) {
+        if (error instanceof SupportResistanceError) return null;
+        throw error;
     }
 }
 function barWindow(

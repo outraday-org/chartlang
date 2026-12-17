@@ -551,9 +551,10 @@ describe("supportResistanceZones real reference adapter", () => {
             apiVersion: 1,
             sourcePath: "support-resistance-zones.chart.ts",
         });
+        // Eight formation + eight confirmed rectangles, eight labels.
         expect(compiled.manifest.maxDrawings).toEqual({
             lines: 0,
-            boxes: 8,
+            boxes: 16,
             labels: 8,
             polylines: 0,
             other: 0,
@@ -568,7 +569,7 @@ describe("supportResistanceZones real reference adapter", () => {
             ...makeCapabilities(),
             drawings: new Set(["rectangle", "text"]),
             inputs: new Set(["int", "float", "enum"]),
-            maxDrawingsPerScript: { lines: 0, boxes: 8, labels: 8, polylines: 0, other: 0 },
+            maxDrawingsPerScript: { lines: 0, boxes: 16, labels: 8, polylines: 0, other: 0 },
         };
         const bootPair = pair();
         createWorkerBoot(bootPair.scope);

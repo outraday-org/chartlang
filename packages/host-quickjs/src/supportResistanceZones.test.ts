@@ -23,12 +23,19 @@ import { ZONE_HOST_SOURCE } from "../../runtime/src/structures/__fixtures__/zone
 import { createQuickJsHost } from "./createQuickJsHost.js";
 import { DISPATCHER_SOURCE } from "./dispatcherSource.generated.js";
 
+const builtDispatcher = new URL("../dist/dispatcher.js", import.meta.url);
 const artifactReady =
     DISPATCHER_SOURCE.includes("ta.supportResistanceZones") &&
-    existsSync(new URL("../dist/dispatcher.js", import.meta.url)) &&
-    readFileSync(new URL("../dist/dispatcher.js", import.meta.url), "utf8").includes(
-        "ta.supportResistanceZones",
-    );
+    existsSync(builtDispatcher) &&
+    readFileSync(builtDispatcher, "utf8").includes("ta.supportResistanceZones");
+// An unbuilt or stale artifact must not read as green. Opt into skipping explicitly.
+const skipArtifact = !artifactReady && process.env.CHARTLANG_ALLOW_MISSING_HOST_ARTIFACTS === "1";
+function requireArtifact(): void {
+    if (!artifactReady)
+        throw new Error(
+            "host-quickjs artifact not built or stale (dist/dispatcher.js / dispatcherSource.generated.ts lack ta.supportResistanceZones) — run `pnpm --filter @invinite-org/chartlang-host-quickjs build` (or set CHARTLANG_ALLOW_MISSING_HOST_ARTIFACTS=1 to skip)",
+        );
+}
 const caps: Capabilities = {
     plots: capabilities.allLines(),
     drawings: new Set(),
@@ -146,9 +153,10 @@ function verdict(completed: boolean, timedOut: boolean, errors: string[], arm: T
 
 for (const arm of TEST_ARMS)
     describe(`supportResistanceZones shipped QuickJS artifact: ${arm.name}`, () => {
-        it.skipIf(!artifactReady)(
-            "saturates eight automatic rectangles and labels, clears, reforms and resumes",
+        it.skipIf(skipArtifact)(
+            "saturates sixteen rectangles (formation + confirmed) and eight labels, clears, reforms and resumes",
             async () => {
+                requireArtifact();
                 const source = readFileSync(
                     new URL(
                         "../../../examples/scripts/support-resistance-zones.chart.ts",
@@ -167,7 +175,13 @@ for (const arm of TEST_ARMS)
                     ...caps,
                     drawings: new Set(["rectangle", "text"]),
                     inputs: new Set(["int", "float", "enum"]),
-                    maxDrawingsPerScript: { lines: 0, labels: 8, boxes: 16, polylines: 0, other: 0 },
+                    maxDrawingsPerScript: {
+                        lines: 0,
+                        labels: 8,
+                        boxes: 16,
+                        polylines: 0,
+                        other: 0,
+                    },
                 };
                 const errors: string[] = [];
                 const first = createQuickJsHost({
@@ -261,7 +275,10 @@ for (const arm of TEST_ARMS)
                     expect(counts[0]).toEqual({ boxes: 0, labels: 0 });
                     expect(counts[SATURATED_ZONE_STAGES.formed]).toEqual({ boxes: 16, labels: 8 });
                     expect(counts[SATURATED_ZONE_STAGES.cleared]).toEqual({ boxes: 0, labels: 0 });
-                    expect(counts[SATURATED_ZONE_STAGES.reformed]).toEqual({ boxes: 16, labels: 8 });
+                    expect(counts[SATURATED_ZONE_STAGES.reformed]).toEqual({
+                        boxes: 16,
+                        labels: 8,
+                    });
                     assertCompletedErrors(errors, arm);
                     completed = true;
                 } finally {
@@ -289,9 +306,10 @@ for (const arm of TEST_ARMS)
             60000,
         );
         for (const fixture of ZONE_RESOURCE_CASES)
-            it.skipIf(!artifactReady)(
+            it.skipIf(skipArtifact)(
                 `canonical rectangles and labels: ${fixture.name} at the explicit arm limits`,
                 async () => {
+                    requireArtifact();
                     const source = readFileSync(
                         new URL(
                             "../../../examples/scripts/support-resistance-zones.chart.ts",
@@ -385,9 +403,10 @@ for (const arm of TEST_ARMS)
                 60000,
             );
         for (const fixture of ZONE_RESOURCE_CASES)
-            it.skipIf(!artifactReady)(
+            it.skipIf(skipArtifact)(
                 `built dispatcher: ${fixture.name} at the explicit arm limits`,
                 async () => {
+                    requireArtifact();
                     const compiled = await compile(
                         `import { defineIndicator, ta, plot } from "@invinite-org/chartlang-core";
                 export default defineIndicator({ name: "Zone resources", apiVersion: 1, compute({ ta, plot }) {
@@ -467,9 +486,10 @@ for (const arm of TEST_ARMS)
                 60000,
             );
         // A skip is a BLOCKED artifact gate, never host parity. No generator/build is run by this test.
-        it.skipIf(!artifactReady)(
+        it.skipIf(skipArtifact)(
             "built dispatcher: Node parity and snapshot resume",
             async () => {
+                requireArtifact();
                 const compiled = await compile(ZONE_HOST_SOURCE, {
                     apiVersion: 1,
                     sourcePath: "zones-host.chart.ts",

@@ -7519,7 +7519,7 @@ export const DEMO_SCRIPTS: ReadonlyArray<DemoScript> = [
     {
         id: "support-resistance-zones",
         label: "Support & Resistance Zones",
-        description: "Automatic causal zones from confirmed pivots, with tunable formation inputs, eight bounded rectangles and explicit absent-handle removal. Historical touches are evidence, not earlier availability.",
+        description: "Automatic causal zones from confirmed pivots, with tunable formation inputs, up to eight zones drawn as 16 bounded rectangles (a faint dashed formation box from first touch to confirmation plus the confirmed box) with eight labels, and explicit absent-handle removal. Historical touches are evidence, not earlier availability. The example presets touchSpacing 4 and minSpan 15, tighter than the contract defaults of 8 and 40.",
         category: "ta-pivots-utility",
         source: SUPPORT_RESISTANCE_ZONES,
     },
