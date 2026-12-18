@@ -410,6 +410,8 @@ declare module "@invinite-org/chartlang-core" {
     export type SupertrendResult = Readonly<{
         line: Series<number>;
         direction: Series<number>;
+        bull: Series<number>;
+        bear: Series<number>;
     }>;
     export type ChandelierOpts = Readonly<{
         length?: number;
@@ -437,6 +439,8 @@ declare module "@invinite-org/chartlang-core" {
     export type WilliamsFractalResult = Readonly<{
         up: Series<number>;
         down: Series<number>;
+        lastUp: Series<number>;
+        lastDown: Series<number>;
     }>;
     export type ZigZagOpts = Readonly<{
         deviation?: number;
@@ -454,11 +458,18 @@ declare module "@invinite-org/chartlang-core" {
         highRightLength?: number;
         lowLeftLength?: number;
         lowRightLength?: number;
+        breakRule?: "wick" | "close";
         offset?: number;
     }>;
     export type PivotsHighLowResult = Readonly<{
         high: Series<number>;
         low: Series<number>;
+        lastHigh: Series<number>;
+        lastLow: Series<number>;
+        nearestUnbrokenHigh: Series<number>;
+        nearestUnbrokenLow: Series<number>;
+        unbrokenHighBreak: Series<boolean>;
+        unbrokenLowBreak: Series<boolean>;
     }>;
     export type PivotsStandardSystem = "classic" | "fibonacci" | "camarilla" | "woodie";
     export type PivotsStandardOpts = Readonly<{

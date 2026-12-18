@@ -14,8 +14,10 @@ final band for the current direction. `direction` flips when
 
 NaN ATR (warmup or NaN-propagation) → NaN outputs; local state
 freezes so the next finite bar resumes from the prior closed
-state. Returns a cached `{ line, direction }` record
-(same identity every bar). Warmup is `length` — the same as
+state. Returns a cached `{ line, direction, bull, bear }` record
+(same identity every bar), where `bull` equals `line` when
+`direction === +1` (else `NaN`) and `bear` equals `line` when
+`direction === -1` (else `NaN`). Warmup is `length` — the same as
 `ta.atr`'s warmup, since Supertrend cannot run until ATR is warm.
 
 ## Formula
@@ -25,7 +27,9 @@ basicLower = hl2 − multiplier · atr ;
 finalUpper = basicUpper < prevFinalUpper || prevClose > prevFinalUpper ? basicUpper : prevFinalUpper ;
 finalLower = basicLower > prevFinalLower || prevClose < prevFinalLower ? basicLower : prevFinalLower ;
 direction  = close > prevFinalUpper ? +1 : close < prevFinalLower ? −1 : prevDirection ;
-line       = direction === +1 ? finalLower : finalUpper
+line       = direction === +1 ? finalLower : finalUpper ;
+bull       = direction === +1 ? line : NaN ;
+bear       = direction === −1 ? line : NaN
 
 ## Warmup
 

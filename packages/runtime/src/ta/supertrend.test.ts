@@ -258,3 +258,86 @@ describe("ta.supertrend tick-mode", () => {
         expect(tickHead.direction).toBe(lastClosed.direction);
     });
 });
+
+describe("ta.supertrend bull / bear split series", () => {
+    it("emits mutually exclusive bull and bear series across warmup and regime flips", () => {
+        const bars: Bar[] = [];
+        for (let i = 0; i < 10; i += 1) {
+            bars.push(makeBar(100 + i, 101 + i, 99 + i, 100 + i, i));
+        }
+        for (let i = 0; i < 10; i += 1) {
+            bars.push(makeBar(110 - i * 3, 111 - i * 3, 109 - i * 3 - 5, 110 - i * 3 - 5, 10 + i));
+        }
+        for (let i = 0; i < 10; i += 1) {
+            bars.push(makeBar(85 + i * 4, 88 + i * 4, 83 + i * 4, 87 + i * 4, 20 + i));
+        }
+
+        const out = harness(bars, bars.length + 1, () => {
+            const s = supertrend("slot", { length: 5, multiplier: 2 });
+            return {
+                line: s.line.current,
+                direction: s.direction.current,
+                bull: s.bull.current,
+                bear: s.bear.current,
+            };
+        });
+
+        let sawBull = false;
+        let sawBear = false;
+        for (let i = 0; i < out.length; i += 1) {
+            const { line, direction, bull, bear } = out[i];
+            if (Number.isNaN(direction)) {
+                expect(Number.isNaN(bull)).toBe(true);
+                expect(Number.isNaN(bear)).toBe(true);
+            } else if (direction === 1) {
+                sawBull = true;
+                expect(bull).toBe(line);
+                expect(Number.isNaN(bear)).toBe(true);
+            } else {
+                sawBear = true;
+                expect(bear).toBe(line);
+                expect(Number.isNaN(bull)).toBe(true);
+            }
+        }
+        expect(sawBull).toBe(true);
+        expect(sawBear).toBe(true);
+    });
+
+    it("tick replay updates bull and bear in lockstep with direction", () => {
+        const bars: Bar[] = [];
+        for (let i = 0; i < 10; i += 1) {
+            bars.push(makeBar(100 + i, 101 + i, 99 + i, 100 + i, i));
+        }
+        const { ctxRef } = harnessWithCtx(bars, bars.length + 5, () =>
+            supertrend("slot", { length: 5, multiplier: 2 }),
+        );
+
+        // Tick crashing far below lower band flips regime to bear (-1).
+        const bearTick = tick(ctxRef, makeBar(109, 109, 50, 50, 9), () => {
+            const s = supertrend("slot", { length: 5, multiplier: 2 });
+            return {
+                line: s.line.current,
+                direction: s.direction.current,
+                bull: s.bull.current,
+                bear: s.bear.current,
+            };
+        });
+        expect(bearTick.direction).toBe(-1);
+        expect(bearTick.bear).toBe(bearTick.line);
+        expect(Number.isNaN(bearTick.bull)).toBe(true);
+
+        // Tick back to original bar restores bull (+1).
+        const bullTick = tick(ctxRef, bars[9], () => {
+            const s = supertrend("slot", { length: 5, multiplier: 2 });
+            return {
+                line: s.line.current,
+                direction: s.direction.current,
+                bull: s.bull.current,
+                bear: s.bear.current,
+            };
+        });
+        expect(bullTick.direction).toBe(1);
+        expect(bullTick.bull).toBe(bullTick.line);
+        expect(Number.isNaN(bullTick.bear)).toBe(true);
+    });
+});

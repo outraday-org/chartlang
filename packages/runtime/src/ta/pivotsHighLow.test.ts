@@ -423,3 +423,321 @@ describe("ta.pivotsHighLow per-side windows", () => {
         expect(out[8].low).toBeCloseTo(4, 10);
     });
 });
+
+function makeOhlcBar(high: number, low: number, close: number, i: number): Bar {
+    return {
+        time: 1_700_000_000_000 + i * 60_000,
+        open: close,
+        high,
+        low,
+        close,
+        volume: 0,
+        symbol: "T",
+        interval: "1m",
+    };
+}
+
+describe("ta.pivotsHighLow forward-fill, nearest unbroken & break tracking", () => {
+    it("forward-fills lastHigh and lastLow (NaN before first confirmation)", () => {
+        // left=1, right=1 -> windowSize=3.
+        // bar 1 is pivot high (15) -> confirms at bar 2.
+        // bar 3 is pivot low (6) -> confirms at bar 4.
+        const bars: Bar[] = [
+            makeOhlcBar(10, 9, 9.5, 0),
+            makeOhlcBar(15, 11, 13, 1),
+            makeOhlcBar(12, 10, 11, 2), // confirms high=15
+            makeOhlcBar(11, 6, 8, 3),
+            makeOhlcBar(12, 9, 10, 4), // confirms low=6
+            makeOhlcBar(11, 8, 9.5, 5),
+        ];
+        const out = harness(bars, bars.length + 1, () => {
+            const p = pivotsHighLow("slot", { leftLength: 1, rightLength: 1 });
+            return {
+                high: p.high.current,
+                low: p.low.current,
+                lastHigh: p.lastHigh.current,
+                lastLow: p.lastLow.current,
+            };
+        });
+
+        expect(Number.isNaN(out[0].lastHigh)).toBe(true);
+        expect(Number.isNaN(out[1].lastHigh)).toBe(true);
+        expect(out[2].lastHigh).toBe(15);
+        expect(out[3].lastHigh).toBe(15);
+        expect(out[4].lastHigh).toBe(15);
+        // Bar 4 (high=12) is a new pivot high (11, 12, 11) confirmed at bar 5.
+        expect(out[5].lastHigh).toBe(12);
+
+        expect(Number.isNaN(out[3].lastLow)).toBe(true);
+        expect(out[4].lastLow).toBe(6);
+        expect(out[5].lastLow).toBe(6);
+    });
+
+    it("unbrokenHighBreak / unbrokenLowBreak fire once per broken pivot under wick vs close", () => {
+        // left=1, right=1.
+        // bar 1: high=15 -> confirmed at bar 2.
+        // bar 3: wick high=16, close=14 -> breaks under "wick" (16>15), NOT under "close" (14<=15).
+        // bar 4: wick high=17, close=16 -> already broken under "wick" (false), breaks under "close" (true).
+        // bar 5: wick high=18, close=17 -> already broken under both (false).
+        const bars: Bar[] = [
+            makeOhlcBar(10, 8, 9, 0),
+            makeOhlcBar(15, 10, 12, 1),
+            makeOhlcBar(12, 10, 11, 2), // confirms high=15
+            makeOhlcBar(16, 11, 14, 3), // wick breaks 15; close=14 does not
+            makeOhlcBar(17, 13, 16, 4), // close breaks 15
+            makeOhlcBar(18, 15, 17, 5), // no remaining unbroken highs
+        ];
+
+        const wickOut = harness(bars, bars.length + 1, () => {
+            const p = pivotsHighLow("slot-w", { leftLength: 1, rightLength: 1, breakRule: "wick" });
+            return {
+                brk: p.unbrokenHighBreak.current,
+                nearest: p.nearestUnbrokenHigh.current,
+            };
+        });
+        const closeOut = harness(bars, bars.length + 1, () => {
+            const p = pivotsHighLow("slot-c", {
+                leftLength: 1,
+                rightLength: 1,
+                breakRule: "close",
+            });
+            return {
+                brk: p.unbrokenHighBreak.current,
+                nearest: p.nearestUnbrokenHigh.current,
+            };
+        });
+
+        expect(wickOut.map((o) => o.brk)).toEqual([false, false, false, true, false, false]);
+        expect(closeOut.map((o) => o.brk)).toEqual([false, false, false, false, true, false]);
+        // After break removes the only unbroken high, nearestUnbrokenHigh becomes NaN.
+        expect(wickOut[2].nearest).toBe(15);
+        expect(Number.isNaN(wickOut[3].nearest)).toBe(true);
+        expect(closeOut[3].nearest).toBe(15);
+        expect(Number.isNaN(closeOut[4].nearest)).toBe(true);
+    });
+
+    it("unbrokenLowBreak respects wick vs close and fires once", () => {
+        const bars: Bar[] = [
+            makeOhlcBar(14, 12, 13, 0),
+            makeOhlcBar(11, 7, 9, 1), // pivot low=7
+            makeOhlcBar(12, 9, 11, 2), // confirms low=7
+            makeOhlcBar(10, 6, 8, 3), // wick breaks 7 (6<7); close=8 does not
+            makeOhlcBar(9, 5, 6, 4), // close breaks 7 (6<7)
+            makeOhlcBar(8, 4, 5, 5), // already broken
+        ];
+        const wickOut = harness(bars, bars.length + 1, () => {
+            const p = pivotsHighLow("slot-lw", { leftLength: 1, rightLength: 1 });
+            return p.unbrokenLowBreak.current;
+        });
+        const closeOut = harness(bars, bars.length + 1, () => {
+            const p = pivotsHighLow("slot-lc", {
+                leftLength: 1,
+                rightLength: 1,
+                breakRule: "close",
+            });
+            return p.unbrokenLowBreak.current;
+        });
+        expect(wickOut).toEqual([false, false, false, true, false, false]);
+        expect(closeOut).toEqual([false, false, false, false, true, false]);
+    });
+
+    it("multiple unbroken pivots broken on a single impulse bar fire once and remove all broken pivots", () => {
+        // left=1, right=1. Two descending pivot highs: 20 (bar 1, confirms bar 2) and 15 (bar 4, confirms bar 5).
+        // Bar 6 impulses to high=25, breaking BOTH 15 and 20 in one bar.
+        const bars: Bar[] = [
+            makeOhlcBar(12, 10, 11, 0),
+            makeOhlcBar(20, 12, 16, 1), // pivot high 20
+            makeOhlcBar(14, 10, 12, 2), // confirms 20
+            makeOhlcBar(13, 10, 11, 3),
+            makeOhlcBar(15, 11, 13, 4), // pivot high 15
+            makeOhlcBar(12, 10, 11, 5), // confirms 15 -> unbrokenHighs = [20, 15]
+            makeOhlcBar(25, 12, 24, 6), // breaks both 20 and 15
+            makeOhlcBar(26, 20, 25, 7), // no unbroken highs left -> false
+        ];
+        const out = harness(bars, bars.length + 1, () => {
+            const p = pivotsHighLow("slot", { leftLength: 1, rightLength: 1 });
+            return {
+                brk: p.unbrokenHighBreak.current,
+                nearest: p.nearestUnbrokenHigh.current,
+            };
+        });
+        expect(out[5].nearest).toBe(15); // min >= close (11) among [20, 15] is 15
+        expect(out[6].brk).toBe(true);
+        expect(Number.isNaN(out[6].nearest)).toBe(true);
+        expect(out[7].brk).toBe(false);
+    });
+
+    it("nearestUnbrokenHigh / nearestUnbrokenLow select closest level and fall back when close is past all levels", () => {
+        // Use close-rule so wick doesn't break levels, and test fallback when close is NaN or past level.
+        // Pivot highs: 20 (bar 1 -> confirms bar 2), 15 (bar 4 -> confirms bar 5).
+        // Pivot lows: 5 (bar 3 -> confirms bar 4), 8 (bar 6 -> confirms bar 7).
+        const bars: Bar[] = [
+            makeOhlcBar(12, 10, 11, 0),
+            makeOhlcBar(20, 11, 14, 1), // pivot high 20
+            makeOhlcBar(14, 9, 12, 2), // confirms high 20
+            makeOhlcBar(13, 5, 9, 3), // pivot low 5
+            makeOhlcBar(15, 9, 13, 4), // pivot high 15, confirms low 5
+            makeOhlcBar(12, 8, 10, 5), // confirms high 15 -> highs=[20,15], lows=[5]
+            makeOhlcBar(12, 7, 10, 6), // pivot low 7
+            makeOhlcBar(13, 9, 11, 7), // confirms low 7 -> lows=[5,7], close=11 -> nearestLow=7, nearestHigh=15
+            makeOhlcBar(14, 10, Number.NaN, 8), // NaN close -> probe NaN (no break), fallback lowest high=15, highest low=7
+        ];
+        const out = harness(bars, bars.length + 1, () => {
+            const p = pivotsHighLow("slot", { leftLength: 1, rightLength: 1, breakRule: "close" });
+            return {
+                nh: p.nearestUnbrokenHigh.current,
+                nl: p.nearestUnbrokenLow.current,
+                hb: p.unbrokenHighBreak.current,
+                lb: p.unbrokenLowBreak.current,
+            };
+        });
+        expect(out[7].nh).toBe(15);
+        expect(out[7].nl).toBe(7);
+        expect(out[8].hb).toBe(false);
+        expect(out[8].lb).toBe(false);
+        expect(out[8].nh).toBe(15);
+        expect(out[8].nl).toBe(7);
+    });
+
+    it("caps tracked unbroken pivots at 64 per side by evicting oldest", () => {
+        // Construct 66 strictly descending pivot highs (200, 199, ..., 135) with left=1, right=1
+        // so none are broken while forming, then probe 199.5 (breaks 199 and below, NOT 200).
+        // Since 200 and 199 were evicted (66 pivots -> oldest 2 evicted -> remaining 198..135),
+        // probing 198.5 breaks everything remaining and nearestUnbrokenHigh becomes NaN (proving 200 & 199 were evicted).
+        const bars: Bar[] = [];
+        let idx = 0;
+        for (let p = 0; p < 66; p += 1) {
+            const peak = 200 - p;
+            bars.push(makeOhlcBar(peak - 5, 10, 15, idx++));
+            bars.push(makeOhlcBar(peak, 10, 15, idx++));
+        }
+        bars.push(makeOhlcBar(120, 10, 15, idx++)); // confirms 66th pivot (135)
+        // Probe 198.5: breaks 198..135; if 199 or 200 were still tracked, nearestUnbrokenHigh would be finite.
+        bars.push(makeOhlcBar(198.5, 10, 15, idx++));
+
+        const out = harness(bars, bars.length + 1, () => {
+            const p = pivotsHighLow("slot", { leftLength: 1, rightLength: 1 });
+            return {
+                brk: p.unbrokenHighBreak.current,
+                nearest: p.nearestUnbrokenHigh.current,
+            };
+        });
+        const last = out[out.length - 1];
+        expect(last.brk).toBe(true);
+        expect(Number.isNaN(last.nearest)).toBe(true);
+    });
+
+    it("equal high on confirmation right-edge does not self-break on confirmation bar", () => {
+        // highs = [10, 15, 15]: left=1, right=1 -> bar 1 confirms at bar 2 (right allows tie).
+        // Confirmation happens after break check; bar 2's high=15 does not break 15 (strict >).
+        const bars: Bar[] = [
+            makeOhlcBar(10, 8, 9, 0),
+            makeOhlcBar(15, 10, 12, 1),
+            makeOhlcBar(15, 10, 12, 2), // confirms 15
+            makeOhlcBar(15, 10, 12, 3), // equal high=15 -> strict > means NOT broken
+            makeOhlcBar(15.01, 10, 12, 4), // strictly > 15 -> broken!
+        ];
+        const out = harness(bars, bars.length + 1, () => {
+            const p = pivotsHighLow("slot", { leftLength: 1, rightLength: 1 });
+            return {
+                high: p.high.current,
+                brk: p.unbrokenHighBreak.current,
+                nearest: p.nearestUnbrokenHigh.current,
+            };
+        });
+        expect(out[2].high).toBe(15);
+        expect(out[2].brk).toBe(false);
+        expect(out[3].brk).toBe(false);
+        expect(out[3].nearest).toBe(15);
+        expect(out[4].brk).toBe(true);
+        expect(Number.isNaN(out[4].nearest)).toBe(true);
+    });
+
+    it("tick replay does not permanently consume an unbroken pivot before bar close", () => {
+        // bar 1 pivot high=15 confirms at bar 2; bar 3 closes at high=13 (no break).
+        const bars: Bar[] = [
+            makeOhlcBar(10, 8, 9, 0),
+            makeOhlcBar(15, 10, 12, 1),
+            makeOhlcBar(12, 10, 11, 2), // confirms 15
+            makeOhlcBar(13, 10, 12, 3), // no break
+        ];
+        const { ctxRef } = harnessWithCtx(bars, bars.length + 5, () =>
+            pivotsHighLow("slot", { leftLength: 1, rightLength: 1 }),
+        );
+
+        // Tick 1: spikes high=20 -> tentatively breaks 15.
+        const t1 = tick(ctxRef, { ...bars[3], high: 20, close: 18 }, () => {
+            const p = pivotsHighLow("slot", { leftLength: 1, rightLength: 1 });
+            return {
+                brk: p.unbrokenHighBreak.current,
+                nearest: p.nearestUnbrokenHigh.current,
+            };
+        });
+        expect(t1.brk).toBe(true);
+        expect(Number.isNaN(t1.nearest)).toBe(true);
+
+        // Tick 2: retraces to high=13 -> pivot 15 is STILL unbroken!
+        const t2 = tick(ctxRef, { ...bars[3], high: 13, close: 12 }, () => {
+            const p = pivotsHighLow("slot", { leftLength: 1, rightLength: 1 });
+            return {
+                brk: p.unbrokenHighBreak.current,
+                nearest: p.nearestUnbrokenHigh.current,
+            };
+        });
+        expect(t2.brk).toBe(false);
+        expect(t2.nearest).toBe(15);
+    });
+
+    it("matches examples/scripts/pivots-high-low.chart.ts break semantics on a shared fixture", () => {
+        const bars = syntheticBars(120, 77);
+        for (const breakRule of ["wick", "close"] as const) {
+            // Reference matching examples/scripts/pivots-high-low.chart.ts (unbounded set of confirmed pivots):
+            const refHighBreaks: boolean[] = [];
+            const refLowBreaks: boolean[] = [];
+            const refHighs: number[] = [];
+            const refLows: number[] = [];
+            const left = 3;
+            const right = 2;
+
+            const out = harness(bars, bars.length + 1, () => {
+                const p = pivotsHighLow(`slot-${breakRule}`, {
+                    leftLength: left,
+                    rightLength: right,
+                    breakRule,
+                });
+                return {
+                    high: p.high.current,
+                    low: p.low.current,
+                    hb: p.unbrokenHighBreak.current,
+                    lb: p.unbrokenLowBreak.current,
+                };
+            });
+
+            for (let t = 0; t < bars.length; t += 1) {
+                const highProbe = breakRule === "close" ? bars[t].close : bars[t].high;
+                const lowProbe = breakRule === "close" ? bars[t].close : bars[t].low;
+                let hBroken = false;
+                for (let i = refHighs.length - 1; i >= 0; i -= 1) {
+                    if (highProbe > refHighs[i]) {
+                        hBroken = true;
+                        refHighs.splice(i, 1);
+                    }
+                }
+                let lBroken = false;
+                for (let i = refLows.length - 1; i >= 0; i -= 1) {
+                    if (lowProbe < refLows[i]) {
+                        lBroken = true;
+                        refLows.splice(i, 1);
+                    }
+                }
+                refHighBreaks.push(hBroken);
+                refLowBreaks.push(lBroken);
+                if (!Number.isNaN(out[t].high)) refHighs.push(out[t].high);
+                if (!Number.isNaN(out[t].low)) refLows.push(out[t].low);
+            }
+
+            expect(out.map((o) => o.hb)).toEqual(refHighBreaks);
+            expect(out.map((o) => o.lb)).toEqual(refLowBreaks);
+        }
+    });
+});

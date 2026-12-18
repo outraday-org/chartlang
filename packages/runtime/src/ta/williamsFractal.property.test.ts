@@ -123,4 +123,31 @@ describe("ta.williamsFractal — property invariants", () => {
             { numRuns: 20 },
         );
     });
+
+    it("lastUp / lastDown forward-fill the most recently confirmed fractal", () => {
+        fc.assert(
+            fc.property(fc.array(arbBar, { minLength: 10, maxLength: 40 }), (bars) => {
+                const out = harness(bars, bars.length + 1, () => {
+                    const f = williamsFractal("slot", { length: 2 });
+                    return {
+                        up: f.up.current,
+                        down: f.down.current,
+                        lastUp: f.lastUp.current,
+                        lastDown: f.lastDown.current,
+                    };
+                });
+                let expectedUp = Number.NaN;
+                let expectedDown = Number.NaN;
+                for (const row of out) {
+                    if (Number.isFinite(row.up)) expectedUp = row.up;
+                    if (Number.isFinite(row.down)) expectedDown = row.down;
+                    if (Number.isNaN(expectedUp)) expect(Number.isNaN(row.lastUp)).toBe(true);
+                    else expect(row.lastUp).toBe(expectedUp);
+                    if (Number.isNaN(expectedDown)) expect(Number.isNaN(row.lastDown)).toBe(true);
+                    else expect(row.lastDown).toBe(expectedDown);
+                }
+            }),
+            { numRuns: 20 },
+        );
+    });
 });

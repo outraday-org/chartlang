@@ -28,6 +28,8 @@ type WilliamsFractalSlot = {
     readonly outputs: WilliamsFractalResult;
     readonly upBuffer: Float64RingBuffer;
     readonly downBuffer: Float64RingBuffer;
+    readonly lastUpBuffer: Float64RingBuffer;
+    readonly lastDownBuffer: Float64RingBuffer;
     readonly length: number;
     /**
      * Trailing `2 · length + 1` highs. `at(0)` is the most recent
@@ -39,6 +41,12 @@ type WilliamsFractalSlot = {
     readonly lowWindow: Float64RingBuffer;
     /** Number of CLOSED bars folded into the slot so far. */
     barCount: number;
+    /** Forward-filled latest confirmed fractal levels. */
+    lastConfirmedUp: number;
+    lastConfirmedDown: number;
+    /** Pre-close snapshots for non-mutating tick replay. */
+    prevClosedLastUp: number;
+    prevClosedLastDown: number;
 };
 
 function getCtx(): RuntimeContext {
@@ -52,18 +60,28 @@ function getCtx(): RuntimeContext {
 function initSlot(capacity: number, length: number): WilliamsFractalSlot {
     const upBuffer = new Float64RingBuffer(capacity);
     const downBuffer = new Float64RingBuffer(capacity);
+    const lastUpBuffer = new Float64RingBuffer(capacity);
+    const lastDownBuffer = new Float64RingBuffer(capacity);
     const windowSize = 2 * length + 1;
     return {
         outputs: Object.freeze({
             up: makeSeriesView<number>(upBuffer),
             down: makeSeriesView<number>(downBuffer),
+            lastUp: makeSeriesView<number>(lastUpBuffer),
+            lastDown: makeSeriesView<number>(lastDownBuffer),
         }),
         upBuffer,
         downBuffer,
+        lastUpBuffer,
+        lastDownBuffer,
         length,
         highWindow: new Float64RingBuffer(windowSize),
         lowWindow: new Float64RingBuffer(windowSize),
         barCount: 0,
+        lastConfirmedUp: Number.NaN,
+        lastConfirmedDown: Number.NaN,
+        prevClosedLastUp: Number.NaN,
+        prevClosedLastDown: Number.NaN,
     };
 }
 
@@ -130,10 +148,14 @@ function scanDownFractal(lowWindow: Float64RingBuffer, headLow: number, length: 
  * level-series is what every reference implementation actually
  * does. NaN in any window slot → no fractal at the centre.
  *
- * Returns a cached `{ up, down }` record (same identity every bar).
+ * Returns a cached `{ up, down, lastUp, lastDown }` record (same
+ * identity every bar). `lastUp` and `lastDown` forward-fill the most
+ * recently confirmed fractal price (`NaN` before the first confirmation).
  *
- * @formula  up   = bar.high(centre) when strict argmax over [c−L, c+L] excluding c, NaN otherwise ;
- *           down = bar.low(centre)  when strict argmin over [c−L, c+L] excluding c, NaN otherwise
+ * @formula  up       = bar.high(centre) when strict argmax over [c−L, c+L] excluding c, NaN otherwise ;
+ *           down     = bar.low(centre)  when strict argmin over [c−L, c+L] excluding c, NaN otherwise ;
+ *           lastUp   = forward-filled latest confirmed up-fractal price ;
+ *           lastDown = forward-filled latest confirmed down-fractal price
  * @warmup   2 · length
  * @anchors  length
  * @since 0.2
@@ -154,37 +176,53 @@ export function williamsFractal(slotId: string, opts?: WilliamsFractalOpts): Wil
         ctx.stream.taSlots.set(slotId, slot);
     }
     const bar = ctx.stream.bar;
+    const high = +bar.high;
+    const low = +bar.low;
     const windowSize = 2 * slot.length + 1;
 
     if (ctx.isTick) {
         // Tick: substitute head (age 0) with the tick's high/low; centre
         // is still at age `length` in the closed window. Warmup
-        // requires `barCount >= windowSize`.
-        if (slot.barCount < windowSize) {
-            slot.upBuffer.replaceHead(Number.NaN);
-            slot.downBuffer.replaceHead(Number.NaN);
-        } else {
-            slot.upBuffer.replaceHead(scanUpFractal(slot.highWindow, bar.high, slot.length));
-            slot.downBuffer.replaceHead(scanDownFractal(slot.lowWindow, bar.low, slot.length));
-        }
+        // requires `barCount >= windowSize`. Forward-filled levels read
+        // from pre-close snapshots without mutating closed history.
+        const upVal =
+            slot.barCount < windowSize
+                ? Number.NaN
+                : scanUpFractal(slot.highWindow, high, slot.length);
+        const downVal =
+            slot.barCount < windowSize
+                ? Number.NaN
+                : scanDownFractal(slot.lowWindow, low, slot.length);
+        slot.upBuffer.replaceHead(upVal);
+        slot.downBuffer.replaceHead(downVal);
+        slot.lastUpBuffer.replaceHead(Number.isFinite(upVal) ? upVal : slot.prevClosedLastUp);
+        slot.lastDownBuffer.replaceHead(
+            Number.isFinite(downVal) ? downVal : slot.prevClosedLastDown,
+        );
     } else {
-        slot.highWindow.append(bar.high);
-        slot.lowWindow.append(bar.low);
+        slot.prevClosedLastUp = slot.lastConfirmedUp;
+        slot.prevClosedLastDown = slot.lastConfirmedDown;
+        slot.highWindow.append(high);
+        slot.lowWindow.append(low);
         slot.barCount += 1;
-        if (slot.barCount < windowSize) {
-            slot.upBuffer.append(Number.NaN);
-            slot.downBuffer.append(Number.NaN);
-        } else {
-            // Close-side: head (age 0) IS this bar's high/low (we just
-            // appended). Scan with `headHigh = highWindow.at(0)` —
-            // i.e. no substitution.
-            slot.upBuffer.append(
-                scanUpFractal(slot.highWindow, slot.highWindow.at(0), slot.length),
-            );
-            slot.downBuffer.append(
-                scanDownFractal(slot.lowWindow, slot.lowWindow.at(0), slot.length),
-            );
+        const upVal =
+            slot.barCount < windowSize
+                ? Number.NaN
+                : scanUpFractal(slot.highWindow, slot.highWindow.at(0), slot.length);
+        const downVal =
+            slot.barCount < windowSize
+                ? Number.NaN
+                : scanDownFractal(slot.lowWindow, slot.lowWindow.at(0), slot.length);
+        if (Number.isFinite(upVal)) {
+            slot.lastConfirmedUp = upVal;
         }
+        if (Number.isFinite(downVal)) {
+            slot.lastConfirmedDown = downVal;
+        }
+        slot.upBuffer.append(upVal);
+        slot.downBuffer.append(downVal);
+        slot.lastUpBuffer.append(slot.lastConfirmedUp);
+        slot.lastDownBuffer.append(slot.lastConfirmedDown);
     }
     return slot.outputs;
 }

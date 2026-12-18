@@ -753,7 +753,12 @@ export const TA_REGISTRY_METADATA: Readonly<
     }),
     supertrend: Object.freeze({
         primarySeriesKey: "line",
-        visibleSeriesKeys: Object.freeze(["line", "direction"]) as ReadonlyArray<string>,
+        visibleSeriesKeys: Object.freeze([
+            "line",
+            "direction",
+            "bull",
+            "bear",
+        ]) as ReadonlyArray<string>,
         yDomain: Object.freeze({ kind: "auto" } as const),
     }),
     chandelier: Object.freeze({
@@ -768,7 +773,12 @@ export const TA_REGISTRY_METADATA: Readonly<
     }),
     williamsFractal: Object.freeze({
         primarySeriesKey: "up",
-        visibleSeriesKeys: Object.freeze(["up", "down"]) as ReadonlyArray<string>,
+        visibleSeriesKeys: Object.freeze([
+            "up",
+            "down",
+            "lastUp",
+            "lastDown",
+        ]) as ReadonlyArray<string>,
         yDomain: Object.freeze({ kind: "auto" } as const),
     }),
     zigZag: Object.freeze({
@@ -778,7 +788,14 @@ export const TA_REGISTRY_METADATA: Readonly<
     }),
     pivotsHighLow: Object.freeze({
         primarySeriesKey: "high",
-        visibleSeriesKeys: Object.freeze(["high", "low"]) as ReadonlyArray<string>,
+        visibleSeriesKeys: Object.freeze([
+            "high",
+            "low",
+            "lastHigh",
+            "lastLow",
+            "nearestUnbrokenHigh",
+            "nearestUnbrokenLow",
+        ]) as ReadonlyArray<string>,
         yDomain: Object.freeze({ kind: "auto" } as const),
     }),
     pivotsStandard: Object.freeze({

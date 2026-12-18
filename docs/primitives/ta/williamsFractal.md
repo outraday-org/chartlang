@@ -27,12 +27,16 @@ series, (b) the marker style needs a price to anchor at, and (c)
 level-series is what every reference implementation actually
 does. NaN in any window slot → no fractal at the centre.
 
-Returns a cached `{ up, down }` record (same identity every bar).
+Returns a cached `{ up, down, lastUp, lastDown }` record (same
+identity every bar). `lastUp` and `lastDown` forward-fill the most
+recently confirmed fractal price (`NaN` before the first confirmation).
 
 ## Formula
 
-up   = bar.high(centre) when strict argmax over [c−L, c+L] excluding c, NaN otherwise ;
-down = bar.low(centre)  when strict argmin over [c−L, c+L] excluding c, NaN otherwise
+up       = bar.high(centre) when strict argmax over [c−L, c+L] excluding c, NaN otherwise ;
+down     = bar.low(centre)  when strict argmin over [c−L, c+L] excluding c, NaN otherwise ;
+lastUp   = forward-filled latest confirmed up-fractal price ;
+lastDown = forward-filled latest confirmed down-fractal price
 
 ## Warmup
 

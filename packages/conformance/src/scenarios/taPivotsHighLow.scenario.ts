@@ -9,9 +9,15 @@ export default defineIndicator({
     apiVersion: 1,
     overlay: true,
     compute({ bar, ta, plot }) {
-        const p = ta.pivotsHighLow({ leftLength: 4, rightLength: 4 });
+        const p = ta.pivotsHighLow({ leftLength: 4, rightLength: 4, breakRule: "wick" });
         plot(p.high);
         plot(p.low);
+        plot(p.lastHigh);
+        plot(p.lastLow);
+        plot(p.nearestUnbrokenHigh);
+        plot(p.nearestUnbrokenLow);
+        plot(p.unbrokenHighBreak.current ? 1 : 0);
+        plot(p.unbrokenLowBreak.current ? 1 : 0);
     },
 });
 `;

@@ -4655,7 +4655,7 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "title": "PivotsHighLowOpts",
         "summary": "Options bag for `ta.pivotsHighLow`. `leftLength` / `rightLength`\ndefault to `4` (a 9-bar centred window) and apply to both sides\nunless overridden by the per-side fields `highLeftLength`,\n`highRightLength`, `lowLeftLength`, and `lowRightLength`:",
         "examples": [
-            "const opts: PivotsHighLowOpts = {\nhighLeftLength: 10,\nhighRightLength: 10,\nlowLeftLength: 6,\nlowRightLength: 6,\n};"
+            "const opts: PivotsHighLowOpts = {\nhighLeftLength: 10,\nhighRightLength: 10,\nlowLeftLength: 6,\nlowRightLength: 6,\nbreakRule: \"wick\",\n};"
         ],
         "since": "0.2",
         "stability": "stable"
@@ -4664,7 +4664,7 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "fqn": "PivotsHighLowResult",
         "kind": "type",
         "title": "PivotsHighLowResult",
-        "summary": "The two-series result of `ta.pivotsHighLow` — the centred swing-\nhigh / swing-low markers. `high.current` = `bar.high(centre)` when\nthe centre bar is a confirmed up-pivot (strict-greater on the left\nwindow, geq on the right — matches Pine `ta.pivothigh`); NaN\notherwise. `low.current` mirrors for down-pivots with `bar.low`.",
+        "summary": "The eight-series result of `ta.pivotsHighLow`:",
         "examples": [
             "const p = ta.pivotsHighLow({ leftLength: 4, rightLength: 4 });\nplot(p.high);\nplot(p.low);"
         ],
@@ -6168,7 +6168,7 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "fqn": "SupertrendResult",
         "kind": "type",
         "title": "SupertrendResult",
-        "summary": "The two-series result of `ta.supertrend` — the trailing-stop\n`line` (the active final band per current direction) and the\nper-bar `direction` (`+1` uptrend → `line = finalLower`,\n`-1` downtrend → `line = finalUpper`, NaN during warmup).",
+        "summary": "The four-series result of `ta.supertrend` — the trailing-stop\n`line` (the active final band per current direction), the per-bar\n`direction` (`+1` uptrend → `line = finalLower`, `-1` downtrend →\n`line = finalUpper`, NaN during warmup), and the mutually exclusive\nregime series `bull` (`line` when `direction === +1`, else `NaN`)\nand `bear` (`line` when `direction === -1`, else `NaN`).",
         "examples": [
             "const s = ta.supertrend({ length: 10, multiplier: 3 });\nplot(s.line);"
         ],
@@ -9262,7 +9262,7 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "fqn": "WilliamsFractalResult",
         "kind": "type",
         "title": "WilliamsFractalResult",
-        "summary": "The two-series result of `ta.williamsFractal` — the centred\nfractal markers. `up.current` is the centre bar's `bar.high` when\nthe centre bar is an up-fractal (its high is strictly greater\nthan the `length` bars on either side), NaN otherwise.\n`down.current` is the centre bar's `bar.low` for down-fractals.",
+        "summary": "The four-series result of `ta.williamsFractal` — the centred\nfractal markers (`up`, `down`) and their forward-filled latest\nconfirmed levels (`lastUp`, `lastDown`). `up.current` is the centre\nbar's `bar.high` when the centre bar is an up-fractal (its high is\nstrictly greater than the `length` bars on either side), NaN\notherwise. `down.current` is the centre bar's `bar.low` for\ndown-fractals. `lastUp` and `lastDown` carry the most recently\nconfirmed fractal price forward across subsequent bars (`NaN` until\nthe first fractal confirms).",
         "examples": [
             "const f = ta.williamsFractal();\nplot(f.up,   { style: { kind: \"marker\", shape: \"triangle-up\",   size: 6 } });\nplot(f.down, { style: { kind: \"marker\", shape: \"triangle-down\", size: 6 } });"
         ],

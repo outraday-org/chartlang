@@ -29,16 +29,32 @@ reports the down-pivot status of bar `t − lowRight` (warming up after
 `lowLeft + lowRight` bars). Full warmup for both sides is
 `max(highLeft + highRight, lowLeft + lowRight)` bars.
 
-Outputs encode **price levels**: `high.current` =
-`bar.high(centre)` when up-pivot, NaN otherwise; `low.current` =
-`bar.low(centre)` when down-pivot, NaN otherwise. NaN in any
-window slot → no pivot at the centre. Returns a cached `{ high,
-low }` record (same identity every bar).
+Outputs encode **price levels** and unbroken-level tracking:
+- `high.current` = `bar.high(centre)` when up-pivot, NaN otherwise;
+  `low.current` = `bar.low(centre)` when down-pivot, NaN otherwise.
+- `lastHigh` / `lastLow` forward-fill the most recently confirmed
+  pivot high / low (`NaN` before the first confirmation).
+- `nearestUnbrokenHigh` / `nearestUnbrokenLow` report the nearest
+  unbroken confirmed pivot high (`>= bar.close`, fallback lowest) and
+  low (`<= bar.close`, fallback highest), capped at 64 tracked pivots
+  per side.
+- `unbrokenHighBreak` / `unbrokenLowBreak` emit `true` on bars that
+  strictly break at least one currently unbroken confirmed pivot per
+  `opts.breakRule` (`"wick"` default | `"close"`), removing broken
+  pivots so each level fires at most once.
+
+NaN in any window slot → no pivot at the centre. Returns a cached
+`{ high, low, lastHigh, lastLow, nearestUnbrokenHigh,
+nearestUnbrokenLow, unbrokenHighBreak, unbrokenLowBreak }` record
+(same identity every bar).
 
 ## Formula
 
 high = bar.high(centre) when bar.high(centre) > every left high AND ≥ every right high, NaN otherwise ;
-low  = bar.low(centre)  when bar.low(centre)  < every left low  AND ≤ every right low,  NaN otherwise
+low  = bar.low(centre)  when bar.low(centre)  < every left low  AND ≤ every right low,  NaN otherwise ;
+lastHigh / lastLow = forward-filled latest confirmed pivot high / low ;
+unbrokenHighBreak = exists unbroken high < breakHigh ;
+unbrokenLowBreak  = exists unbroken low  > breakLow
 
 ## Warmup
 

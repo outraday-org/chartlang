@@ -319,7 +319,7 @@ describe("TA_REGISTRY_METADATA", () => {
         const meta = TA_REGISTRY_METADATA.supertrend;
         expect(meta).toBeDefined();
         expect(meta?.primarySeriesKey).toBe("line");
-        expect(meta?.visibleSeriesKeys).toEqual(["line", "direction"]);
+        expect(meta?.visibleSeriesKeys).toEqual(["line", "direction", "bull", "bear"]);
         expect(meta?.yDomain).toEqual({ kind: "auto" });
     });
 
@@ -343,7 +343,7 @@ describe("TA_REGISTRY_METADATA", () => {
         const meta = TA_REGISTRY_METADATA.williamsFractal;
         expect(meta).toBeDefined();
         expect(meta?.primarySeriesKey).toBe("up");
-        expect(meta?.visibleSeriesKeys).toEqual(["up", "down"]);
+        expect(meta?.visibleSeriesKeys).toEqual(["up", "down", "lastUp", "lastDown"]);
         expect(meta?.yDomain).toEqual({ kind: "auto" });
     });
 
@@ -359,7 +359,14 @@ describe("TA_REGISTRY_METADATA", () => {
         const meta = TA_REGISTRY_METADATA.pivotsHighLow;
         expect(meta).toBeDefined();
         expect(meta?.primarySeriesKey).toBe("high");
-        expect(meta?.visibleSeriesKeys).toEqual(["high", "low"]);
+        expect(meta?.visibleSeriesKeys).toEqual([
+            "high",
+            "low",
+            "lastHigh",
+            "lastLow",
+            "nearestUnbrokenHigh",
+            "nearestUnbrokenLow",
+        ]);
         expect(meta?.yDomain).toEqual({ kind: "auto" });
     });
 

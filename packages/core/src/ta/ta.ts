@@ -1816,14 +1816,18 @@ export type SupertrendOpts = Readonly<{
 }>;
 
 /**
- * The two-series result of `ta.supertrend` — the trailing-stop
- * `line` (the active final band per current direction) and the
- * per-bar `direction` (`+1` uptrend → `line = finalLower`,
- * `-1` downtrend → `line = finalUpper`, NaN during warmup).
+ * The four-series result of `ta.supertrend` — the trailing-stop
+ * `line` (the active final band per current direction), the per-bar
+ * `direction` (`+1` uptrend → `line = finalLower`, `-1` downtrend →
+ * `line = finalUpper`, NaN during warmup), and the mutually exclusive
+ * regime series `bull` (`line` when `direction === +1`, else `NaN`)
+ * and `bear` (`line` when `direction === -1`, else `NaN`).
  *
  * @formula  finalUpper, finalLower derived from hl2 ± multiplier·atr ;
  *           direction flips when close crosses prior finalUpper / finalLower ;
- *           line = direction === +1 ? finalLower : finalUpper
+ *           line = direction === +1 ? finalLower : finalUpper ;
+ *           bull = direction === +1 ? line : NaN ;
+ *           bear = direction === -1 ? line : NaN
  * @since 0.2
  * @stable
  * @example
@@ -1833,6 +1837,8 @@ export type SupertrendOpts = Readonly<{
 export type SupertrendResult = Readonly<{
     line: Series<number>;
     direction: Series<number>;
+    bull: Series<number>;
+    bear: Series<number>;
 }>;
 
 /**
@@ -1940,16 +1946,20 @@ export type WilliamsFractalOpts = Readonly<{
 }>;
 
 /**
- * The two-series result of `ta.williamsFractal` — the centred
- * fractal markers. `up.current` is the centre bar's `bar.high` when
- * the centre bar is an up-fractal (its high is strictly greater
- * than the `length` bars on either side), NaN otherwise.
- * `down.current` is the centre bar's `bar.low` for down-fractals.
+ * The four-series result of `ta.williamsFractal` — the centred
+ * fractal markers (`up`, `down`) and their forward-filled latest
+ * confirmed levels (`lastUp`, `lastDown`). `up.current` is the centre
+ * bar's `bar.high` when the centre bar is an up-fractal (its high is
+ * strictly greater than the `length` bars on either side), NaN
+ * otherwise. `down.current` is the centre bar's `bar.low` for
+ * down-fractals. `lastUp` and `lastDown` carry the most recently
+ * confirmed fractal price forward across subsequent bars (`NaN` until
+ * the first fractal confirms).
  *
  * The output is centred: at live bar `t`, the value emitted is the
  * fractal status of bar `t − length` (when bar `t` closes, we now
  * have enough right-window bars to confirm bar `t − length`). The
- * most recent `length` bars of each Series are intentionally NaN
+ * most recent `length` bars of `up`/`down` are intentionally NaN
  * (pending right-window confirmation).
  *
  * Note: deviates from the task spec's literal `Series<boolean>`
@@ -1958,8 +1968,10 @@ export type WilliamsFractalOpts = Readonly<{
  * — the high or low at which the fractal triggered — which is what
  * TradingView visually shows.
  *
- * @formula  up   = bar.high(centre) when centre is up-fractal, NaN otherwise ;
- *           down = bar.low(centre)  when centre is down-fractal, NaN otherwise
+ * @formula  up       = bar.high(centre) when centre is up-fractal, NaN otherwise ;
+ *           down     = bar.low(centre)  when centre is down-fractal, NaN otherwise ;
+ *           lastUp   = most recently confirmed up-fractal price (NaN before first) ;
+ *           lastDown = most recently confirmed down-fractal price (NaN before first)
  * @since 0.2
  * @stable
  * @example
@@ -1970,6 +1982,8 @@ export type WilliamsFractalOpts = Readonly<{
 export type WilliamsFractalResult = Readonly<{
     up: Series<number>;
     down: Series<number>;
+    lastUp: Series<number>;
+    lastDown: Series<number>;
 }>;
 
 /**
@@ -2029,7 +2043,10 @@ export type ZigZagResult = Readonly<{
  * - `lowLeft   = lowLeftLength   ?? leftLength  ?? 4`
  * - `lowRight  = lowRightLength  ?? rightLength ?? 4`
  *
- * `offset` shifts the read window backwards (accepted on the surface).
+ * `breakRule` controls how unbroken confirmed pivots are tested for
+ * breaks (`"wick"` tests `bar.high` / `bar.low`, `"close"` tests
+ * `bar.close`; default `"wick"`). `offset` shifts the read window
+ * backwards (accepted on the surface).
  *
  * @formula  N/A — see `ta.pivotsHighLow` JSDoc
  * @anchors  highLeftLength, highRightLength, lowLeftLength, lowRightLength, leftLength, rightLength
@@ -2041,6 +2058,7 @@ export type ZigZagResult = Readonly<{
  *         highRightLength: 10,
  *         lowLeftLength: 6,
  *         lowRightLength: 6,
+ *         breakRule: "wick",
  *     };
  */
 export type PivotsHighLowOpts = Readonly<{
@@ -2056,24 +2074,34 @@ export type PivotsHighLowOpts = Readonly<{
     lowLeftLength?: number;
     /** Per-side right confirmation length for pivot lows (falls back to `rightLength`, then `4`). */
     lowRightLength?: number;
+    /** Break test rule for unbroken pivot tracking: `"wick"` (`bar.high`/`bar.low`, default) or `"close"` (`bar.close`). */
+    breakRule?: "wick" | "close";
     offset?: number;
 }>;
 
 /**
- * The two-series result of `ta.pivotsHighLow` — the centred swing-
- * high / swing-low markers. `high.current` = `bar.high(centre)` when
- * the centre bar is a confirmed up-pivot (strict-greater on the left
- * window, geq on the right — matches Pine `ta.pivothigh`); NaN
- * otherwise. `low.current` mirrors for down-pivots with `bar.low`.
+ * The eight-series result of `ta.pivotsHighLow`:
  *
- * Output is centred — at live bar `t`, the value emitted is the
- * pivot status of bar `t − rightLength` (when bar `t` closes, we now
- * have enough right-window bars to confirm bar `t − rightLength`).
- * The most recent `rightLength` slots of each Series are
- * intentionally NaN (pending right-window confirmation).
+ * - `high` / `low`: centred swing-high / swing-low confirmation impulses
+ *   (`bar.high(centre)` / `bar.low(centre)` on the confirmation bar, `NaN`
+ *   otherwise; strict on the left window, non-strict on the right).
+ * - `lastHigh` / `lastLow`: forward-filled price of the most recently
+ *   confirmed pivot high / low (`NaN` before the first confirmation).
+ * - `nearestUnbrokenHigh` / `nearestUnbrokenLow`: nearest currently unbroken
+ *   confirmed pivot high `>= bar.close` (falling back to lowest unbroken high)
+ *   and low `<= bar.close` (falling back to highest unbroken low), or `NaN`
+ *   when no unbroken pivots remain (tracked set capped at 64 per side).
+ * - `unbrokenHighBreak` / `unbrokenLowBreak`: boolean event series that emit
+ *   `true` on a bar whose break probe (`bar.high`/`bar.low` for `"wick"`,
+ *   `bar.close` for `"close"`) strictly breaks at least one currently unbroken
+ *   confirmed pivot high (`>`) or low (`<`). Broken pivots are removed so each
+ *   level fires at most once.
  *
  * @formula  high = bar.high(centre) when centre is up-pivot, NaN otherwise ;
- *           low  = bar.low(centre)  when centre is down-pivot, NaN otherwise
+ *           low  = bar.low(centre)  when centre is down-pivot, NaN otherwise ;
+ *           lastHigh / lastLow = forward-filled latest confirmed pivot high / low ;
+ *           unbrokenHighBreak = exists unbroken high < breakHigh ;
+ *           unbrokenLowBreak  = exists unbroken low  > breakLow
  * @since 0.2
  * @stable
  * @example
@@ -2084,6 +2112,12 @@ export type PivotsHighLowOpts = Readonly<{
 export type PivotsHighLowResult = Readonly<{
     high: Series<number>;
     low: Series<number>;
+    lastHigh: Series<number>;
+    lastLow: Series<number>;
+    nearestUnbrokenHigh: Series<number>;
+    nearestUnbrokenLow: Series<number>;
+    unbrokenHighBreak: Series<boolean>;
+    unbrokenLowBreak: Series<boolean>;
 }>;
 
 /**

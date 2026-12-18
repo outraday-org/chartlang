@@ -31,6 +31,8 @@ type SupertrendSlot = {
     readonly outputs: SupertrendResult;
     readonly lineBuffer: Float64RingBuffer;
     readonly directionBuffer: Float64RingBuffer;
+    readonly bullBuffer: Float64RingBuffer;
+    readonly bearBuffer: Float64RingBuffer;
     readonly length: number;
     readonly multiplier: number;
     /** Number of CLOSED bars folded into the slot WITH FINITE ATR
@@ -65,13 +67,19 @@ function getCtx(): RuntimeContext {
 function initSlot(capacity: number, length: number, multiplier: number): SupertrendSlot {
     const lineBuffer = new Float64RingBuffer(capacity);
     const directionBuffer = new Float64RingBuffer(capacity);
+    const bullBuffer = new Float64RingBuffer(capacity);
+    const bearBuffer = new Float64RingBuffer(capacity);
     return {
         outputs: Object.freeze({
             line: makeSeriesView<number>(lineBuffer),
             direction: makeSeriesView<number>(directionBuffer),
+            bull: makeSeriesView<number>(bullBuffer),
+            bear: makeSeriesView<number>(bearBuffer),
         }),
         lineBuffer,
         directionBuffer,
+        bullBuffer,
+        bearBuffer,
         length,
         multiplier,
         warmBarCount: 0,
@@ -213,8 +221,10 @@ function tickStep(
  *
  * NaN ATR (warmup or NaN-propagation) → NaN outputs; local state
  * freezes so the next finite bar resumes from the prior closed
- * state. Returns a cached `{ line, direction }` record
- * (same identity every bar). Warmup is `length` — the same as
+ * state. Returns a cached `{ line, direction, bull, bear }` record
+ * (same identity every bar), where `bull` equals `line` when
+ * `direction === +1` (else `NaN`) and `bear` equals `line` when
+ * `direction === -1` (else `NaN`). Warmup is `length` — the same as
  * `ta.atr`'s warmup, since Supertrend cannot run until ATR is warm.
  *
  * @formula  basicUpper = hl2 + multiplier · atr ;
@@ -222,7 +232,9 @@ function tickStep(
  *           finalUpper = basicUpper < prevFinalUpper || prevClose > prevFinalUpper ? basicUpper : prevFinalUpper ;
  *           finalLower = basicLower > prevFinalLower || prevClose < prevFinalLower ? basicLower : prevFinalLower ;
  *           direction  = close > prevFinalUpper ? +1 : close < prevFinalLower ? −1 : prevDirection ;
- *           line       = direction === +1 ? finalLower : finalUpper
+ *           line       = direction === +1 ? finalLower : finalUpper ;
+ *           bull       = direction === +1 ? line : NaN ;
+ *           bear       = direction === −1 ? line : NaN
  * @warmup   length
  * @since 0.2
  * @stable
@@ -253,10 +265,14 @@ export function supertrend(slotId: string, opts?: SupertrendOpts): SupertrendRes
         const { line, direction } = tickStep(slot, mid, atrValue, close);
         slot.lineBuffer.replaceHead(line);
         slot.directionBuffer.replaceHead(direction);
+        slot.bullBuffer.replaceHead(direction === TREND_UP ? line : Number.NaN);
+        slot.bearBuffer.replaceHead(direction === TREND_DOWN ? line : Number.NaN);
     } else {
         const { line, direction } = closeStep(slot, mid, atrValue, close);
         slot.lineBuffer.append(line);
         slot.directionBuffer.append(direction);
+        slot.bullBuffer.append(direction === TREND_UP ? line : Number.NaN);
+        slot.bearBuffer.append(direction === TREND_DOWN ? line : Number.NaN);
     }
     return slot.outputs;
 }

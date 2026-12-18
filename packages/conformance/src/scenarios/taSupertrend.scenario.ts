@@ -11,6 +11,8 @@ export default defineIndicator({
     compute({ bar, ta, plot }) {
         const s = ta.supertrend({ length: 10, multiplier: 3 });
         plot(s.line);
+        plot(s.bull);
+        plot(s.bear);
     },
 });
 `;

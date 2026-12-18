@@ -143,4 +143,36 @@ describe("ta.pivotsHighLow — property invariants", () => {
             { numRuns: 20 },
         );
     });
+
+    it("lastHigh / lastLow forward-fill confirmed pivots and unbroken breaks are booleans", () => {
+        fc.assert(
+            fc.property(fc.array(arbBar, { minLength: 10, maxLength: 35 }), (bars) => {
+                const out = harness(bars, bars.length + 1, () => {
+                    const p = pivotsHighLow("slot", { leftLength: 2, rightLength: 2 });
+                    return {
+                        high: p.high.current,
+                        low: p.low.current,
+                        lastHigh: p.lastHigh.current,
+                        lastLow: p.lastLow.current,
+                        hb: p.unbrokenHighBreak.current,
+                        lb: p.unbrokenLowBreak.current,
+                    };
+                });
+                let expectedLastHigh = Number.NaN;
+                let expectedLastLow = Number.NaN;
+                for (const row of out) {
+                    if (Number.isFinite(row.high)) expectedLastHigh = row.high;
+                    if (Number.isFinite(row.low)) expectedLastLow = row.low;
+                    if (Number.isNaN(expectedLastHigh))
+                        expect(Number.isNaN(row.lastHigh)).toBe(true);
+                    else expect(row.lastHigh).toBe(expectedLastHigh);
+                    if (Number.isNaN(expectedLastLow)) expect(Number.isNaN(row.lastLow)).toBe(true);
+                    else expect(row.lastLow).toBe(expectedLastLow);
+                    expect(typeof row.hb).toBe("boolean");
+                    expect(typeof row.lb).toBe("boolean");
+                }
+            }),
+            { numRuns: 20 },
+        );
+    });
 });

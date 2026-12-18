@@ -12,6 +12,8 @@ export default defineIndicator({
         const f = ta.williamsFractal();
         plot(f.up, { style: { kind: "marker", shape: "triangle-up", size: 6 } });
         plot(f.down, { style: { kind: "marker", shape: "triangle-down", size: 6 } });
+        plot(f.lastUp);
+        plot(f.lastDown);
     },
 });
 `;

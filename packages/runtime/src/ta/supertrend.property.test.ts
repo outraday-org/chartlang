@@ -151,4 +151,37 @@ describe("ta.supertrend — property invariants", () => {
             { numRuns: 20 },
         );
     });
+
+    it("bull and bear are mutually exclusive and partition line by direction", () => {
+        fc.assert(
+            fc.property(
+                fc.array(arbBar, { minLength: 10, maxLength: 50 }),
+                fc.integer({ min: 2, max: 8 }),
+                (bars, length) => {
+                    const out = harness(bars, bars.length + 1, () => {
+                        const s = supertrend("slot", { length, multiplier: 3 });
+                        return {
+                            line: s.line.current,
+                            direction: s.direction.current,
+                            bull: s.bull.current,
+                            bear: s.bear.current,
+                        };
+                    });
+                    for (const { line, direction, bull, bear } of out) {
+                        if (direction === 1) {
+                            expect(bull).toBe(line);
+                            expect(Number.isNaN(bear)).toBe(true);
+                        } else if (direction === -1) {
+                            expect(bear).toBe(line);
+                            expect(Number.isNaN(bull)).toBe(true);
+                        } else {
+                            expect(Number.isNaN(bull)).toBe(true);
+                            expect(Number.isNaN(bear)).toBe(true);
+                        }
+                    }
+                },
+            ),
+            { numRuns: 25 },
+        );
+    });
 });

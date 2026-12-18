@@ -14366,6 +14366,7 @@ function obv(slotId, _opts) {
 // ../runtime/dist/ta/pivotsHighLow.js
 var DEFAULT_LEFT = 4;
 var DEFAULT_RIGHT = 4;
+var MAX_TRACKED_PIVOTS = 64;
 function resolveLength(side, shared, fallback2) {
   return side ?? shared ?? fallback2;
 }
@@ -14376,26 +14377,104 @@ function getCtx69() {
   }
   return ctx;
 }
-function initSlot63(capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength) {
+function initSlot63(capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength, breakRule) {
   const highBuffer = new Float64RingBuffer(capacity);
   const lowBuffer = new Float64RingBuffer(capacity);
+  const lastHighBuffer = new Float64RingBuffer(capacity);
+  const lastLowBuffer = new Float64RingBuffer(capacity);
+  const nearestUnbrokenHighBuffer = new Float64RingBuffer(capacity);
+  const nearestUnbrokenLowBuffer = new Float64RingBuffer(capacity);
+  const unbrokenHighBreakBuffer = new RingBuffer(capacity);
+  const unbrokenLowBreakBuffer = new RingBuffer(capacity);
   const highWindowSize = highLeftLength + highRightLength + 1;
   const lowWindowSize = lowLeftLength + lowRightLength + 1;
   return {
     outputs: Object.freeze({
       high: makeSeriesView(highBuffer),
-      low: makeSeriesView(lowBuffer)
+      low: makeSeriesView(lowBuffer),
+      lastHigh: makeSeriesView(lastHighBuffer),
+      lastLow: makeSeriesView(lastLowBuffer),
+      nearestUnbrokenHigh: makeSeriesView(nearestUnbrokenHighBuffer),
+      nearestUnbrokenLow: makeSeriesView(nearestUnbrokenLowBuffer),
+      unbrokenHighBreak: makeSeriesView(unbrokenHighBreakBuffer),
+      unbrokenLowBreak: makeSeriesView(unbrokenLowBreakBuffer)
     }),
     highBuffer,
     lowBuffer,
+    lastHighBuffer,
+    lastLowBuffer,
+    nearestUnbrokenHighBuffer,
+    nearestUnbrokenLowBuffer,
+    unbrokenHighBreakBuffer,
+    unbrokenLowBreakBuffer,
     highLeftLength,
     highRightLength,
     lowLeftLength,
     lowRightLength,
+    breakRule,
     highWindow: new Float64RingBuffer(highWindowSize),
     lowWindow: new Float64RingBuffer(lowWindowSize),
-    barCount: 0
+    barCount: 0,
+    lastConfirmedHigh: Number.NaN,
+    lastConfirmedLow: Number.NaN,
+    unbrokenHighs: [],
+    unbrokenLows: [],
+    prevClosedLastHigh: Number.NaN,
+    prevClosedLastLow: Number.NaN,
+    prevClosedUnbrokenHighs: [],
+    prevClosedUnbrokenLows: []
   };
+}
+function evaluateUnbrokenBreaks(levels, probe, side) {
+  if (levels.length === 0 || !Number.isFinite(probe)) {
+    return { remaining: levels.slice(), broken: false };
+  }
+  const remaining = [];
+  let broken = false;
+  for (let i = 0; i < levels.length; i += 1) {
+    const level = levels[i];
+    const isBroken = side === "high" ? probe > level : probe < level;
+    if (isBroken) {
+      broken = true;
+    } else {
+      remaining.push(level);
+    }
+  }
+  return { remaining, broken };
+}
+function pushBounded(levels, value) {
+  levels.push(value);
+  if (levels.length > MAX_TRACKED_PIVOTS) {
+    levels.shift();
+  }
+}
+function findNearestUnbrokenHigh(levels, close2) {
+  if (levels.length === 0)
+    return Number.NaN;
+  let bestAbove = Number.POSITIVE_INFINITY;
+  let lowest2 = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < levels.length; i += 1) {
+    const level = levels[i];
+    if (level < lowest2)
+      lowest2 = level;
+    if (level >= close2 && level < bestAbove)
+      bestAbove = level;
+  }
+  return bestAbove !== Number.POSITIVE_INFINITY ? bestAbove : lowest2;
+}
+function findNearestUnbrokenLow(levels, close2) {
+  if (levels.length === 0)
+    return Number.NaN;
+  let bestBelow = Number.NEGATIVE_INFINITY;
+  let highest2 = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < levels.length; i += 1) {
+    const level = levels[i];
+    if (level > highest2)
+      highest2 = level;
+    if (level <= close2 && level > bestBelow)
+      bestBelow = level;
+  }
+  return bestBelow !== Number.NEGATIVE_INFINITY ? bestBelow : highest2;
 }
 function scanUpPivot(highWindow, headHigh, leftLength, rightLength) {
   return confirmedPivot((age) => age === 0 && rightLength !== 0 ? headHigh : highWindow.at(age), leftLength, rightLength, "high");
@@ -14411,23 +14490,69 @@ function pivotsHighLow(slotId, opts) {
     const highRightLength = resolveLength(opts?.highRightLength, opts?.rightLength, DEFAULT_RIGHT);
     const lowLeftLength = resolveLength(opts?.lowLeftLength, opts?.leftLength, DEFAULT_LEFT);
     const lowRightLength = resolveLength(opts?.lowRightLength, opts?.rightLength, DEFAULT_RIGHT);
-    slot = initSlot63(ctx.stream.ohlcv.close.capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength);
+    const breakRule = opts?.breakRule === "close" ? "close" : "wick";
+    slot = initSlot63(ctx.stream.ohlcv.close.capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength, breakRule);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
   const high = +bar.high;
   const low = +bar.low;
+  const close2 = +bar.close;
+  const breakHigh = slot.breakRule === "close" ? close2 : high;
+  const breakLow = slot.breakRule === "close" ? close2 : low;
   const highWindowSize = slot.highLeftLength + slot.highRightLength + 1;
   const lowWindowSize = slot.lowLeftLength + slot.lowRightLength + 1;
   if (ctx.isTick) {
-    slot.highBuffer.replaceHead(slot.barCount < highWindowSize ? Number.NaN : scanUpPivot(slot.highWindow, high, slot.highLeftLength, slot.highRightLength));
-    slot.lowBuffer.replaceHead(slot.barCount < lowWindowSize ? Number.NaN : scanDownPivot(slot.lowWindow, low, slot.lowLeftLength, slot.lowRightLength));
+    const highBreak = evaluateUnbrokenBreaks(slot.prevClosedUnbrokenHighs, breakHigh, "high");
+    const lowBreak = evaluateUnbrokenBreaks(slot.prevClosedUnbrokenLows, breakLow, "low");
+    const confirmedHigh = slot.barCount < highWindowSize ? Number.NaN : scanUpPivot(slot.highWindow, high, slot.highLeftLength, slot.highRightLength);
+    const confirmedLow = slot.barCount < lowWindowSize ? Number.NaN : scanDownPivot(slot.lowWindow, low, slot.lowLeftLength, slot.lowRightLength);
+    const lastHigh = Number.isFinite(confirmedHigh) ? confirmedHigh : slot.prevClosedLastHigh;
+    const lastLow = Number.isFinite(confirmedLow) ? confirmedLow : slot.prevClosedLastLow;
+    if (Number.isFinite(confirmedHigh)) {
+      pushBounded(highBreak.remaining, confirmedHigh);
+    }
+    if (Number.isFinite(confirmedLow)) {
+      pushBounded(lowBreak.remaining, confirmedLow);
+    }
+    slot.highBuffer.replaceHead(confirmedHigh);
+    slot.lowBuffer.replaceHead(confirmedLow);
+    slot.lastHighBuffer.replaceHead(lastHigh);
+    slot.lastLowBuffer.replaceHead(lastLow);
+    slot.nearestUnbrokenHighBuffer.replaceHead(findNearestUnbrokenHigh(highBreak.remaining, close2));
+    slot.nearestUnbrokenLowBuffer.replaceHead(findNearestUnbrokenLow(lowBreak.remaining, close2));
+    slot.unbrokenHighBreakBuffer.replaceHead(highBreak.broken);
+    slot.unbrokenLowBreakBuffer.replaceHead(lowBreak.broken);
   } else {
+    slot.prevClosedLastHigh = slot.lastConfirmedHigh;
+    slot.prevClosedLastLow = slot.lastConfirmedLow;
+    slot.prevClosedUnbrokenHighs = slot.unbrokenHighs.slice();
+    slot.prevClosedUnbrokenLows = slot.unbrokenLows.slice();
     slot.highWindow.append(high);
     slot.lowWindow.append(low);
     slot.barCount += 1;
-    slot.highBuffer.append(slot.barCount < highWindowSize ? Number.NaN : scanUpPivot(slot.highWindow, slot.highWindow.at(0), slot.highLeftLength, slot.highRightLength));
-    slot.lowBuffer.append(slot.barCount < lowWindowSize ? Number.NaN : scanDownPivot(slot.lowWindow, slot.lowWindow.at(0), slot.lowLeftLength, slot.lowRightLength));
+    const highBreak = evaluateUnbrokenBreaks(slot.unbrokenHighs, breakHigh, "high");
+    const lowBreak = evaluateUnbrokenBreaks(slot.unbrokenLows, breakLow, "low");
+    slot.unbrokenHighs = highBreak.remaining;
+    slot.unbrokenLows = lowBreak.remaining;
+    const confirmedHigh = slot.barCount < highWindowSize ? Number.NaN : scanUpPivot(slot.highWindow, slot.highWindow.at(0), slot.highLeftLength, slot.highRightLength);
+    const confirmedLow = slot.barCount < lowWindowSize ? Number.NaN : scanDownPivot(slot.lowWindow, slot.lowWindow.at(0), slot.lowLeftLength, slot.lowRightLength);
+    if (Number.isFinite(confirmedHigh)) {
+      slot.lastConfirmedHigh = confirmedHigh;
+      pushBounded(slot.unbrokenHighs, confirmedHigh);
+    }
+    if (Number.isFinite(confirmedLow)) {
+      slot.lastConfirmedLow = confirmedLow;
+      pushBounded(slot.unbrokenLows, confirmedLow);
+    }
+    slot.highBuffer.append(confirmedHigh);
+    slot.lowBuffer.append(confirmedLow);
+    slot.lastHighBuffer.append(slot.lastConfirmedHigh);
+    slot.lastLowBuffer.append(slot.lastConfirmedLow);
+    slot.nearestUnbrokenHighBuffer.append(findNearestUnbrokenHigh(slot.unbrokenHighs, close2));
+    slot.nearestUnbrokenLowBuffer.append(findNearestUnbrokenLow(slot.unbrokenLows, close2));
+    slot.unbrokenHighBreakBuffer.append(highBreak.broken);
+    slot.unbrokenLowBreakBuffer.append(lowBreak.broken);
   }
   return slot.outputs;
 }
@@ -15943,13 +16068,19 @@ function getCtx85() {
 function initSlot75(capacity, length, multiplier) {
   const lineBuffer = new Float64RingBuffer(capacity);
   const directionBuffer = new Float64RingBuffer(capacity);
+  const bullBuffer = new Float64RingBuffer(capacity);
+  const bearBuffer = new Float64RingBuffer(capacity);
   return {
     outputs: Object.freeze({
       line: makeSeriesView(lineBuffer),
-      direction: makeSeriesView(directionBuffer)
+      direction: makeSeriesView(directionBuffer),
+      bull: makeSeriesView(bullBuffer),
+      bear: makeSeriesView(bearBuffer)
     }),
     lineBuffer,
     directionBuffer,
+    bullBuffer,
+    bearBuffer,
     length,
     multiplier,
     warmBarCount: 0,
@@ -16035,10 +16166,14 @@ function supertrend(slotId, opts) {
     const { line: line2, direction } = tickStep4(slot, mid, atrValue, close2);
     slot.lineBuffer.replaceHead(line2);
     slot.directionBuffer.replaceHead(direction);
+    slot.bullBuffer.replaceHead(direction === TREND_UP2 ? line2 : Number.NaN);
+    slot.bearBuffer.replaceHead(direction === TREND_DOWN2 ? line2 : Number.NaN);
   } else {
     const { line: line2, direction } = closeStep5(slot, mid, atrValue, close2);
     slot.lineBuffer.append(line2);
     slot.directionBuffer.append(direction);
+    slot.bullBuffer.append(direction === TREND_UP2 ? line2 : Number.NaN);
+    slot.bearBuffer.append(direction === TREND_DOWN2 ? line2 : Number.NaN);
   }
   return slot.outputs;
 }
@@ -17168,18 +17303,28 @@ function getCtx99() {
 function initSlot88(capacity, length) {
   const upBuffer = new Float64RingBuffer(capacity);
   const downBuffer = new Float64RingBuffer(capacity);
+  const lastUpBuffer = new Float64RingBuffer(capacity);
+  const lastDownBuffer = new Float64RingBuffer(capacity);
   const windowSize = 2 * length + 1;
   return {
     outputs: Object.freeze({
       up: makeSeriesView(upBuffer),
-      down: makeSeriesView(downBuffer)
+      down: makeSeriesView(downBuffer),
+      lastUp: makeSeriesView(lastUpBuffer),
+      lastDown: makeSeriesView(lastDownBuffer)
     }),
     upBuffer,
     downBuffer,
+    lastUpBuffer,
+    lastDownBuffer,
     length,
     highWindow: new Float64RingBuffer(windowSize),
     lowWindow: new Float64RingBuffer(windowSize),
-    barCount: 0
+    barCount: 0,
+    lastConfirmedUp: Number.NaN,
+    lastConfirmedDown: Number.NaN,
+    prevClosedLastUp: Number.NaN,
+    prevClosedLastDown: Number.NaN
   };
 }
 function scanUpFractal(highWindow, headHigh, length) {
@@ -17223,26 +17368,34 @@ function williamsFractal(slotId, opts) {
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
+  const high = +bar.high;
+  const low = +bar.low;
   const windowSize = 2 * slot.length + 1;
   if (ctx.isTick) {
-    if (slot.barCount < windowSize) {
-      slot.upBuffer.replaceHead(Number.NaN);
-      slot.downBuffer.replaceHead(Number.NaN);
-    } else {
-      slot.upBuffer.replaceHead(scanUpFractal(slot.highWindow, bar.high, slot.length));
-      slot.downBuffer.replaceHead(scanDownFractal(slot.lowWindow, bar.low, slot.length));
-    }
+    const upVal = slot.barCount < windowSize ? Number.NaN : scanUpFractal(slot.highWindow, high, slot.length);
+    const downVal = slot.barCount < windowSize ? Number.NaN : scanDownFractal(slot.lowWindow, low, slot.length);
+    slot.upBuffer.replaceHead(upVal);
+    slot.downBuffer.replaceHead(downVal);
+    slot.lastUpBuffer.replaceHead(Number.isFinite(upVal) ? upVal : slot.prevClosedLastUp);
+    slot.lastDownBuffer.replaceHead(Number.isFinite(downVal) ? downVal : slot.prevClosedLastDown);
   } else {
-    slot.highWindow.append(bar.high);
-    slot.lowWindow.append(bar.low);
+    slot.prevClosedLastUp = slot.lastConfirmedUp;
+    slot.prevClosedLastDown = slot.lastConfirmedDown;
+    slot.highWindow.append(high);
+    slot.lowWindow.append(low);
     slot.barCount += 1;
-    if (slot.barCount < windowSize) {
-      slot.upBuffer.append(Number.NaN);
-      slot.downBuffer.append(Number.NaN);
-    } else {
-      slot.upBuffer.append(scanUpFractal(slot.highWindow, slot.highWindow.at(0), slot.length));
-      slot.downBuffer.append(scanDownFractal(slot.lowWindow, slot.lowWindow.at(0), slot.length));
+    const upVal = slot.barCount < windowSize ? Number.NaN : scanUpFractal(slot.highWindow, slot.highWindow.at(0), slot.length);
+    const downVal = slot.barCount < windowSize ? Number.NaN : scanDownFractal(slot.lowWindow, slot.lowWindow.at(0), slot.length);
+    if (Number.isFinite(upVal)) {
+      slot.lastConfirmedUp = upVal;
     }
+    if (Number.isFinite(downVal)) {
+      slot.lastConfirmedDown = downVal;
+    }
+    slot.upBuffer.append(upVal);
+    slot.downBuffer.append(downVal);
+    slot.lastUpBuffer.append(slot.lastConfirmedUp);
+    slot.lastDownBuffer.append(slot.lastConfirmedDown);
   }
   return slot.outputs;
 }
@@ -17700,7 +17853,12 @@ var TA_REGISTRY_METADATA = Object.freeze({
   }),
   supertrend: Object.freeze({
     primarySeriesKey: "line",
-    visibleSeriesKeys: Object.freeze(["line", "direction"]),
+    visibleSeriesKeys: Object.freeze([
+      "line",
+      "direction",
+      "bull",
+      "bear"
+    ]),
     yDomain: Object.freeze({ kind: "auto" })
   }),
   chandelier: Object.freeze({
@@ -17715,7 +17873,12 @@ var TA_REGISTRY_METADATA = Object.freeze({
   }),
   williamsFractal: Object.freeze({
     primarySeriesKey: "up",
-    visibleSeriesKeys: Object.freeze(["up", "down"]),
+    visibleSeriesKeys: Object.freeze([
+      "up",
+      "down",
+      "lastUp",
+      "lastDown"
+    ]),
     yDomain: Object.freeze({ kind: "auto" })
   }),
   zigZag: Object.freeze({
@@ -17725,7 +17888,14 @@ var TA_REGISTRY_METADATA = Object.freeze({
   }),
   pivotsHighLow: Object.freeze({
     primarySeriesKey: "high",
-    visibleSeriesKeys: Object.freeze(["high", "low"]),
+    visibleSeriesKeys: Object.freeze([
+      "high",
+      "low",
+      "lastHigh",
+      "lastLow",
+      "nearestUnbrokenHigh",
+      "nearestUnbrokenLow"
+    ]),
     yDomain: Object.freeze({ kind: "auto" })
   }),
   pivotsStandard: Object.freeze({

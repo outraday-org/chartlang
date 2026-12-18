@@ -275,3 +275,62 @@ describe("ta.williamsFractal tick-mode", () => {
         else expect(tickHead.down).toBe(lastClosed.down);
     });
 });
+
+describe("ta.williamsFractal forward-filled lastUp / lastDown", () => {
+    it("is NaN before first fractal confirmation and forward-fills thereafter", () => {
+        // length=2 -> windowSize=5.
+        // bar 2 is strict up-fractal (high=15) -> confirms at bar 4.
+        // bar 5 is strict down-fractal (low=4) -> confirms at bar 7.
+        const highs = [10, 11, 15, 11, 10, 9, 10, 11, 10];
+        const lows = [9, 10, 12, 10, 8, 4, 7, 9, 8];
+        const bars = highs.map((h, i) => makeBar(h, lows[i], i));
+        const out = harness(bars, bars.length + 1, () => {
+            const f = williamsFractal("slot", { length: 2 });
+            return {
+                up: f.up.current,
+                down: f.down.current,
+                lastUp: f.lastUp.current,
+                lastDown: f.lastDown.current,
+            };
+        });
+
+        for (let i = 0; i < 4; i += 1) {
+            expect(Number.isNaN(out[i].lastUp)).toBe(true);
+        }
+        for (let i = 4; i < bars.length; i += 1) {
+            expect(out[i].lastUp).toBe(15);
+        }
+
+        for (let i = 0; i < 7; i += 1) {
+            expect(Number.isNaN(out[i].lastDown)).toBe(true);
+        }
+        expect(out[7].lastDown).toBe(4);
+        expect(out[8].lastDown).toBe(4);
+    });
+
+    it("tick replay does not mutate closed lastUp / lastDown state", () => {
+        // bar 2 confirms up-fractal 15 at bar 4.
+        const highs = [10, 11, 15, 11, 10];
+        const lows = [9, 10, 12, 10, 9];
+        const bars = highs.map((h, i) => makeBar(h, lows[i], i));
+        const { ctxRef } = harnessWithCtx(bars, bars.length + 5, () =>
+            williamsFractal("slot", { length: 2 }),
+        );
+
+        // Tick 1: high=20 disqualifies centre bar 2 (15) -> up=NaN, lastUp falls back to prevClosedLastUp (NaN).
+        const t1 = tick(ctxRef, { ...bars[4], high: 20 }, () => {
+            const f = williamsFractal("slot", { length: 2 });
+            return { up: f.up.current, lastUp: f.lastUp.current };
+        });
+        expect(Number.isNaN(t1.up)).toBe(true);
+        expect(Number.isNaN(t1.lastUp)).toBe(true);
+
+        // Tick 2: back to original high=10 -> restores up=15, lastUp=15.
+        const t2 = tick(ctxRef, bars[4], () => {
+            const f = williamsFractal("slot", { length: 2 });
+            return { up: f.up.current, lastUp: f.lastUp.current };
+        });
+        expect(t2.up).toBe(15);
+        expect(t2.lastUp).toBe(15);
+    });
+});
