@@ -1,5 +1,14 @@
 # chartlang-react-starter
 
+## 0.0.29
+
+### Patch Changes
+
+- Updated dependencies [9aa216c]
+  - @invinite-org/chartlang-core@1.19.1
+  - @invinite-org/chartlang-language-service@1.7.1
+  - @invinite-org/chartlang-editor@2.5.13
+
 ## 0.0.28
 
 ### Patch Changes

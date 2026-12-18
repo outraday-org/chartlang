@@ -1,5 +1,14 @@
 # @invinite-org/chartlang-host-quickjs
 
+## 1.11.1
+
+### Patch Changes
+
+- 9aa216c: `ta.pivotsHighLow`: `nearestUnbrokenHigh` / `nearestUnbrokenLow` answer `NaN` when `bar.close` is not finite (there is no price to be nearest to) instead of an arbitrary fallback level; the closed-bar snapshot of the unbroken sets is aliased rather than copied on every bar; the result's hover summary names all eight series; the JSDoc states that the 64-per-side tracked set is wider than a chart that draws only its recent pivots.
+- Updated dependencies [9aa216c]
+  - @invinite-org/chartlang-core@1.19.1
+  - @invinite-org/chartlang-runtime@1.18.1
+
 ## 1.11.0
 
 ### Minor Changes

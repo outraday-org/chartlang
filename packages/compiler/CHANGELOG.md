@@ -1,5 +1,12 @@
 # @invinite-org/chartlang-compiler
 
+## 1.19.1
+
+### Patch Changes
+
+- Updated dependencies [9aa216c]
+  - @invinite-org/chartlang-core@1.19.1
+
 ## 1.19.0
 
 ### Minor Changes

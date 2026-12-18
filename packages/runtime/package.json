@@ -1,6 +1,6 @@
 {
     "name": "@invinite-org/chartlang-runtime",
-    "version": "1.18.0",
+    "version": "1.18.1",
     "type": "module",
     "license": "MIT",
     "description": "Execution engine, Series ring buffers, ta.* math primitives",
