@@ -4653,9 +4653,9 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "fqn": "PivotsHighLowOpts",
         "kind": "type",
         "title": "PivotsHighLowOpts",
-        "summary": "Options bag for `ta.pivotsHighLow`. `leftLength` / `rightLength`\ndefault to `4` (a 9-bar centred window); they may differ to surface\nasymmetric `ta.pivothigh` / `ta.pivotlow` behaviour. `offset` shifts\nthe read window backwards (accepted on the surface).",
+        "summary": "Options bag for `ta.pivotsHighLow`. `leftLength` / `rightLength`\ndefault to `4` (a 9-bar centred window) and apply to both sides\nunless overridden by the per-side fields `highLeftLength`,\n`highRightLength`, `lowLeftLength`, and `lowRightLength`:",
         "examples": [
-            "const opts: PivotsHighLowOpts = { leftLength: 4, rightLength: 4 };"
+            "const opts: PivotsHighLowOpts = {\nhighLeftLength: 10,\nhighRightLength: 10,\nlowLeftLength: 6,\nlowRightLength: 6,\n};"
         ],
         "since": "0.2",
         "stability": "stable"
@@ -7725,7 +7725,7 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "fqn": "ta.pivotsHighLow",
         "kind": "function",
         "title": "ta.pivotsHighLow(opts?)",
-        "summary": "The typed surface of the `ta` namespace. The runtime registers concrete\nimplementations against this interface; scripts call it through the\n`ta` constant exported from `@invinite-org/chartlang-core`. Method: ta.pivotsHighLow.",
+        "summary": "Centred-window swing-pivot detector with optional independent per-side\nconfirmation windows (`highLeftLength`, `highRightLength`,\n`lowLeftLength`, `lowRightLength`), each falling back to shared\n`leftLength` / `rightLength` (default `4`).",
         "paramTable": [
             {
                 "name": "opts",

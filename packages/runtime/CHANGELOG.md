@@ -1,5 +1,21 @@
 # @invinite-org/chartlang-runtime
 
+## 1.17.0
+
+### Minor Changes
+
+- Extend `ta.pivotsHighLow` with independent per-side confirmation windows and add the `pivots-high-low` example template.
+
+  - core: add optional `highLeftLength`, `highRightLength`, `lowLeftLength`, and `lowRightLength` to `PivotsHighLowOpts` (falling back to `leftLength` / `rightLength`, then `4`).
+  - compiler: mirror the four new `PivotsHighLowOpts` fields in the ambient core shim.
+  - runtime: size `highWindow` / `lowWindow`, warmup checks, and tick-mode right-window handling independently per side in `ta.pivotsHighLow`.
+  - examples: add `pivots-high-low.chart.ts` (`id: "pivots-high-low"`) demonstrating per-side confirmation windows and solid unbroken / dashed broken pivot lines with price labels.
+
+### Patch Changes
+
+- Updated dependencies
+  - @invinite-org/chartlang-core@1.18.0
+
 ## 1.16.1
 
 ### Patch Changes

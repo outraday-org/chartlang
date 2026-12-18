@@ -1385,23 +1385,31 @@ bar tick doesn't pollute the next close's accumulator.
 function pivotsHighLow(slotId: string, opts?: PivotsHighLowOpts): PivotsHighLowResult;
 ```
 
-Pivots High Low — centred-window swing-pivot detector with
-asymmetric `(leftLength, rightLength)` confirmation windows. For
-each centre bar `c`, marks an **up-pivot** if `bar.high(c)` is
-strictly greater than every `bar.high` in the `leftLength`-bar
-left window AND greater-or-equal to every `bar.high` in the
-`rightLength`-bar right window (matches Pine `ta.pivothigh`
-tie-break — equal highs to the right do not disqualify the centre).
-Mirrors for **down-pivot** with `bar.low` (strict-less on left,
-leq on right).
+Pivots High Low — centred-window swing-pivot detector with optional
+independent per-side confirmation windows (`highLeftLength`,
+`highRightLength`, `lowLeftLength`, `lowRightLength`), each falling
+back to the shared `(leftLength, rightLength)` options and then to
+`4`:
 
-Output is centred — at live bar `t`, the value emitted at
-`high.current` / `low.current` is the pivot status of bar `t −
-rightLength` (when bar `t` closes, we now have enough right-
-window bars to confirm bar `t − rightLength`). The most recent
-`rightLength` slots of each Series are intentionally NaN
-(pending right-window confirmation). Warmup is `leftLength +
-rightLength` bars before the first confirmed centre.
+- `highLeft  = opts?.highLeftLength  ?? opts?.leftLength  ?? 4`
+- `highRight = opts?.highRightLength ?? opts?.rightLength ?? 4`
+- `lowLeft   = opts?.lowLeftLength   ?? opts?.leftLength  ?? 4`
+- `lowRight  = opts?.lowRightLength  ?? opts?.rightLength ?? 4`
+
+For each centre bar `c`, marks an **up-pivot** if `bar.high(c)` is
+strictly greater than every `bar.high` in the `highLeft`-bar left
+window AND greater-or-equal to every `bar.high` in the `highRight`-bar
+right window (matches Pine `ta.pivothigh` tie-break — equal highs to
+the right do not disqualify the centre). Mirrors for **down-pivot**
+with `bar.low` over `(lowLeft, lowRight)` (strict-less on left, leq
+on right).
+
+Output is centred independently per side — at live bar `t`,
+`high.current` reports the up-pivot status of bar `t − highRight`
+(warming up after `highLeft + highRight` bars) and `low.current`
+reports the down-pivot status of bar `t − lowRight` (warming up after
+`lowLeft + lowRight` bars). Full warmup for both sides is
+`max(highLeft + highRight, lowLeft + lowRight)` bars.
 
 Outputs encode **price levels**: `high.current` =
 `bar.high(centre)` when up-pivot, NaN otherwise; `low.current` =
@@ -1411,7 +1419,7 @@ low }` record (same identity every bar).
 
 **Formula:** high = bar.high(centre) when bar.high(centre) > every left high AND ≥ every right high, NaN otherwise ;
 low  = bar.low(centre)  when bar.low(centre)  < every left low  AND ≤ every right low,  NaN otherwise
-**Warmup:** leftLength + rightLength
+**Warmup:** max(highLeftLength + highRightLength, lowLeftLength + lowRightLength)
 **Since:** 0.2 · stable
 
 ### ta.pivotsStandard

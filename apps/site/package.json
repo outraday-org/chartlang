@@ -1,7 +1,7 @@
 {
     "name": "chartlang-site",
     "private": true,
-    "version": "0.0.34",
+    "version": "0.0.36",
     "type": "module",
     "license": "MIT",
     "description": "chartlang landing site — TanStack Start + shadcn (Base UI preset).",

@@ -2020,20 +2020,42 @@ export type ZigZagResult = Readonly<{
 
 /**
  * Options bag for `ta.pivotsHighLow`. `leftLength` / `rightLength`
- * default to `4` (a 9-bar centred window); they may differ to surface
- * asymmetric `ta.pivothigh` / `ta.pivotlow` behaviour. `offset` shifts
- * the read window backwards (accepted on the surface).
+ * default to `4` (a 9-bar centred window) and apply to both sides
+ * unless overridden by the per-side fields `highLeftLength`,
+ * `highRightLength`, `lowLeftLength`, and `lowRightLength`:
+ *
+ * - `highLeft  = highLeftLength  ?? leftLength  ?? 4`
+ * - `highRight = highRightLength ?? rightLength ?? 4`
+ * - `lowLeft   = lowLeftLength   ?? leftLength  ?? 4`
+ * - `lowRight  = lowRightLength  ?? rightLength ?? 4`
+ *
+ * `offset` shifts the read window backwards (accepted on the surface).
  *
  * @formula  N/A — see `ta.pivotsHighLow` JSDoc
- * @anchors  leftLength, rightLength
+ * @anchors  highLeftLength, highRightLength, lowLeftLength, lowRightLength, leftLength, rightLength
  * @since 0.2
  * @stable
  * @example
- *     const opts: PivotsHighLowOpts = { leftLength: 4, rightLength: 4 };
+ *     const opts: PivotsHighLowOpts = {
+ *         highLeftLength: 10,
+ *         highRightLength: 10,
+ *         lowLeftLength: 6,
+ *         lowRightLength: 6,
+ *     };
  */
 export type PivotsHighLowOpts = Readonly<{
+    /** Shared left confirmation length fallback for both highs and lows (default `4`). */
     leftLength?: number;
+    /** Shared right confirmation length fallback for both highs and lows (default `4`). */
     rightLength?: number;
+    /** Per-side left confirmation length for pivot highs (falls back to `leftLength`, then `4`). */
+    highLeftLength?: number;
+    /** Per-side right confirmation length for pivot highs (falls back to `rightLength`, then `4`). */
+    highRightLength?: number;
+    /** Per-side left confirmation length for pivot lows (falls back to `leftLength`, then `4`). */
+    lowLeftLength?: number;
+    /** Per-side right confirmation length for pivot lows (falls back to `rightLength`, then `4`). */
+    lowRightLength?: number;
     offset?: number;
 }>;
 
@@ -2541,6 +2563,12 @@ export type TaNamespace = {
     chandeKrollStop(opts?: ChandeKrollStopOpts): ChandeKrollStopResult;
     williamsFractal(opts?: WilliamsFractalOpts): WilliamsFractalResult;
     zigZag(opts?: ZigZagOpts): ZigZagResult;
+    /**
+     * Centred-window swing-pivot detector with optional independent per-side
+     * confirmation windows (`highLeftLength`, `highRightLength`,
+     * `lowLeftLength`, `lowRightLength`), each falling back to shared
+     * `leftLength` / `rightLength` (default `4`).
+     */
     pivotsHighLow(opts?: PivotsHighLowOpts): PivotsHighLowResult;
     pivotsStandard(opts?: PivotsStandardOpts): PivotsStandardResult;
     volatilityStop(opts?: VolatilityStopOpts): VolatilityStopResult;

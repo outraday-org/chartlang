@@ -295,6 +295,7 @@ var SUPPORT_RESISTANCE_DEFAULTS = Object.freeze({
   mode: "atr",
   toleranceAtr: 1
 });
+var SUPPORT_RESISTANCE_DEFAULT_TOLERANCE_PERCENT = 0.5;
 var SUPPORT_RESISTANCE_SELECTOR_FIELDS = Object.freeze([
   "lower",
   "upper",
@@ -4031,6 +4032,8 @@ var DIAGNOSTIC_CODE_PRESENCE = {
   "session-info-missing": true,
   "tz-dst-unsupported": true,
   "fixed-range-inverted": true,
+  "support-resistance-bar-skipped": true,
+  "support-resistance-reset": true,
   "state-snapshot-restored": true,
   "state-snapshot-future-dated": true,
   "state-snapshot-malformed": true,
@@ -5871,1720 +5874,6 @@ function buildRuntimeNamespace(ctx) {
   });
 }
 
-// ../runtime/dist/structures/options.js
-var SupportResistanceError = class extends Error {
-  constructor(code) {
-    super(code);
-    __publicField(this, "code");
-    this.code = code;
-    this.name = "SupportResistanceError";
-  }
-};
-function isPlainRecord(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
-}
-function recordOf(value) {
-  return isPlainRecord(value) ? value : null;
-}
-function numberIn(value, min, max, integer) {
-  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value));
-}
-function normalizeSupportResistanceOptions(input2) {
-  return readOptions(input2 === void 0 ? {} : input2);
-}
-function readOptions(input2) {
-  const bag = recordOf(input2);
-  if (bag === null)
-    throw new SupportResistanceError("invalid-options");
-  const defaults = SUPPORT_RESISTANCE_DEFAULTS;
-  const integer = (key, bounds) => {
-    const value = bag[key] === void 0 ? defaults[key] : bag[key];
-    if (!numberIn(value, bounds[0], bounds[1], true))
-      throw new SupportResistanceError("invalid-options");
-    return value;
-  };
-  const scalar = (key, fallback2, min, max) => {
-    const value = bag[key] === void 0 ? fallback2 : bag[key];
-    if (!numberIn(value, min, max, false))
-      throw new SupportResistanceError("invalid-options");
-    return value;
-  };
-  const common = {
-    lookback: integer("lookback", SUPPORT_RESISTANCE_LIMITS.lookback),
-    leftBars: integer("leftBars", SUPPORT_RESISTANCE_LIMITS.pivot),
-    rightBars: integer("rightBars", SUPPORT_RESISTANCE_LIMITS.pivot),
-    atrLength: integer("atrLength", SUPPORT_RESISTANCE_LIMITS.atrLength),
-    minTouches: integer("minTouches", SUPPORT_RESISTANCE_LIMITS.minTouches),
-    touchSpacing: integer("touchSpacing", SUPPORT_RESISTANCE_LIMITS.touchSpacing),
-    minSpan: integer("minSpan", SUPPORT_RESISTANCE_LIMITS.minSpan),
-    maxZones: integer("maxZones", SUPPORT_RESISTANCE_LIMITS.maxZones),
-    correctionBars: integer("correctionBars", SUPPORT_RESISTANCE_LIMITS.correctionBars),
-    minWidthAtr: scalar("minWidthAtr", defaults.minWidthAtr, ...SUPPORT_RESISTANCE_LIMITS.minWidthAtr),
-    breakBufferAtr: scalar("breakBufferAtr", defaults.breakBufferAtr, ...SUPPORT_RESISTANCE_LIMITS.breakBufferAtr)
-  };
-  if (common.leftBars + common.rightBars + 1 > common.lookback || common.atrLength > common.lookback || common.minSpan + common.rightBars >= common.lookback || (common.minTouches - 1) * common.touchSpacing + common.rightBars >= common.lookback)
-    throw new SupportResistanceError("invalid-options");
-  const mode = bag.mode === void 0 ? "atr" : bag.mode;
-  const allowed = /* @__PURE__ */ new Set([
-    ...Object.keys(common),
-    "mode",
-    mode === "atr" ? "toleranceAtr" : "tolerancePercent"
-  ]);
-  if (Object.keys(bag).some((key) => !allowed.has(key)))
-    throw new SupportResistanceError("invalid-options");
-  if (mode === "atr")
-    return Object.freeze({
-      ...common,
-      mode,
-      toleranceAtr: scalar("toleranceAtr", defaults.toleranceAtr, ...SUPPORT_RESISTANCE_LIMITS.toleranceAtr)
-    });
-  if (mode === "percent")
-    return Object.freeze({
-      ...common,
-      mode,
-      tolerancePercent: scalar("tolerancePercent", 0.5, ...SUPPORT_RESISTANCE_LIMITS.tolerancePercent)
-    });
-  throw new SupportResistanceError("invalid-options");
-}
-
-// ../runtime/dist/ta/lib/causal-kernels.js
-function confirmedPivot(at, left, right, side) {
-  const center = at(right);
-  if (!Number.isFinite(center))
-    return Number.NaN;
-  for (let age = 0; age <= left + right; age += 1) {
-    if (age === right)
-      continue;
-    const value = at(age);
-    if (!Number.isFinite(value))
-      return Number.NaN;
-    const strict = age > right;
-    if (side === "high" ? strict ? value >= center : value > center : strict ? value <= center : value < center)
-      return Number.NaN;
-  }
-  return center;
-}
-function scalarTrueRange(high, low, previous) {
-  return Number.isFinite(previous) ? Math.max(high - low, Math.abs(high - previous), Math.abs(low - previous)) : high - low;
-}
-function wilderSeed(sumBefore, sample, length) {
-  return (sumBefore + sample) / length;
-}
-
-// ../runtime/dist/ta/lib/wilderSmoothing.js
-function wilderStep(prev, sample, length) {
-  return (prev * (length - 1) + sample) / length;
-}
-
-// ../runtime/dist/structures/transition.js
-function emptyState() {
-  return {
-    index: -1,
-    startTime: null,
-    generation: 0,
-    candidateSerial: 0,
-    atr: null,
-    seedSum: 0,
-    bars: [],
-    candidates: [],
-    active: [],
-    events: []
-  };
-}
-function sameBar(first, second) {
-  return first.time === second.time && first.open === second.open && first.high === second.high && first.low === second.low && first.close === second.close;
-}
-function strengthOf(count, first, last, lookback) {
-  return count + Math.min((last.index - first.index) / lookback, 1);
-}
-function centerOf(evidence) {
-  return evidence.reduce((sum2, touch) => sum2 + touch.price / evidence.length, 0);
-}
-function candidateFor(candidates, price2, side, options) {
-  return candidates.filter((candidate) => {
-    if (candidate.side !== side)
-      return false;
-    const center = centerOf(candidate.evidence);
-    const tolerance = options.mode === "atr" ? candidate.seedAtr * options.toleranceAtr : Math.abs(center) * options.tolerancePercent / 100;
-    return Math.abs(price2 - center) <= tolerance;
-  }).sort((first, second) => Math.abs(price2 - centerOf(first.evidence)) - Math.abs(price2 - centerOf(second.evidence)) || first.serial - second.serial)[0];
-}
-function addTouch(zone, touch, options) {
-  if (touch.index - zone.lastTouch.index < options.touchSpacing)
-    return zone;
-  const touchCount = zone.touchCount + 1;
-  return {
-    ...zone,
-    lastTouch: touch,
-    touchCount,
-    evidence: [...zone.evidence, touch].slice(-SUPPORT_RESISTANCE_LIMITS.evidence),
-    strength: strengthOf(touchCount, zone.firstTouch, touch, options.lookback)
-  };
-}
-function advance(state2, bar, options, ownedBars) {
-  const index = state2.index + 1;
-  const previous = ownedBars === void 0 ? state2.bars.at(-1) : ownedBars.at(0);
-  const range = scalarTrueRange(bar.high, bar.low, previous?.close ?? Number.NaN);
-  const count = index + 1;
-  const atr2 = count < options.atrLength ? null : count === options.atrLength ? wilderSeed(state2.seedSum, range, options.atrLength) : wilderStep(state2.atr ?? 0, range, options.atrLength);
-  const seedSum = count <= options.atrLength ? state2.seedSum + range : state2.seedSum;
-  let bars = state2.bars;
-  if (ownedBars === void 0) {
-    const nextBars = state2.bars.slice(state2.bars.length >= options.lookback ? 1 : 0);
-    nextBars.push(bar);
-    bars = nextBars;
-  } else {
-    ownedBars.append(bar);
-  }
-  const retainedLength = ownedBars?.length ?? bars.length;
-  const barAt = (age) => ownedBars === void 0 ? bars[bars.length - 1 - age] : ownedBars.at(age);
-  const startTime = state2.startTime ?? bar.time;
-  const events = [];
-  let active = [];
-  for (const zone of state2.active) {
-    const buffer = zone.formationAtr * options.breakBufferAtr;
-    const broken = zone.side === "support" ? bar.close < zone.lower - buffer : bar.close > zone.upper + buffer;
-    if (broken)
-      events.push({ kind: "break", time: bar.time, index, close: bar.close, zone });
-    else if (index - zone.lastTouch.index <= options.lookback)
-      active.push(zone);
-  }
-  let candidates = state2.candidates.map((candidate) => ({
-    ...candidate,
-    evidence: candidate.evidence.filter((touch) => index - touch.index < options.lookback)
-  })).filter((candidate) => candidate.evidence.length > 0);
-  let generation = state2.generation;
-  let candidateSerial = state2.candidateSerial;
-  if (retainedLength >= options.leftBars + options.rightBars + 1) {
-    const anchor = barAt(options.rightBars);
-    if (anchor === void 0)
-      throw new Error("support-resistance-pivot-history-missing");
-    const pending = [];
-    for (const pivotSide of ["high", "low"]) {
-      const price2 = confirmedPivot((age) => barAt(age)?.[pivotSide] ?? Number.NaN, options.leftBars, options.rightBars, pivotSide);
-      if (!Number.isFinite(price2))
-        continue;
-      const side = pivotSide === "low" ? "support" : "resistance";
-      const touch = { index: index - options.rightBars, time: anchor.time, price: price2 };
-      const touched = active.find((zone) => price2 >= zone.lower && price2 <= zone.upper);
-      if (touched !== void 0) {
-        active = active.map((zone) => zone === touched ? addTouch(zone, touch, options) : zone);
-        continue;
-      }
-      pending.push({ side, touch });
-    }
-    for (const { side, touch } of pending) {
-      if (atr2 === null || atr2 <= 0)
-        break;
-      const price2 = touch.price;
-      let candidate = candidateFor(candidates, price2, side, options);
-      if (candidate === void 0) {
-        candidateSerial += 1;
-        candidate = { serial: candidateSerial, side, seedAtr: atr2, evidence: [] };
-        candidates.push(candidate);
-      }
-      const last = candidate.evidence.at(-1);
-      if (last !== void 0 && touch.index - last.index < options.touchSpacing)
-        continue;
-      const updated = {
-        ...candidate,
-        evidence: [...candidate.evidence, touch].slice(-SUPPORT_RESISTANCE_LIMITS.evidence)
-      };
-      candidates = candidates.map((entry) => entry.serial === updated.serial ? updated : entry);
-      const first = updated.evidence[0];
-      if (updated.evidence.length < options.minTouches || touch.index - first.index < options.minSpan)
-        continue;
-      const center = centerOf(updated.evidence);
-      const minimum = Math.min(...updated.evidence.map((entry) => entry.price));
-      const maximum = Math.max(...updated.evidence.map((entry) => entry.price));
-      const minimumWidth = options.minWidthAtr * atr2;
-      const padding = Math.max(0, minimumWidth - (maximum - minimum)) / 2;
-      const lower = Math.max(Number.MIN_VALUE, minimum / 2, minimum - padding);
-      const upper = Math.max(maximum + padding, lower + minimumWidth);
-      candidates = candidates.filter((entry) => entry.serial !== updated.serial);
-      if (active.some((zone2) => lower <= zone2.upper && upper >= zone2.lower))
-        continue;
-      generation += 1;
-      const zone = {
-        id: `sr:${startTime}:${generation}`,
-        generation,
-        lower,
-        upper,
-        side: bar.close > center ? "support" : bar.close < center ? "resistance" : side,
-        confirmedAt: bar.time,
-        confirmedIndex: index,
-        formationAtr: atr2,
-        firstTouch: first,
-        lastTouch: touch,
-        touchCount: updated.evidence.length,
-        evidence: updated.evidence,
-        strength: strengthOf(updated.evidence.length, first, touch, options.lookback)
-      };
-      active.push(zone);
-      if (active.length > SUPPORT_RESISTANCE_LIMITS.activeZones) {
-        const victim = [...active].sort((firstZone, secondZone) => firstZone.strength - secondZone.strength || firstZone.lastTouch.index - secondZone.lastTouch.index || firstZone.generation - secondZone.generation)[0];
-        active = active.filter((entry) => entry !== victim);
-      }
-    }
-  }
-  if (candidates.length > SUPPORT_RESISTANCE_LIMITS.candidates) {
-    candidates.sort((firstCandidate, secondCandidate) => secondCandidate.evidence[secondCandidate.evidence.length - 1].index - firstCandidate.evidence[firstCandidate.evidence.length - 1].index || secondCandidate.serial - firstCandidate.serial);
-    candidates = candidates.slice(0, SUPPORT_RESISTANCE_LIMITS.candidates);
-  }
-  return {
-    index,
-    startTime,
-    generation,
-    candidateSerial,
-    atr: atr2,
-    seedSum,
-    bars,
-    candidates,
-    active,
-    events
-  };
-}
-function distance(zone, close2) {
-  return close2 < zone.lower ? zone.lower - close2 : close2 > zone.upper ? close2 - zone.upper : 0;
-}
-function frameOf(state2, options, last = state2.bars.at(-1)) {
-  const zones = [...state2.active].sort((first, second) => distance(first, last?.close ?? 0) - distance(second, last?.close ?? 0) || second.strength - first.strength || first.lower - second.lower || first.generation - second.generation).slice(0, options.maxZones);
-  return {
-    status: state2.index + 1 < options.lookback ? "insufficient-history" : state2.atr === null || state2.atr <= 0 ? "zero-atr" : "ready",
-    time: last?.time ?? null,
-    index: state2.index,
-    atr: state2.atr,
-    zones,
-    support: zones.filter((zone) => zone.side === "support"),
-    resistance: zones.filter((zone) => zone.side === "resistance"),
-    events: state2.events
-  };
-}
-
-// ../runtime/dist/structures/snapshot.js
-function freezePublic(value) {
-  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
-    for (const child of Object.values(value))
-      freezePublic(child);
-    Object.freeze(value);
-  }
-  return value;
-}
-function malformed() {
-  throw new SupportResistanceError("snapshot-malformed");
-}
-function object(value) {
-  return recordOf(value) ?? malformed();
-}
-function number(value, min, max, integer = false) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max || integer && !Number.isSafeInteger(value))
-    return malformed();
-  return value;
-}
-function array2(value, max) {
-  if (!Array.isArray(value))
-    return malformed();
-  if (value.length > max)
-    throw new SupportResistanceError("snapshot-oversized");
-  return value;
-}
-var price = (value) => number(value, Number.MIN_VALUE, SUPPORT_RESISTANCE_LIMITS.maxPrice);
-var time2 = (value) => number(value, 0, Number.MAX_SAFE_INTEGER, true);
-var cursor = (value) => number(value, 0, SUPPORT_RESISTANCE_LIMITS.maxBars - 1, true);
-function readBar(value) {
-  const bag = object(value);
-  if (typeof bag.closed !== "boolean")
-    return malformed();
-  const result = {
-    time: time2(bag.time),
-    open: price(bag.open),
-    high: price(bag.high),
-    low: price(bag.low),
-    close: price(bag.close),
-    closed: bag.closed
-  };
-  if (result.high < Math.max(result.open, result.low, result.close) || result.low > Math.min(result.open, result.close))
-    return malformed();
-  return result;
-}
-function touchOf(value) {
-  const bag = object(value);
-  return { index: cursor(bag.index), time: time2(bag.time), price: price(bag.price) };
-}
-function evidenceOf(value, options, index, latestTime) {
-  const evidence = array2(value, SUPPORT_RESISTANCE_LIMITS.evidence).map(touchOf);
-  if (evidence.length === 0)
-    return malformed();
-  for (let position2 = 0; position2 < evidence.length; position2 += 1) {
-    const touch = evidence[position2];
-    const previous = evidence[position2 - 1];
-    if (touch.index > index - options.rightBars || touch.time > latestTime || previous !== void 0 && (touch.index - previous.index < options.touchSpacing || touch.time <= previous.time))
-      return malformed();
-  }
-  return evidence;
-}
-function sideOf(value) {
-  if (value !== "support" && value !== "resistance")
-    return malformed();
-  return value;
-}
-function zoneOf(value, options, stateIndex, latestTime, startTime, generation) {
-  const bag = object(value);
-  const zoneGeneration = number(bag.generation, 1, generation, true);
-  const id = `sr:${startTime}:${zoneGeneration}`;
-  if (bag.id !== id)
-    return malformed();
-  const evidence = evidenceOf(bag.evidence, options, stateIndex, latestTime);
-  const firstTouch = touchOf(bag.firstTouch);
-  const lastTouch = touchOf(bag.lastTouch);
-  const touchCount = number(bag.touchCount, options.minTouches, Math.min(SUPPORT_RESISTANCE_LIMITS.maxBars, stateIndex + 1), true);
-  const confirmedIndex = cursor(bag.confirmedIndex);
-  const confirmedAt = time2(bag.confirmedAt);
-  const lower = price(bag.lower);
-  const upper = number(bag.upper, lower, SUPPORT_RESISTANCE_LIMITS.maxPrice * 100);
-  const formationAtr = number(bag.formationAtr, Number.MIN_VALUE, SUPPORT_RESISTANCE_LIMITS.maxPrice * 2);
-  const strength = number(bag.strength, options.minTouches, SUPPORT_RESISTANCE_LIMITS.maxBars + 1);
-  if (confirmedIndex > stateIndex || confirmedIndex < firstTouch.index + options.rightBars || confirmedAt > latestTime || confirmedAt <= firstTouch.time || firstTouch.index > lastTouch.index || firstTouch.time > lastTouch.time || firstTouch.time < (startTime ?? 0) || lastTouch.index !== evidence.at(-1)?.index || lastTouch.time !== evidence.at(-1)?.time || lastTouch.price !== evidence.at(-1)?.price || firstTouch.index > evidence[0].index || touchCount < evidence.length || strength !== strengthOf(touchCount, firstTouch, lastTouch, options.lookback))
-    return malformed();
-  if (evidence.some((entry) => entry.price < lower || entry.price > upper || entry.time < (startTime ?? 0)) || firstTouch.price < lower || firstTouch.price > upper || touchCount > Math.floor((lastTouch.index - firstTouch.index) / options.touchSpacing) + 1 || evidence.length !== Math.min(touchCount, SUPPORT_RESISTANCE_LIMITS.evidence) || confirmedIndex < firstTouch.index + options.minSpan + options.rightBars)
-    return malformed();
-  if (touchCount <= SUPPORT_RESISTANCE_LIMITS.evidence && (firstTouch.index !== evidence[0].index || firstTouch.time !== evidence[0].time || firstTouch.price !== evidence[0].price))
-    return malformed();
-  return {
-    id,
-    generation: zoneGeneration,
-    lower,
-    upper,
-    side: sideOf(bag.side),
-    confirmedAt,
-    confirmedIndex,
-    formationAtr,
-    firstTouch,
-    lastTouch,
-    touchCount,
-    evidence,
-    strength
-  };
-}
-function stateOf(value, options) {
-  const bag = object(value);
-  const index = number(bag.index, -1, SUPPORT_RESISTANCE_LIMITS.maxBars - 1, true);
-  const startTime = bag.startTime === null ? null : time2(bag.startTime);
-  const generation = number(bag.generation, 0, 2 * (index + 1), true);
-  const candidateSerial = number(bag.candidateSerial, 0, 2 * (index + 1), true);
-  const atr2 = bag.atr === null ? null : number(bag.atr, 0, SUPPORT_RESISTANCE_LIMITS.maxPrice * 2);
-  const seedSum = number(bag.seedSum, 0, SUPPORT_RESISTANCE_LIMITS.maxPrice * 2 * options.atrLength);
-  const bars = array2(bag.bars, options.lookback).map(readBar);
-  if (bars.length !== Math.min(index + 1, options.lookback) || bars.some((bar, position2) => !bar.closed || position2 > 0 && bar.time <= bars[position2 - 1].time) || (index === -1 ? startTime !== null || generation !== 0 || candidateSerial !== 0 || seedSum !== 0 : startTime === null || startTime > bars[0].time) || index + 1 < options.atrLength !== (atr2 === null))
-    return malformed();
-  if (index + 1 <= options.lookback && index >= 0 && startTime !== bars[0].time)
-    return malformed();
-  const latestTime = bars.at(-1)?.time ?? 0;
-  const candidates = array2(bag.candidates, SUPPORT_RESISTANCE_LIMITS.candidates).map((entry) => {
-    const candidate = object(entry);
-    const evidence = evidenceOf(candidate.evidence, options, index, latestTime);
-    if (evidence.some((anchor) => index - anchor.index >= options.lookback))
-      return malformed();
-    return {
-      serial: number(candidate.serial, 1, candidateSerial, true),
-      side: sideOf(candidate.side),
-      seedAtr: number(candidate.seedAtr, Number.MIN_VALUE, SUPPORT_RESISTANCE_LIMITS.maxPrice * 2),
-      evidence
-    };
-  });
-  const active = array2(bag.active, SUPPORT_RESISTANCE_LIMITS.activeZones).map((entry) => zoneOf(entry, options, index, latestTime, startTime, generation));
-  if (new Set(candidates.map((entry) => entry.serial)).size !== candidates.length || new Set(active.map((entry) => entry.id)).size !== active.length || active.some((zone, position2) => index - zone.lastTouch.index > options.lookback || active.slice(position2 + 1).some((other) => zone.lower <= other.upper && zone.upper >= other.lower)))
-    return malformed();
-  const events = array2(bag.events, SUPPORT_RESISTANCE_LIMITS.activeZones).map((entry) => {
-    const event = object(entry);
-    if (event.kind !== "break" || event.index !== index || event.time !== latestTime || event.close !== bars.at(-1)?.close)
-      return malformed();
-    const zone = zoneOf(event.zone, options, index, latestTime, startTime, generation);
-    const buffer = zone.formationAtr * options.breakBufferAtr;
-    const close2 = price(event.close);
-    if (zone.confirmedIndex >= index || (zone.side === "support" ? close2 >= zone.lower - buffer : close2 <= zone.upper + buffer))
-      return malformed();
-    return { kind: "break", index, time: latestTime, close: close2, zone };
-  });
-  if ((/* @__PURE__ */ new Set([...active.map((entry) => entry.id), ...events.map((entry) => entry.zone.id)])).size !== active.length + events.length)
-    return malformed();
-  return {
-    index,
-    startTime,
-    generation,
-    candidateSerial,
-    atr: atr2,
-    seedSum,
-    bars,
-    candidates,
-    active,
-    events
-  };
-}
-function preflight(value) {
-  let remaining = SUPPORT_RESISTANCE_LIMITS.snapshotNodes;
-  const seen = /* @__PURE__ */ new Set();
-  function visit(node, depth) {
-    remaining -= 1;
-    if (remaining < 0 || depth > SUPPORT_RESISTANCE_LIMITS.snapshotDepth)
-      throw new SupportResistanceError("snapshot-oversized");
-    if (typeof node === "string") {
-      if (node.length > SUPPORT_RESISTANCE_LIMITS.snapshotString)
-        throw new SupportResistanceError("snapshot-oversized");
-      return;
-    }
-    if (typeof node === "number") {
-      if (!Number.isFinite(node))
-        malformed();
-      return;
-    }
-    if (node === null || typeof node === "boolean")
-      return;
-    if (typeof node !== "object" || seen.has(node))
-      malformed();
-    seen.add(node);
-    if (Array.isArray(node)) {
-      if (node.length > SUPPORT_RESISTANCE_LIMITS.lookback[1])
-        throw new SupportResistanceError("snapshot-oversized");
-      if (Object.getPrototypeOf(node) !== Array.prototype)
-        malformed();
-      for (const key in node) {
-        const position2 = Number(key);
-        if (!Number.isInteger(position2) || position2 < 0 || position2 >= node.length || String(position2) !== key)
-          malformed();
-      }
-      for (let position2 = 0; position2 < node.length; position2 += 1) {
-        const element = Object.getOwnPropertyDescriptor(node, position2);
-        if (element === void 0 || !("value" in element))
-          malformed();
-        visit(element.value, depth + 1);
-      }
-    } else {
-      const bag = object(node);
-      let keyCount = 0;
-      for (const key in bag) {
-        keyCount += 1;
-        if (keyCount > SUPPORT_RESISTANCE_LIMITS.snapshotObjectKeys || key.length > SUPPORT_RESISTANCE_LIMITS.snapshotString)
-          throw new SupportResistanceError("snapshot-oversized");
-        const descriptor = Object.getOwnPropertyDescriptor(bag, key);
-        if (descriptor === void 0 || !("value" in descriptor))
-          malformed();
-        visit(descriptor.value, depth + 1);
-      }
-    }
-    seen.delete(node);
-  }
-  visit(value, 0);
-}
-function readSnapshot(value, expected) {
-  preflight(value);
-  const bag = object(value);
-  if (bag.version !== 1)
-    throw new SupportResistanceError("snapshot-version");
-  let options;
-  try {
-    options = readOptions(bag.options);
-    const optionBag = object(bag.options);
-    if (Object.keys(optionBag).length !== Object.keys(options).length)
-      throw new SupportResistanceError("snapshot-options");
-  } catch {
-    throw new SupportResistanceError("snapshot-options");
-  }
-  if (expected !== void 0 && JSON.stringify(options) !== JSON.stringify(expected))
-    throw new SupportResistanceError("snapshot-options");
-  const checkpoint = stateOf(bag.checkpoint, options);
-  const suffix = array2(bag.suffix, options.correctionBars).map(readBar);
-  if (checkpoint.index >= 0 && suffix.length !== options.correctionBars)
-    return malformed();
-  let previousTime = checkpoint.bars.at(-1)?.time ?? -1;
-  for (const bar of suffix) {
-    if (!bar.closed || bar.time <= previousTime)
-      return malformed();
-    previousTime = bar.time;
-  }
-  if (checkpoint.index + suffix.length >= SUPPORT_RESISTANCE_LIMITS.maxBars)
-    return malformed();
-  return { version: 1, options, checkpoint, suffix };
-}
-
-// ../runtime/dist/structures/decisions.js
-var SUPPORT_RESISTANCE_DECISIONS = Object.freeze({
-  pivot: "strict left, non-strict right; high processed before low",
-  assignment: "same side; nearest arithmetic evidence mean within tolerance; oldest serial wins ties",
-  tolerance: "candidate seed ATR times toleranceAtr, or abs(candidate mean) times tolerancePercent / 100",
-  center: "arithmetic mean of retained independent anchors (latest 64, expired anchors removed)",
-  formationAtr: "ATR after the confirming closed bar, not the historical pivot anchor",
-  bounds: "evidence min/max, symmetrically padded to minWidthAtr * confirmation ATR; lower clamped to positive evidence minimum / 2 and upper extended to preserve minimum width",
-  activeTouches: "confirmed high or low anchors inside frozen bounds, spaced by anchor index; all pre-existing zones evaluated before any activation",
-  side: "confirmation close above/below center; at center retain low/support or high/resistance provenance",
-  strength: "independent touch count + min((last anchor index - first anchor index) / lookback, 1)",
-  candidateExpiry: "drop evidence older than lookback bars by anchor index; drop empty candidates",
-  activeExpiry: "current index - last touch anchor index > lookback; break takes precedence",
-  evidence: "latest 64 anchors; active first/last/count survive evidence eviction",
-  capacity: "128 candidates; 32 active; 1..8 selected; selection never erases active state",
-  candidateEviction: "oldest last anchor then oldest serial",
-  activeEviction: "lowest strength then oldest last anchor then oldest generation",
-  terminal: "all breaks on latest committed bar only (at most 32), including unselected zones",
-  order: "pre-existing breaks, expiry, confirmed pivot touches, candidate acceptance, selection",
-  overlap: "inclusive intersection with any active zone rejects activation and consumes candidate; no merge",
-  selection: "distance from close to band, higher strength, lower bound, older generation; side ranks preserve this order",
-  identity: "sr:<cold replay first epoch-ms>:<monotonic generation>; <=1e9 closed bars; restore preserves counters",
-  correction: "checkpoint immediately before suffix; replay entire retained suffix; older time reset-required; cold replay is discontinuous"
-});
-
-// ../runtime/dist/structures/structures.js
-function inputBar(input2) {
-  try {
-    return readBar(input2);
-  } catch {
-    return null;
-  }
-}
-function barWindow(bars, capacity) {
-  const window = new RingBuffer(capacity);
-  for (const incoming of bars)
-    window.append(incoming);
-  return window;
-}
-function chronologicalBars(window) {
-  const bars = [];
-  for (let age = window.length - 1; age >= 0; age -= 1) {
-    const retained = window.at(age);
-    if (retained === void 0)
-      throw new Error("support-resistance-history-missing");
-    bars.push(retained);
-  }
-  return bars;
-}
-function engineFrom(snapshot6) {
-  const options = snapshot6.options;
-  const checkpointBars = barWindow(snapshot6.checkpoint.bars, options.lookback);
-  let checkpoint = { ...snapshot6.checkpoint, bars: [] };
-  let suffix = [...snapshot6.suffix];
-  let stateBars = barWindow(snapshot6.checkpoint.bars, options.lookback);
-  let state2 = suffix.reduce((current, bar) => advance(current, bar, options, stateBars), checkpoint);
-  const currentFrame = () => freezePublic(frameOf(state2, options, stateBars.at(0)));
-  return Object.freeze({
-    options,
-    frame: currentFrame,
-    push(input2) {
-      const bar = inputBar(input2);
-      if (bar === null)
-        return { kind: "invalid-input" };
-      if (!bar.closed)
-        return { kind: "forming" };
-      const latest = stateBars.at(0);
-      if (latest !== void 0 && bar.time <= latest.time) {
-        const retained = suffix.find((entry) => entry.time === bar.time) ?? chronologicalBars(checkpointBars).find((entry) => entry.time === bar.time);
-        if (retained !== void 0) {
-          if (sameBar(retained, bar))
-            return { kind: "duplicate", frame: currentFrame() };
-          return {
-            kind: suffix.some((entry) => entry.time === bar.time) ? "correction-required" : "reset-required"
-          };
-        }
-        return { kind: "out-of-order" };
-      }
-      if (state2.index + 1 >= SUPPORT_RESISTANCE_LIMITS.maxBars)
-        return { kind: "history-limit" };
-      state2 = advance(state2, bar, options, stateBars);
-      suffix.push(bar);
-      if (suffix.length > options.correctionBars) {
-        checkpoint = advance(checkpoint, suffix[0], options, checkpointBars);
-        suffix.shift();
-      }
-      return { kind: "committed", frame: currentFrame() };
-    },
-    snapshot() {
-      return freezePublic({
-        version: 1,
-        options,
-        checkpoint: { ...checkpoint, bars: chronologicalBars(checkpointBars) },
-        suffix: [...suffix]
-      });
-    },
-    correct(input2) {
-      const bar = inputBar(input2);
-      if (bar === null)
-        return { kind: "invalid-input" };
-      if (!bar.closed)
-        return { kind: "forming" };
-      const position2 = suffix.findIndex((entry) => entry.time === bar.time);
-      if (position2 < 0)
-        return {
-          kind: bar.time <= (checkpointBars.at(0)?.time ?? -1) ? "reset-required" : "not-found"
-        };
-      if (sameBar(suffix[position2], bar))
-        return { kind: "duplicate" };
-      const replacement = suffix.map((entry, index) => index === position2 ? bar : entry);
-      const frames = [];
-      const replayBars = barWindow(chronologicalBars(checkpointBars), options.lookback);
-      let replayed = checkpoint;
-      for (const entry of replacement) {
-        replayed = advance(replayed, entry, options, replayBars);
-        frames.push(freezePublic(frameOf(replayed, options, replayBars.at(0))));
-      }
-      suffix = replacement;
-      state2 = replayed;
-      stateBars = replayBars;
-      return freezePublic({
-        kind: "corrected",
-        frames: frames.slice(position2),
-        frame: currentFrame()
-      });
-    }
-  });
-}
-function createSupportResistanceEngine(options) {
-  return engineFrom({
-    version: 1,
-    options: normalizeSupportResistanceOptions(options),
-    checkpoint: emptyState(),
-    suffix: []
-  });
-}
-function restoreSupportResistanceEngine(snapshot6, options) {
-  const expected = options === void 0 ? void 0 : normalizeSupportResistanceOptions(options);
-  return engineFrom(readSnapshot(snapshot6, expected));
-}
-
-// ../runtime/dist/ta/supportResistanceZones.js
-var SELECTOR_FIELDS = SUPPORT_RESISTANCE_SELECTOR_FIELDS;
-function selectorBuffers(capacity) {
-  return {
-    lower: new Float64RingBuffer(capacity),
-    upper: new Float64RingBuffer(capacity),
-    generation: new Float64RingBuffer(capacity),
-    active: new Float64RingBuffer(capacity),
-    terminal: new Float64RingBuffer(capacity)
-  };
-}
-function selectorView(buffers) {
-  return Object.freeze({
-    lower: makeSeriesView(buffers.lower),
-    upper: makeSeriesView(buffers.upper),
-    generation: makeSeriesView(buffers.generation),
-    active: makeSeriesView(buffers.active),
-    terminal: makeSeriesView(buffers.terminal)
-  });
-}
-function createSupportResistanceSlot(engine, capacity, restoredBuffers) {
-  const buffers = /* @__PURE__ */ new Map();
-  for (const key of SUPPORT_RESISTANCE_SELECTOR_KEYS)
-    buffers.set(key, restoredBuffers?.get(key) ?? selectorBuffers(capacity));
-  const views = /* @__PURE__ */ new Map();
-  const view = (key) => {
-    const cached = views.get(key);
-    if (cached !== void 0)
-      return cached;
-    const channel = buffers.get(key);
-    if (channel === void 0)
-      throw new Error("zone-selector-missing");
-    const created = selectorView(channel);
-    views.set(key, created);
-    return created;
-  };
-  const slot = {
-    kind: "ta.supportResistanceZones",
-    engine,
-    buffers,
-    assignments: /* @__PURE__ */ new Map(),
-    lastTime: null,
-    symbol: null,
-    interval: null,
-    frame: engine.frame(),
-    outputs: Object.freeze({
-      get support1() {
-        return view("support1");
-      },
-      get support2() {
-        return view("support2");
-      },
-      get support3() {
-        return view("support3");
-      },
-      get support4() {
-        return view("support4");
-      },
-      get support5() {
-        return view("support5");
-      },
-      get support6() {
-        return view("support6");
-      },
-      get support7() {
-        return view("support7");
-      },
-      get support8() {
-        return view("support8");
-      },
-      get resistance1() {
-        return view("resistance1");
-      },
-      get resistance2() {
-        return view("resistance2");
-      },
-      get resistance3() {
-        return view("resistance3");
-      },
-      get resistance4() {
-        return view("resistance4");
-      },
-      get resistance5() {
-        return view("resistance5");
-      },
-      get resistance6() {
-        return view("resistance6");
-      },
-      get resistance7() {
-        return view("resistance7");
-      },
-      get resistance8() {
-        return view("resistance8");
-      },
-      get frame() {
-        return slot.frame;
-      }
-    })
-  };
-  return slot;
-}
-function selectSupportResistanceAssignments(frame2, previousActive) {
-  const assignments = /* @__PURE__ */ new Map();
-  const reserved = /* @__PURE__ */ new Set();
-  for (const [key, generation] of previousActive) {
-    const broken = frame2.events.find((event) => event.zone.generation === generation);
-    if (broken === void 0)
-      continue;
-    assignments.set(key, { zone: broken.zone, terminal: true });
-    reserved.add(broken.zone.id);
-  }
-  for (const zone of frame2.zones) {
-    if (assignments.size >= SUPPORT_RESISTANCE_LIMITS.maxZones[1])
-      break;
-    if (reserved.has(zone.id))
-      continue;
-    const key = SUPPORT_RESISTANCE_SELECTOR_KEYS.find((entry) => entry.startsWith(zone.side) && !assignments.has(entry));
-    if (key !== void 0)
-      assignments.set(key, { zone, terminal: false });
-  }
-  return assignments;
-}
-function assignSupportResistanceSelectors(slot, frame2 = slot.engine.frame()) {
-  slot.frame = frame2;
-  const previousActive = /* @__PURE__ */ new Map();
-  for (const [key, previous] of slot.assignments) {
-    if (!previous.terminal)
-      previousActive.set(key, previous.zone.generation);
-  }
-  const assignments = selectSupportResistanceAssignments(frame2, previousActive);
-  slot.assignments = assignments;
-  for (const [key, channel] of slot.buffers) {
-    const selected = assignments.get(key);
-    const values = {
-      lower: selected?.zone.lower ?? Number.NaN,
-      upper: selected?.zone.upper ?? Number.NaN,
-      generation: selected?.zone.generation ?? Number.NaN,
-      active: selected === void 0 ? 0 : Number(!selected.terminal),
-      terminal: Number(selected?.terminal ?? false)
-    };
-    for (const field of SELECTOR_FIELDS)
-      channel[field].append(values[field]);
-  }
-}
-function isZoneSlot(value) {
-  return typeof value === "object" && value !== null && "kind" in value && value.kind === "ta.supportResistanceZones";
-}
-function supportResistanceZones(slotId, opts) {
-  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
-  if (ctx === null)
-    throw new Error("ta.supportResistanceZones called outside an active script step");
-  const normalized = normalizeSupportResistanceOptions(opts);
-  const existing = ctx.stream.taSlots.get(slotId);
-  let slot = isZoneSlot(existing) ? existing : void 0;
-  const bar = ctx.stream.bar;
-  if (slot === void 0 || JSON.stringify(slot.engine.options) !== JSON.stringify(normalized) || slot.symbol !== null && slot.symbol !== bar.symbol || slot.interval !== null && slot.interval !== bar.interval) {
-    slot = createSupportResistanceSlot(createSupportResistanceEngine(opts), ctx.stream.ohlcv.close.capacity);
-    ctx.stream.taSlots.set(slotId, slot);
-  }
-  slot.symbol = bar.symbol;
-  slot.interval = bar.interval;
-  if (ctx.isTick)
-    return slot.outputs;
-  const outcome = slot.engine.push({
-    time: bar.time,
-    open: Number(bar.open),
-    high: Number(bar.high),
-    low: Number(bar.low),
-    close: Number(bar.close),
-    closed: true
-  });
-  if (outcome.kind === "duplicate")
-    return slot.outputs;
-  if (outcome.kind !== "committed")
-    throw new Error(`support-resistance-${outcome.kind}`);
-  assignSupportResistanceSelectors(slot, outcome.frame);
-  slot.lastTime = bar.time;
-  return slot.outputs;
-}
-
-// ../runtime/dist/ta/adl.js
-function getCtx3() {
-  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
-  if (ctx === null) {
-    throw new Error("ta.adl called outside an active script step");
-  }
-  return ctx;
-}
-function initSlot(capacity) {
-  const outBuffer = new Float64RingBuffer(capacity);
-  return {
-    outBuffer,
-    series: makeSeriesView(outBuffer),
-    cumAdl: 0,
-    prevClosedCumAdl: 0
-  };
-}
-function mfvAt(close2, high, low, volume) {
-  if (!Number.isFinite(close2) || !Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(volume)) {
-    return 0;
-  }
-  const range = high - low;
-  if (range === 0)
-    return 0;
-  const clv = (close2 - low - (high - close2)) / range;
-  return clv * volume;
-}
-function adl(slotId, _opts) {
-  const ctx = getCtx3();
-  let slot = ctx.stream.taSlots.get(slotId);
-  if (slot === void 0) {
-    slot = initSlot(ctx.stream.ohlcv.close.capacity);
-    ctx.stream.taSlots.set(slotId, slot);
-  }
-  const bar = ctx.stream.bar;
-  const close2 = +bar.close;
-  const high = +bar.high;
-  const low = +bar.low;
-  const volume = +bar.volume;
-  const mfv = mfvAt(close2, high, low, volume);
-  if (ctx.isTick) {
-    slot.outBuffer.replaceHead(slot.prevClosedCumAdl + mfv);
-    return slot.series;
-  }
-  slot.prevClosedCumAdl = slot.cumAdl;
-  slot.cumAdl += mfv;
-  slot.outBuffer.append(slot.cumAdl);
-  return slot.series;
-}
-
-// ../runtime/dist/ta/adr.js
-var DEFAULT_LENGTH = 14;
-var MS_PER_DAY = 864e5;
-function getCtx4() {
-  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
-  if (ctx === null) {
-    throw new Error("ta.adr called outside an active script step");
-  }
-  return ctx;
-}
-function initSlot2(length, capacity) {
-  const outBuffer = new Float64RingBuffer(capacity);
-  return {
-    outBuffer,
-    series: makeSeriesView(outBuffer),
-    length,
-    completedRanges: new Float64RingBuffer(length),
-    sumRanges: 0,
-    dailyHigh: Number.NaN,
-    dailyLow: Number.NaN,
-    currentDayKey: Number.NaN
-  };
-}
-function commitDay(slot) {
-  if (!Number.isFinite(slot.dailyHigh) || !Number.isFinite(slot.dailyLow))
-    return;
-  const range = slot.dailyHigh - slot.dailyLow;
-  if (slot.completedRanges.length === slot.length) {
-    slot.sumRanges -= slot.completedRanges.at(slot.length - 1);
-  }
-  slot.completedRanges.append(range);
-  slot.sumRanges += range;
-}
-function emit(slot) {
-  if (slot.completedRanges.length < slot.length)
-    return Number.NaN;
-  return slot.sumRanges / slot.length;
-}
-function closeStep(slot, high, low, time3) {
-  if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(time3)) {
-    return emit(slot);
-  }
-  const dayKey = Math.floor(time3 / MS_PER_DAY);
-  if (Number.isNaN(slot.currentDayKey)) {
-    slot.currentDayKey = dayKey;
-    slot.dailyHigh = high;
-    slot.dailyLow = low;
-    return emit(slot);
-  }
-  if (dayKey !== slot.currentDayKey) {
-    commitDay(slot);
-    slot.currentDayKey = dayKey;
-    slot.dailyHigh = high;
-    slot.dailyLow = low;
-    return emit(slot);
-  }
-  if (high > slot.dailyHigh)
-    slot.dailyHigh = high;
-  if (low < slot.dailyLow)
-    slot.dailyLow = low;
-  return emit(slot);
-}
-function adr(slotId, opts) {
-  const ctx = getCtx4();
-  let slot = ctx.stream.taSlots.get(slotId);
-  if (slot === void 0) {
-    const length = opts?.length ?? DEFAULT_LENGTH;
-    slot = initSlot2(length, ctx.stream.ohlcv.close.capacity);
-    ctx.stream.taSlots.set(slotId, slot);
-  }
-  const bar = ctx.stream.bar;
-  const high = +bar.high;
-  const low = +bar.low;
-  const time3 = bar.time;
-  if (ctx.isTick) {
-    slot.outBuffer.replaceHead(emit(slot));
-  } else {
-    slot.outBuffer.append(closeStep(slot, high, low, time3));
-  }
-  return slot.series;
-}
-
-// ../runtime/dist/ta/lib/directionalState.js
-function initDirectionalState(length) {
-  return {
-    length,
-    barCount: 0,
-    prevHigh: Number.NaN,
-    prevLow: Number.NaN,
-    prevClose: Number.NaN,
-    prevPrevHigh: Number.NaN,
-    prevPrevLow: Number.NaN,
-    prevPrevClose: Number.NaN,
-    seedPlusDm: 0,
-    seedMinusDm: 0,
-    seedTr: 0,
-    smoothedPlusDm: Number.NaN,
-    smoothedMinusDm: Number.NaN,
-    smoothedTr: Number.NaN,
-    prevClosedSmoothedPlusDm: Number.NaN,
-    prevClosedSmoothedMinusDm: Number.NaN,
-    prevClosedSmoothedTr: Number.NaN,
-    plusDi: Number.NaN,
-    minusDi: Number.NaN
-  };
-}
-function trueRange(high, low, prevClose) {
-  if (!Number.isFinite(prevClose))
-    return high - low;
-  return Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
-}
-function rawDirectionalMovement(high, low, prevHigh, prevLow) {
-  const upMove = high - prevHigh;
-  const downMove = prevLow - low;
-  const pDm = upMove > downMove && upMove > 0 ? upMove : 0;
-  const mDm = downMove > upMove && downMove > 0 ? downMove : 0;
-  return { pDm, mDm };
-}
-function advanceDirectionalClose(dirState, high, low, close2) {
-  const { length } = dirState;
-  if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close2)) {
-    return { plusDi: dirState.plusDi, minusDi: dirState.minusDi };
-  }
-  dirState.barCount += 1;
-  if (dirState.barCount === 1) {
-    dirState.prevPrevHigh = dirState.prevHigh;
-    dirState.prevPrevLow = dirState.prevLow;
-    dirState.prevPrevClose = dirState.prevClose;
-    dirState.prevHigh = high;
-    dirState.prevLow = low;
-    dirState.prevClose = close2;
-    dirState.seedTr += high - low;
-    return { plusDi: Number.NaN, minusDi: Number.NaN };
-  }
-  const tr = trueRange(high, low, dirState.prevClose);
-  const { pDm, mDm } = rawDirectionalMovement(high, low, dirState.prevHigh, dirState.prevLow);
-  dirState.prevPrevHigh = dirState.prevHigh;
-  dirState.prevPrevLow = dirState.prevLow;
-  dirState.prevPrevClose = dirState.prevClose;
-  dirState.prevHigh = high;
-  dirState.prevLow = low;
-  dirState.prevClose = close2;
-  if (dirState.barCount <= length) {
-    dirState.seedPlusDm += pDm;
-    dirState.seedMinusDm += mDm;
-    dirState.seedTr += tr;
-    return { plusDi: Number.NaN, minusDi: Number.NaN };
-  }
-  if (dirState.barCount === length + 1) {
-    dirState.prevClosedSmoothedPlusDm = dirState.seedPlusDm;
-    dirState.prevClosedSmoothedMinusDm = dirState.seedMinusDm;
-    dirState.prevClosedSmoothedTr = dirState.seedTr;
-    dirState.seedPlusDm += pDm;
-    dirState.seedMinusDm += mDm;
-    dirState.seedTr += tr;
-    dirState.smoothedPlusDm = dirState.seedPlusDm;
-    dirState.smoothedMinusDm = dirState.seedMinusDm;
-    dirState.smoothedTr = dirState.seedTr;
-    const tr0 = dirState.smoothedTr;
-    const plusDi2 = tr0 === 0 ? 0 : 100 * dirState.smoothedPlusDm / tr0;
-    const minusDi2 = tr0 === 0 ? 0 : 100 * dirState.smoothedMinusDm / tr0;
-    dirState.plusDi = plusDi2;
-    dirState.minusDi = minusDi2;
-    return { plusDi: plusDi2, minusDi: minusDi2 };
-  }
-  dirState.prevClosedSmoothedPlusDm = dirState.smoothedPlusDm;
-  dirState.prevClosedSmoothedMinusDm = dirState.smoothedMinusDm;
-  dirState.prevClosedSmoothedTr = dirState.smoothedTr;
-  dirState.smoothedPlusDm = wilderStep(dirState.smoothedPlusDm, pDm, length);
-  dirState.smoothedMinusDm = wilderStep(dirState.smoothedMinusDm, mDm, length);
-  dirState.smoothedTr = wilderStep(dirState.smoothedTr, tr, length);
-  const tr1 = dirState.smoothedTr;
-  const plusDi = tr1 === 0 ? 0 : 100 * dirState.smoothedPlusDm / tr1;
-  const minusDi = tr1 === 0 ? 0 : 100 * dirState.smoothedMinusDm / tr1;
-  dirState.plusDi = plusDi;
-  dirState.minusDi = minusDi;
-  return { plusDi, minusDi };
-}
-function tickDirectional(dirState, high, low, close2) {
-  if (dirState.barCount < dirState.length + 1) {
-    return { plusDi: Number.NaN, minusDi: Number.NaN };
-  }
-  if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close2)) {
-    return { plusDi: dirState.plusDi, minusDi: dirState.minusDi };
-  }
-  const tr = trueRange(high, low, dirState.prevPrevClose);
-  const { pDm, mDm } = rawDirectionalMovement(high, low, dirState.prevPrevHigh, dirState.prevPrevLow);
-  if (dirState.barCount === dirState.length + 1) {
-    const seedPlusDm = dirState.prevClosedSmoothedPlusDm + pDm;
-    const seedMinusDm = dirState.prevClosedSmoothedMinusDm + mDm;
-    const seedTr = dirState.prevClosedSmoothedTr + tr;
-    const plusDi2 = (
-      /* c8 ignore next */
-      seedTr === 0 ? 0 : 100 * seedPlusDm / seedTr
-    );
-    const minusDi2 = (
-      /* c8 ignore next */
-      seedTr === 0 ? 0 : 100 * seedMinusDm / seedTr
-    );
-    return { plusDi: plusDi2, minusDi: minusDi2 };
-  }
-  const plusDmSm = wilderStep(dirState.prevClosedSmoothedPlusDm, pDm, dirState.length);
-  const minusDmSm = wilderStep(dirState.prevClosedSmoothedMinusDm, mDm, dirState.length);
-  const trSm = wilderStep(dirState.prevClosedSmoothedTr, tr, dirState.length);
-  const plusDi = (
-    /* c8 ignore next */
-    trSm === 0 ? 0 : 100 * plusDmSm / trSm
-  );
-  const minusDi = (
-    /* c8 ignore next */
-    trSm === 0 ? 0 : 100 * minusDmSm / trSm
-  );
-  return { plusDi, minusDi };
-}
-
-// ../runtime/dist/ta/adx.js
-var DEFAULT_SMOOTHING = 14;
-function getCtx5() {
-  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
-  if (ctx === null) {
-    throw new Error("ta.adx called outside an active script step");
-  }
-  return ctx;
-}
-function initSlot3(length, smoothingLength, capacity) {
-  const outBuffer = new Float64RingBuffer(capacity);
-  return {
-    outBuffer,
-    series: makeSeriesView(outBuffer),
-    smoothingLength,
-    dirState: initDirectionalState(length),
-    dxSeed: 0,
-    dxSeedCount: 0,
-    adx: Number.NaN,
-    prevClosedAdx: Number.NaN,
-    prevClosedDxSeed: 0,
-    prevClosedDxSeedCount: 0,
-    shiftedViews: /* @__PURE__ */ new Map()
-  };
-}
-function viewForOffset(slot, offset) {
-  if (offset === 0)
-    return slot.series;
-  let view = slot.shiftedViews.get(offset);
-  if (view === void 0) {
-    view = makeShiftedSeriesView(slot.outBuffer, offset);
-    slot.shiftedViews.set(offset, view);
-  }
-  return view;
-}
-function dxFromDi(plusDi, minusDi) {
-  const sum2 = plusDi + minusDi;
-  if (sum2 === 0)
-    return 0;
-  return 100 * Math.abs(plusDi - minusDi) / sum2;
-}
-function closeValue(slot, high, low, close2) {
-  if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close2)) {
-    return Number.isFinite(slot.adx) ? slot.adx : Number.NaN;
-  }
-  const { plusDi, minusDi } = advanceDirectionalClose(slot.dirState, high, low, close2);
-  if (!Number.isFinite(plusDi) || !Number.isFinite(minusDi)) {
-    slot.prevClosedAdx = slot.adx;
-    slot.prevClosedDxSeed = slot.dxSeed;
-    slot.prevClosedDxSeedCount = slot.dxSeedCount;
-    return Number.NaN;
-  }
-  const dx = dxFromDi(plusDi, minusDi);
-  slot.prevClosedAdx = slot.adx;
-  slot.prevClosedDxSeed = slot.dxSeed;
-  slot.prevClosedDxSeedCount = slot.dxSeedCount;
-  if (slot.dxSeedCount < slot.smoothingLength) {
-    slot.dxSeed += dx;
-    slot.dxSeedCount += 1;
-    if (slot.dxSeedCount === slot.smoothingLength) {
-      slot.adx = slot.dxSeed / slot.smoothingLength;
-      return slot.adx;
-    }
-    return Number.NaN;
-  }
-  slot.adx = wilderStep(slot.adx, dx, slot.smoothingLength);
-  return slot.adx;
-}
-function tickValue(slot, high, low, close2) {
-  const { plusDi, minusDi } = tickDirectional(slot.dirState, high, low, close2);
-  if (!Number.isFinite(plusDi) || !Number.isFinite(minusDi)) {
-    return (
-      /* c8 ignore next */
-      Number.isFinite(slot.adx) ? slot.adx : Number.NaN
-    );
-  }
-  const dx = dxFromDi(plusDi, minusDi);
-  if (slot.prevClosedDxSeedCount < slot.smoothingLength) {
-    const provisionalCount = slot.prevClosedDxSeedCount + 1;
-    if (provisionalCount < slot.smoothingLength)
-      return Number.NaN;
-    return (slot.prevClosedDxSeed + dx) / slot.smoothingLength;
-  }
-  return wilderStep(slot.prevClosedAdx, dx, slot.smoothingLength);
-}
-function adx(slotId, length, opts) {
-  const ctx = getCtx5();
-  const smoothingLength = opts?.smoothing ?? DEFAULT_SMOOTHING;
-  let slot = ctx.stream.taSlots.get(slotId);
-  if (slot === void 0) {
-    slot = initSlot3(length, smoothingLength, ctx.stream.ohlcv.close.capacity);
-    ctx.stream.taSlots.set(slotId, slot);
-  }
-  const bar = ctx.stream.bar;
-  const high = +bar.high;
-  const low = +bar.low;
-  const close2 = +bar.close;
-  if (ctx.isTick) {
-    slot.outBuffer.replaceHead(tickValue(slot, high, low, close2));
-  } else {
-    slot.outBuffer.append(closeValue(slot, high, low, close2));
-  }
-  return viewForOffset(slot, opts?.offset ?? 0);
-}
-
-// ../runtime/dist/ta/lib/sourceValue.js
-function readSourceValue(source) {
-  if (typeof source === "number")
-    return source;
-  return source.current;
-}
-
-// ../runtime/dist/ta/alma.js
-var DEFAULT_OFFSET = 0.85;
-var DEFAULT_SIGMA = 6;
-function getCtx6() {
-  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
-  if (ctx === null) {
-    throw new Error("ta.alma called outside an active script step");
-  }
-  return ctx;
-}
-function initSlot4(length, offsetCentre, sigma, capacity) {
-  const outBuffer = new Float64RingBuffer(capacity);
-  const m = offsetCentre * (length - 1);
-  const s = length / sigma;
-  const weights = new Float64Array(length);
-  let normaliser = 0;
-  for (let j = 0; j < length; j += 1) {
-    const d = j - m;
-    const w = Math.exp(-(d * d) / (2 * s * s));
-    weights[j] = w;
-    normaliser += w;
-  }
-  return {
-    outBuffer,
-    series: makeSeriesView(outBuffer),
-    length,
-    sourceWindow: new Float64RingBuffer(length),
-    weights,
-    normaliser,
-    shiftedViews: /* @__PURE__ */ new Map()
-  };
-}
-function viewForOffset2(slot, barShift) {
-  if (barShift === 0)
-    return slot.series;
-  let view = slot.shiftedViews.get(barShift);
-  if (view === void 0) {
-    view = makeShiftedSeriesView(slot.outBuffer, barShift);
-    slot.shiftedViews.set(barShift, view);
-  }
-  return view;
-}
-function weightedFromWindow(slot, headOverride) {
-  let sum2 = 0;
-  for (let j = 0; j < slot.length; j += 1) {
-    const ageFromHead = slot.length - 1 - j;
-    const v = ageFromHead === 0 && headOverride !== void 0 ? headOverride : slot.sourceWindow.at(ageFromHead);
-    if (!Number.isFinite(v))
-      return Number.NaN;
-    sum2 += v * slot.weights[j];
-  }
-  return sum2 / slot.normaliser;
-}
-function closeValue2(slot, src) {
-  slot.sourceWindow.append(src);
-  if (slot.sourceWindow.length < slot.length)
-    return Number.NaN;
-  return weightedFromWindow(slot);
-}
-function tickValue2(slot, src) {
-  if (slot.sourceWindow.length < slot.length)
-    return Number.NaN;
-  if (!Number.isFinite(src))
-    return Number.NaN;
-  return weightedFromWindow(slot, src);
-}
-function alma(slotId, source, length, opts) {
-  const ctx = getCtx6();
-  let slot = ctx.stream.taSlots.get(slotId);
-  if (slot === void 0) {
-    slot = initSlot4(length, opts?.offset ?? DEFAULT_OFFSET, opts?.sigma ?? DEFAULT_SIGMA, ctx.stream.ohlcv.close.capacity);
-    ctx.stream.taSlots.set(slotId, slot);
-  }
-  const src = readSourceValue(source);
-  if (ctx.isTick) {
-    slot.outBuffer.replaceHead(tickValue2(slot, src));
-  } else {
-    slot.outBuffer.append(closeValue2(slot, src));
-  }
-  return viewForOffset2(slot, opts?.barShift ?? 0);
-}
-
-// ../runtime/dist/ta/lib/volume-profile/bucketEdges.js
-function buildBucketEdges(priceMin, priceMax, rowsLayout, rowSize, tickSize) {
-  if (!Number.isFinite(priceMin) || !Number.isFinite(priceMax) || rowSize <= 0) {
-    return new Float64Array([priceMin, priceMin]);
-  }
-  if (priceMax <= priceMin)
-    return new Float64Array([priceMin, priceMin]);
-  if (rowsLayout === "ticksPerRow") {
-    const bucketWidth = rowSize * tickSize;
-    if (bucketWidth <= 0)
-      return new Float64Array([priceMin, priceMin]);
-    const startEdge = Math.floor(priceMin / bucketWidth) * bucketWidth;
-    const endEdge = Math.ceil(priceMax / bucketWidth) * bucketWidth;
-    const count2 = Math.max(1, Math.round((endEdge - startEdge) / bucketWidth));
-    const edges2 = new Float64Array(count2 + 1);
-    for (let i = 0; i <= count2; i += 1)
-      edges2[i] = startEdge + i * bucketWidth;
-    return edges2;
-  }
-  const count = Math.max(1, Math.floor(rowSize));
-  const width = (priceMax - priceMin) / count;
-  const edges = new Float64Array(count + 1);
-  for (let i = 0; i <= count; i += 1)
-    edges[i] = priceMin + i * width;
-  return edges;
-}
-
-// ../runtime/dist/ta/lib/volume-profile/bucketizeVolume.js
-function bucketizeVolumeDetailed(bars, bucketEdges, volumeSplit) {
-  const bucketCount = bucketEdges.length - 1;
-  if (bucketCount <= 0)
-    return { buckets: [], pocIdx: -1, rows: [], totalVolume: 0 };
-  const upPerBucket = new Float64Array(bucketCount);
-  const downPerBucket = new Float64Array(bucketCount);
-  for (const bar of bars) {
-    const vol2 = Number.isFinite(bar.volume) ? bar.volume : 0;
-    if (vol2 <= 0)
-      continue;
-    const low = bar.low;
-    const high = bar.high;
-    if (!Number.isFinite(low) || !Number.isFinite(high))
-      continue;
-    if (!Number.isFinite(bar.open) || !Number.isFinite(bar.close))
-      continue;
-    if (high <= low)
-      continue;
-    const span = high - low;
-    const isUp = bar.close >= bar.open;
-    for (let b = 0; b < bucketCount; b += 1) {
-      const edgeLow = bucketEdges[b];
-      const edgeHigh = bucketEdges[b + 1];
-      if (edgeHigh <= low)
-        continue;
-      if (edgeLow >= high)
-        break;
-      const overlap = Math.min(edgeHigh, high) - Math.max(edgeLow, low);
-      if (overlap <= 0)
-        continue;
-      const share = vol2 * overlap / span;
-      if (isUp)
-        upPerBucket[b] += share;
-      else
-        downPerBucket[b] += share;
-    }
-  }
-  const rows = new Array(bucketCount);
-  const buckets = new Array(bucketCount);
-  let totalVolume = 0;
-  let pocIdx = -1;
-  let pocVolume = -1;
-  for (let b = 0; b < bucketCount; b += 1) {
-    const rawUp = upPerBucket[b];
-    const rawDown = downPerBucket[b];
-    const split = splitVolume(rawUp, rawDown, volumeSplit);
-    const low = bucketEdges[b];
-    const high = bucketEdges[b + 1];
-    const mid = (low + high) / 2;
-    rows[b] = {
-      downVolume: split.downVolume,
-      high,
-      low,
-      mid,
-      upVolume: split.upVolume,
-      volume: split.volume
-    };
-    buckets[b] = { price: mid, volume: split.volume };
-    totalVolume += split.volume;
-    if (split.volume > pocVolume) {
-      pocVolume = split.volume;
-      pocIdx = b;
-    }
-  }
-  return { buckets, pocIdx, rows, totalVolume };
-}
-function splitVolume(rawUp, rawDown, volumeSplit) {
-  switch (volumeSplit) {
-    case "total": {
-      const volume = rawUp + rawDown;
-      return { downVolume: 0, upVolume: volume, volume };
-    }
-    case "delta": {
-      const upVolume = Math.max(0, rawUp - rawDown);
-      const downVolume = Math.max(0, rawDown - rawUp);
-      return { downVolume, upVolume, volume: upVolume + downVolume };
-    }
-    case "upDown":
-      return { downVolume: rawDown, upVolume: rawUp, volume: rawUp + rawDown };
-  }
-}
-
-// ../runtime/dist/ta/lib/volume-profile/types.js
-var DEFAULT_TICK_SIZE = 0.01;
-
-// ../runtime/dist/ta/lib/volume-profile/valueArea.js
-function computeValueArea(rows, valueAreaPct = 70, pocIdx = findPocIndex(rows)) {
-  if (rows.length === 0 || pocIdx < 0 || pocIdx >= rows.length) {
-    return {
-      cumulativeVolume: 0,
-      poc: Number.NaN,
-      pocIdx,
-      vahIdx: pocIdx,
-      valHigh: Number.NaN,
-      valIdx: pocIdx,
-      valLow: Number.NaN
-    };
-  }
-  const totalVolume = rows.reduce((sum2, row) => sum2 + row.volume, 0);
-  const targetPct = Math.max(0, Math.min(100, valueAreaPct));
-  const target = totalVolume * (targetPct / 100);
-  let lowIdx = pocIdx;
-  let highIdx = pocIdx;
-  let cumulative = rows[pocIdx].volume;
-  while (cumulative < target && (lowIdx > 0 || highIdx + 1 < rows.length)) {
-    const aboveAvailable = highIdx + 1 < rows.length;
-    const belowAvailable = lowIdx - 1 >= 0;
-    let aboveSum = 0;
-    if (aboveAvailable) {
-      aboveSum = rows[highIdx + 1].volume;
-      if (highIdx + 2 < rows.length)
-        aboveSum += rows[highIdx + 2].volume;
-    }
-    let belowSum = 0;
-    if (belowAvailable) {
-      belowSum = rows[lowIdx - 1].volume;
-      if (lowIdx - 2 >= 0)
-        belowSum += rows[lowIdx - 2].volume;
-    }
-    if (aboveAvailable && (!belowAvailable || aboveSum >= belowSum)) {
-      const takeTwo = highIdx + 2 < rows.length;
-      cumulative += rows[highIdx + 1].volume;
-      highIdx += 1;
-      if (takeTwo && cumulative < target) {
-        cumulative += rows[highIdx + 1].volume;
-        highIdx += 1;
-      }
-    } else {
-      const takeTwo = lowIdx - 2 >= 0;
-      cumulative += rows[lowIdx - 1].volume;
-      lowIdx -= 1;
-      if (takeTwo && cumulative < target) {
-        cumulative += rows[lowIdx - 1].volume;
-        lowIdx -= 1;
-      }
-    }
-  }
-  return {
-    cumulativeVolume: cumulative,
-    poc: rows[pocIdx].mid,
-    pocIdx,
-    vahIdx: highIdx,
-    valHigh: rows[highIdx].high,
-    valIdx: lowIdx,
-    valLow: rows[lowIdx].low
-  };
-}
-function findPocIndex(rows) {
-  let pocIdx = -1;
-  let pocVolume = -1;
-  for (let i = 0; i < rows.length; i += 1) {
-    if (rows[i].volume > pocVolume) {
-      pocIdx = i;
-      pocVolume = rows[i].volume;
-    }
-  }
-  return pocIdx;
-}
-
-// ../runtime/dist/ta/lib/volume-profile/developingSeries.js
-var WARMUP_BARS = 30;
-function computeDevelopingSeries(args) {
-  const { laneBars, finerBars, windowFromIdx, windowToIdx, config } = args;
-  const laneCount = laneBars.length;
-  const developingPoc = new Float64Array(laneCount);
-  const developingVahHigh = new Float64Array(laneCount);
-  const developingVahLow = new Float64Array(laneCount);
-  developingPoc.fill(Number.NaN);
-  developingVahHigh.fill(Number.NaN);
-  developingVahLow.fill(Number.NaN);
-  if (laneCount === 0)
-    return { developingPoc, developingVahHigh, developingVahLow };
-  const fromIdx = Math.max(0, Math.min(laneCount - 1, windowFromIdx));
-  const toIdx = Math.max(fromIdx, Math.min(laneCount - 1, windowToIdx));
-  const source = finerBars.length > 0 ? finerBars : laneBars;
-  const sourceStart = lowerBoundTime(source, laneBars[fromIdx].time);
-  let sourceEnd = sourceStart;
-  for (let i = fromIdx; i <= toIdx; i += 1) {
-    while (sourceEnd < source.length && source[sourceEnd].time <= laneBars[i].time)
-      sourceEnd += 1;
-    const slice = source.slice(sourceStart, sourceEnd);
-    if (slice.length <= WARMUP_BARS)
-      continue;
-    const { priceMax, priceMin } = derivePriceRange(slice);
-    const edges = buildBucketEdges(priceMin, priceMax, config.rowsLayout ?? "numberOfRows", config.rowSize, config.tickSize ?? DEFAULT_TICK_SIZE);
-    const bucketized = bucketizeVolumeDetailed(slice, edges, config.volumeSplit ?? "upDown");
-    if (bucketized.totalVolume <= 0)
-      continue;
-    const valueArea = computeValueArea(bucketized.rows, config.valueAreaPct, bucketized.pocIdx);
-    developingPoc[i] = valueArea.poc;
-    developingVahHigh[i] = valueArea.valHigh;
-    developingVahLow[i] = valueArea.valLow;
-  }
-  return { developingPoc, developingVahHigh, developingVahLow };
-}
-function lowerBoundTime(bars, target) {
-  let lo = 0;
-  let hi = bars.length;
-  while (lo < hi) {
-    const mid = lo + hi >>> 1;
-    if (bars[mid].time < target)
-      lo = mid + 1;
-    else
-      hi = mid;
-  }
-  return lo;
-}
-function derivePriceRange(bars) {
-  let priceMin = Number.POSITIVE_INFINITY;
-  let priceMax = Number.NEGATIVE_INFINITY;
-  for (const bar of bars) {
-    if (!Number.isFinite(bar.low) || !Number.isFinite(bar.high))
-      continue;
-    if (bar.low < priceMin)
-      priceMin = bar.low;
-    if (bar.high > priceMax)
-      priceMax = bar.high;
-  }
-  if (priceMin === Number.POSITIVE_INFINITY)
-    return { priceMax: 0, priceMin: 0 };
-  return { priceMax, priceMin };
-}
-
-// ../runtime/dist/ta/lib/volume-profile/tooHeavy.js
-var VOLUME_PROFILE_HEAVY_THRESHOLD = 5e4;
-var VOLUME_PROFILE_MAX_BUCKETS = 2e3;
-function assessVolumeProfileCost(args) {
-  if (args.finerCandleCount > VOLUME_PROFILE_HEAVY_THRESHOLD) {
-    return { heavy: true, reason: "too-many-finer-bars", recommendedRowSize: null };
-  }
-  const maxBuckets = args.maxBuckets ?? VOLUME_PROFILE_MAX_BUCKETS;
-  const estimate = estimateBucketCount(args);
-  if (estimate.kind === "estimated" && estimate.bucketCount > maxBuckets) {
-    return {
-      heavy: true,
-      reason: "too-many-buckets",
-      recommendedRowSize: args.rowsLayout === "ticksPerRow" ? Math.ceil((estimate.priceMax - estimate.priceMin) / (maxBuckets * estimate.tickSize)) : Math.max(1, maxBuckets)
-    };
-  }
-  return { heavy: false, reason: null, recommendedRowSize: null };
-}
-function estimateBucketCount(args) {
-  const { priceMax, priceMin, rowSize } = args;
-  if (rowSize === void 0 || priceMin === void 0 || priceMax === void 0 || !Number.isFinite(priceMin) || !Number.isFinite(priceMax) || rowSize <= 0 || priceMax <= priceMin) {
-    return { bucketCount: 0, kind: "invalid" };
-  }
-  const tickSize = args.tickSize ?? 0.01;
-  if (args.rowsLayout === "ticksPerRow") {
-    const width = rowSize * tickSize;
-    return width > 0 ? {
-      bucketCount: Math.ceil((priceMax - priceMin) / width),
-      kind: "estimated",
-      priceMax,
-      priceMin,
-      rowSize,
-      tickSize
-    } : { bucketCount: 0, kind: "invalid" };
-  }
-  return {
-    bucketCount: Math.floor(rowSize),
-    kind: "estimated",
-    priceMax,
-    priceMin,
-    rowSize,
-    tickSize
-  };
-}
-
-// ../runtime/dist/ta/lib/volume-profile/volumeProfileShared.js
-function computeProfile(args) {
-  const { laneBars, config } = args;
-  const finerBars = args.finerBars ?? [];
-  if (laneBars.length === 0)
-    return emptyProfile(false, null, null);
-  const fromIdx = Math.max(0, Math.min(laneBars.length - 1, args.windowFromIdx));
-  const toIdx = Math.max(fromIdx, Math.min(laneBars.length - 1, args.windowToIdx));
-  const laneSlice = laneBars.slice(fromIdx, toIdx + 1);
-  const finerSlice = sliceBarsByTime(finerBars, laneSlice[0].time, laneSlice[laneSlice.length - 1].time);
-  const bucketSource = finerSlice.length > 0 ? finerSlice : laneSlice;
-  const range = derivePriceRange(bucketSource);
-  const costStatus = assessVolumeProfileCost({
-    finerCandleCount: finerSlice.length,
-    priceMax: range.priceMax,
-    priceMin: range.priceMin,
-    rowSize: config.rowSize,
-    rowsLayout: config.rowsLayout ?? "numberOfRows",
-    tickSize: config.tickSize ?? DEFAULT_TICK_SIZE
-  });
-  if (costStatus.heavy)
-    return emptyProfile(costStatus.heavy, costStatus.reason, costStatus.recommendedRowSize);
-  if (range.priceMax <= range.priceMin)
-    return emptyProfile(false, null, null);
-  const edges = buildBucketEdges(range.priceMin, range.priceMax, config.rowsLayout ?? "numberOfRows", config.rowSize, config.tickSize ?? DEFAULT_TICK_SIZE);
-  const bucketized = bucketizeVolumeDetailed(bucketSource, edges, config.volumeSplit ?? "upDown");
-  if (bucketized.totalVolume <= 0)
-    return emptyProfile(false, null, null);
-  const valueArea = computeValueArea(bucketized.rows, config.valueAreaPct, bucketized.pocIdx);
-  const valueAreaMask = new Float64Array(bucketized.rows.length);
-  const lo = Math.min(valueArea.vahIdx, valueArea.valIdx);
-  const hi = Math.max(valueArea.vahIdx, valueArea.valIdx);
-  for (let i = 0; i < valueAreaMask.length; i += 1)
-    valueAreaMask[i] = i >= lo && i <= hi ? 1 : 0;
-  const base = {
-    buckets: bucketized.buckets,
-    costStatus,
-    poc: valueArea.poc,
-    rows: bucketized.rows,
-    valHigh: valueArea.valHigh,
-    valLow: valueArea.valLow,
-    valueAreaMask
-  };
-  if (args.computeDeveloping === true) {
-    return {
-      ...base,
-      developing: computeDevelopingSeries({
-        config,
-        finerBars,
-        laneBars,
-        windowFromIdx: fromIdx,
-        windowToIdx: toIdx
-      })
-    };
-  }
-  return base;
-}
-function emptyProfile(heavy, reason, recommendedRowSize) {
-  return {
-    buckets: [],
-    costStatus: { heavy, reason, recommendedRowSize },
-    poc: Number.NaN,
-    rows: [],
-    valHigh: Number.NaN,
-    valLow: Number.NaN,
-    valueAreaMask: new Float64Array(0)
-  };
-}
-function sliceBarsByTime(bars, timeFromMs, timeToMs) {
-  if (bars.length === 0)
-    return bars;
-  const start = lowerBoundTime2(bars, timeFromMs);
-  const end = upperBoundTime(bars, timeToMs);
-  if (start >= end)
-    return [];
-  return bars.slice(start, end);
-}
-function lowerBoundTime2(bars, target) {
-  let lo = 0;
-  let hi = bars.length;
-  while (lo < hi) {
-    const mid = lo + hi >>> 1;
-    if (bars[mid].time < target)
-      lo = mid + 1;
-    else
-      hi = mid;
-  }
-  return lo;
-}
-function upperBoundTime(bars, target) {
-  let lo = 0;
-  let hi = bars.length;
-  while (lo < hi) {
-    const mid = lo + hi >>> 1;
-    if (bars[mid].time <= target)
-      lo = mid + 1;
-    else
-      hi = mid;
-  }
-  return lo;
-}
-
 // ../runtime/dist/emit/hash.js
 var FNV_OFFSET_BASIS_32 = 2166136261;
 var FNV_PRIME_32 = 16777619;
@@ -7926,7 +6215,7 @@ function splitZ(state2) {
   const { z, ...rest } = style;
   return { state: { ...state2, style: rest }, z };
 }
-function emit2(ctx, handleId, kind, op, state2, z) {
+function emit(ctx, handleId, kind, op, state2, z) {
   pushDrawing(ctx, {
     kind: "drawing",
     handleId,
@@ -7967,7 +6256,7 @@ function createDrawingHandle(slotId, subId, kind, initialState) {
     slot = existing;
     op = "update";
   }
-  emit2(ctx, handleId, kind, op, slot.state, slot.z);
+  emit(ctx, handleId, kind, op, slot.state, slot.z);
   return {
     id: handleId,
     update(patch) {
@@ -7981,7 +6270,7 @@ function createDrawingHandle(slotId, subId, kind, initialState) {
       s.state = split.state;
       if (split.z !== 0)
         s.z = split.z;
-      emit2(liveCtx, handleId, kind, "update", s.state, s.z);
+      emit(liveCtx, handleId, kind, "update", s.state, s.z);
     },
     remove() {
       const liveCtx = ACTIVE_RUNTIME_CONTEXT.current;
@@ -7991,7 +6280,7 @@ function createDrawingHandle(slotId, subId, kind, initialState) {
       if (s === void 0 || s.removed)
         return;
       s.removed = true;
-      emit2(liveCtx, handleId, kind, "remove", s.state, s.z);
+      emit(liveCtx, handleId, kind, "remove", s.state, s.z);
     }
   };
 }
@@ -9371,7 +7660,7 @@ function orderImpl(ctx, slotId, action, opts) {
     return;
   ctx.pendingOrders.push({ emission, marker: opts.marker !== false });
 }
-function emit3(member, arg1, arg2) {
+function emit2(member, arg1, arg2) {
   if (typeof arg1 !== "string") {
     throw new Error(outsideCtxMessage(member));
   }
@@ -9381,13 +7670,13 @@ function emit3(member, arg1, arg2) {
   orderImpl(ctx, arg1, member, arg2 ?? {});
 }
 function buy(arg1, arg2) {
-  emit3("buy", arg1, arg2);
+  emit2("buy", arg1, arg2);
 }
 function sell(arg1, arg2) {
-  emit3("sell", arg1, arg2);
+  emit2("sell", arg1, arg2);
 }
 function close(arg1, arg2) {
-  emit3("close", arg1, arg2);
+  emit2("close", arg1, arg2);
 }
 function position() {
   const ctx = ACTIVE_RUNTIME_CONTEXT.current;
@@ -9542,6 +7831,1826 @@ function plotbar2(arg1, arg2, arg3, arg4, arg5, arg6) {
   if (!ctx)
     throw new Error(BAR_OUTSIDE_CTX_MESSAGE);
   plotbarImpl(ctx, arg1, arg2, arg3, arg4, arg5, arg6 ?? {});
+}
+
+// ../runtime/dist/structures/options.js
+var SupportResistanceError = class extends Error {
+  constructor(code) {
+    super(code);
+    __publicField(this, "code");
+    this.code = code;
+    this.name = "SupportResistanceError";
+  }
+};
+function isPlainRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+var SETTING_KEYS = [
+  "lookback",
+  "leftBars",
+  "rightBars",
+  "atrLength",
+  "minTouches",
+  "touchSpacing",
+  "minSpan",
+  "maxZones",
+  "correctionBars",
+  "minWidthAtr",
+  "breakBufferAtr"
+];
+function sameSupportResistanceOptions(first, second) {
+  if (SETTING_KEYS.some((key) => first[key] !== second[key]))
+    return false;
+  if (first.mode === "atr")
+    return second.mode === "atr" && first.toleranceAtr === second.toleranceAtr;
+  return second.mode === "percent" && first.tolerancePercent === second.tolerancePercent;
+}
+function numberIn(value, min, max, integer) {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value));
+}
+function normalizeSupportResistanceOptions(input2) {
+  return readOptions(input2 === void 0 ? {} : input2);
+}
+function readOptions(input2) {
+  if (!isPlainRecord(input2))
+    throw new SupportResistanceError("invalid-options");
+  const bag = input2;
+  const defaults = SUPPORT_RESISTANCE_DEFAULTS;
+  const integer = (key, bounds) => {
+    const value = bag[key] === void 0 ? defaults[key] : bag[key];
+    if (!numberIn(value, bounds[0], bounds[1], true))
+      throw new SupportResistanceError("invalid-options");
+    return value;
+  };
+  const scalar = (key, fallback2, min, max) => {
+    const value = bag[key] === void 0 ? fallback2 : bag[key];
+    if (!numberIn(value, min, max, false))
+      throw new SupportResistanceError("invalid-options");
+    return value;
+  };
+  const common = {
+    lookback: integer("lookback", SUPPORT_RESISTANCE_LIMITS.lookback),
+    leftBars: integer("leftBars", SUPPORT_RESISTANCE_LIMITS.pivot),
+    rightBars: integer("rightBars", SUPPORT_RESISTANCE_LIMITS.pivot),
+    atrLength: integer("atrLength", SUPPORT_RESISTANCE_LIMITS.atrLength),
+    minTouches: integer("minTouches", SUPPORT_RESISTANCE_LIMITS.minTouches),
+    touchSpacing: integer("touchSpacing", SUPPORT_RESISTANCE_LIMITS.touchSpacing),
+    minSpan: integer("minSpan", SUPPORT_RESISTANCE_LIMITS.minSpan),
+    maxZones: integer("maxZones", SUPPORT_RESISTANCE_LIMITS.maxZones),
+    correctionBars: integer("correctionBars", SUPPORT_RESISTANCE_LIMITS.correctionBars),
+    minWidthAtr: scalar("minWidthAtr", defaults.minWidthAtr, ...SUPPORT_RESISTANCE_LIMITS.minWidthAtr),
+    breakBufferAtr: scalar("breakBufferAtr", defaults.breakBufferAtr, ...SUPPORT_RESISTANCE_LIMITS.breakBufferAtr)
+  };
+  if (common.leftBars + common.rightBars + 1 > common.lookback || common.atrLength > common.lookback || common.minSpan + common.rightBars >= common.lookback || (common.minTouches - 1) * common.touchSpacing + common.rightBars >= common.lookback)
+    throw new SupportResistanceError("invalid-options");
+  const mode = bag.mode === void 0 ? "atr" : bag.mode;
+  const allowed = /* @__PURE__ */ new Set([
+    ...Object.keys(common),
+    "mode",
+    mode === "atr" ? "toleranceAtr" : "tolerancePercent"
+  ]);
+  if (Object.keys(bag).some((key) => !allowed.has(key)))
+    throw new SupportResistanceError("invalid-options");
+  if (mode === "atr")
+    return Object.freeze({
+      ...common,
+      mode,
+      toleranceAtr: scalar("toleranceAtr", defaults.toleranceAtr, ...SUPPORT_RESISTANCE_LIMITS.toleranceAtr)
+    });
+  if (mode === "percent")
+    return Object.freeze({
+      ...common,
+      mode,
+      tolerancePercent: scalar("tolerancePercent", SUPPORT_RESISTANCE_DEFAULT_TOLERANCE_PERCENT, ...SUPPORT_RESISTANCE_LIMITS.tolerancePercent)
+    });
+  throw new SupportResistanceError("invalid-options");
+}
+
+// ../runtime/dist/ta/lib/causal-kernels.js
+function confirmedPivot(at, left, right, side) {
+  const center = at(right);
+  if (!Number.isFinite(center))
+    return Number.NaN;
+  for (let age = 0; age <= left + right; age += 1) {
+    if (age === right)
+      continue;
+    const value = at(age);
+    if (!Number.isFinite(value))
+      return Number.NaN;
+    if (disqualifiesPivot(value, center, side, age > right))
+      return Number.NaN;
+  }
+  return center;
+}
+function disqualifiesPivot(value, center, side, strict) {
+  if (side === "high") {
+    if (strict)
+      return value >= center;
+    return value > center;
+  }
+  if (strict)
+    return value <= center;
+  return value < center;
+}
+function scalarTrueRange(high, low, previous) {
+  return Number.isFinite(previous) ? Math.max(high - low, Math.abs(high - previous), Math.abs(low - previous)) : high - low;
+}
+function wilderSeed(sumBefore, sample, length) {
+  return (sumBefore + sample) / length;
+}
+
+// ../runtime/dist/ta/lib/wilderSmoothing.js
+function wilderStep(prev, sample, length) {
+  return (prev * (length - 1) + sample) / length;
+}
+
+// ../runtime/dist/structures/transition.js
+function emptyState() {
+  return {
+    index: -1,
+    startTime: null,
+    generation: 0,
+    candidateSerial: 0,
+    atr: null,
+    seedSum: 0,
+    bars: [],
+    candidates: [],
+    active: [],
+    events: []
+  };
+}
+function sameBar(first, second) {
+  return first.time === second.time && first.open === second.open && first.high === second.high && first.low === second.low && first.close === second.close;
+}
+function strengthOf(count, first, last, lookback) {
+  return count + Math.min((last.index - first.index) / lookback, 1);
+}
+function centerOf(evidence) {
+  return evidence.reduce((sum2, touch) => sum2 + touch.price / evidence.length, 0);
+}
+function candidateFor(candidates, price2, side, options) {
+  return candidates.filter((candidate) => {
+    if (candidate.side !== side)
+      return false;
+    const center = centerOf(candidate.evidence);
+    const tolerance = options.mode === "atr" ? candidate.seedAtr * options.toleranceAtr : Math.abs(center) * options.tolerancePercent / 100;
+    return Math.abs(price2 - center) <= tolerance;
+  }).sort((first, second) => Math.abs(price2 - centerOf(first.evidence)) - Math.abs(price2 - centerOf(second.evidence)) || first.serial - second.serial)[0];
+}
+function addTouch(zone, touch, options) {
+  if (touch.index - zone.lastTouch.index < options.touchSpacing)
+    return zone;
+  const touchCount = zone.touchCount + 1;
+  return {
+    ...zone,
+    lastTouch: touch,
+    touchCount,
+    evidence: [...zone.evidence, touch].slice(-SUPPORT_RESISTANCE_LIMITS.evidence),
+    strength: strengthOf(touchCount, zone.firstTouch, touch, options.lookback)
+  };
+}
+function stepAtr(state2, range, count, options) {
+  let atr2;
+  if (count < options.atrLength)
+    atr2 = null;
+  else if (count === options.atrLength)
+    atr2 = wilderSeed(state2.seedSum, range, options.atrLength);
+  else
+    atr2 = wilderStep(state2.atr ?? 0, range, options.atrLength);
+  const seedSum = count <= options.atrLength ? state2.seedSum + range : state2.seedSum;
+  return { atr: atr2, seedSum };
+}
+function retireBreaksAndExpiry(state2, bar, index, options) {
+  const events = [];
+  const active = [];
+  for (const zone of state2.active) {
+    const buffer = zone.formationAtr * options.breakBufferAtr;
+    let broken;
+    if (zone.side === "support")
+      broken = bar.close < zone.lower - buffer;
+    else
+      broken = bar.close > zone.upper + buffer;
+    if (broken)
+      events.push({ kind: "break", time: bar.time, index, close: bar.close, zone });
+    else if (index - zone.lastTouch.index <= options.lookback)
+      active.push(zone);
+  }
+  const candidates = state2.candidates.map((candidate) => ({
+    ...candidate,
+    evidence: candidate.evidence.filter((touch) => index - touch.index < options.lookback)
+  })).filter((candidate) => candidate.evidence.length > 0);
+  return { active, candidates, events };
+}
+function applyPivotTouches(working, barAt, index, options) {
+  const anchor = barAt(options.rightBars);
+  if (anchor === void 0)
+    throw new Error("support-resistance-pivot-history-missing");
+  const pending = [];
+  for (const pivotSide of ["high", "low"]) {
+    const price2 = confirmedPivot((age) => barAt(age)?.[pivotSide] ?? Number.NaN, options.leftBars, options.rightBars, pivotSide);
+    if (!Number.isFinite(price2))
+      continue;
+    const side = pivotSide === "low" ? "support" : "resistance";
+    const touch = { index: index - options.rightBars, time: anchor.time, price: price2 };
+    const touched = working.active.find((zone) => price2 >= zone.lower && price2 <= zone.upper);
+    if (touched !== void 0) {
+      working.active = working.active.map((zone) => zone === touched ? addTouch(zone, touch, options) : zone);
+      continue;
+    }
+    pending.push({ side, touch });
+  }
+  return pending;
+}
+function sideAtConfirmation(close2, center, provenance) {
+  if (close2 > center)
+    return "support";
+  if (close2 < center)
+    return "resistance";
+  return provenance;
+}
+function evictActiveOverflow(active) {
+  if (active.length <= SUPPORT_RESISTANCE_LIMITS.activeZones)
+    return active;
+  const victim = [...active].sort((firstZone, secondZone) => firstZone.strength - secondZone.strength || firstZone.lastTouch.index - secondZone.lastTouch.index || firstZone.generation - secondZone.generation)[0];
+  return active.filter((entry) => entry !== victim);
+}
+function evictCandidateOverflow(candidates) {
+  if (candidates.length <= SUPPORT_RESISTANCE_LIMITS.candidates)
+    return candidates;
+  candidates.sort((firstCandidate, secondCandidate) => secondCandidate.evidence[secondCandidate.evidence.length - 1].index - firstCandidate.evidence[firstCandidate.evidence.length - 1].index || secondCandidate.serial - firstCandidate.serial);
+  return candidates.slice(0, SUPPORT_RESISTANCE_LIMITS.candidates);
+}
+function acceptCandidate(working, { side, touch }, bar, index, atr2, startTime, options) {
+  const price2 = touch.price;
+  let candidate = candidateFor(working.candidates, price2, side, options);
+  if (candidate === void 0) {
+    working.candidateSerial += 1;
+    candidate = { serial: working.candidateSerial, side, seedAtr: atr2, evidence: [] };
+    working.candidates.push(candidate);
+  }
+  const last = candidate.evidence.at(-1);
+  if (last !== void 0 && touch.index - last.index < options.touchSpacing)
+    return;
+  const updated = {
+    ...candidate,
+    evidence: [...candidate.evidence, touch].slice(-SUPPORT_RESISTANCE_LIMITS.evidence)
+  };
+  working.candidates = working.candidates.map((entry) => entry.serial === updated.serial ? updated : entry);
+  const first = updated.evidence[0];
+  if (updated.evidence.length < options.minTouches || touch.index - first.index < options.minSpan)
+    return;
+  const center = centerOf(updated.evidence);
+  const minimum = Math.min(...updated.evidence.map((entry) => entry.price));
+  const maximum = Math.max(...updated.evidence.map((entry) => entry.price));
+  const minimumWidth = options.minWidthAtr * atr2;
+  const padding = Math.max(0, minimumWidth - (maximum - minimum)) / 2;
+  const lower = Math.max(Number.MIN_VALUE, minimum / 2, minimum - padding);
+  const upper = Math.max(maximum + padding, lower + minimumWidth);
+  working.candidates = working.candidates.filter((entry) => entry.serial !== updated.serial);
+  if (working.active.some((zone) => lower <= zone.upper && upper >= zone.lower))
+    return;
+  working.generation += 1;
+  const generation = working.generation;
+  working.active.push({
+    id: `sr:${startTime}:${generation}`,
+    generation,
+    lower,
+    upper,
+    side: sideAtConfirmation(bar.close, center, side),
+    confirmedAt: bar.time,
+    confirmedIndex: index,
+    formationAtr: atr2,
+    firstTouch: first,
+    lastTouch: touch,
+    touchCount: updated.evidence.length,
+    evidence: updated.evidence,
+    strength: strengthOf(updated.evidence.length, first, touch, options.lookback)
+  });
+  working.active = evictActiveOverflow(working.active);
+}
+function advance(state2, bar, options, ownedBars) {
+  const index = state2.index + 1;
+  const previous = ownedBars === void 0 ? state2.bars.at(-1) : ownedBars.at(0);
+  const range = scalarTrueRange(bar.high, bar.low, previous?.close ?? Number.NaN);
+  const { atr: atr2, seedSum } = stepAtr(state2, range, index + 1, options);
+  let bars = state2.bars;
+  if (ownedBars === void 0) {
+    const nextBars = state2.bars.slice(state2.bars.length >= options.lookback ? 1 : 0);
+    nextBars.push(bar);
+    bars = nextBars;
+  } else {
+    ownedBars.append(bar);
+  }
+  const retainedLength = ownedBars?.length ?? bars.length;
+  const barAt = (age) => ownedBars === void 0 ? bars[bars.length - 1 - age] : ownedBars.at(age);
+  const startTime = state2.startTime ?? bar.time;
+  const retired = retireBreaksAndExpiry(state2, bar, index, options);
+  const working = {
+    active: retired.active,
+    candidates: retired.candidates,
+    generation: state2.generation,
+    candidateSerial: state2.candidateSerial
+  };
+  if (retainedLength >= options.leftBars + options.rightBars + 1) {
+    const pending = applyPivotTouches(working, barAt, index, options);
+    if (atr2 !== null && atr2 > 0)
+      for (const entry of pending)
+        acceptCandidate(working, entry, bar, index, atr2, startTime, options);
+  }
+  return {
+    index,
+    startTime,
+    generation: working.generation,
+    candidateSerial: working.candidateSerial,
+    atr: atr2,
+    seedSum,
+    bars,
+    candidates: evictCandidateOverflow(working.candidates),
+    active: working.active,
+    events: retired.events
+  };
+}
+function distance(zone, close2) {
+  if (close2 < zone.lower)
+    return zone.lower - close2;
+  if (close2 > zone.upper)
+    return close2 - zone.upper;
+  return 0;
+}
+function statusOf(state2, options) {
+  if (state2.index + 1 < options.lookback)
+    return "insufficient-history";
+  if (state2.atr === null || state2.atr <= 0)
+    return "zero-atr";
+  return "ready";
+}
+function frameOf(state2, options, last = state2.bars.at(-1)) {
+  const zones = [...state2.active].sort((first, second) => distance(first, last?.close ?? 0) - distance(second, last?.close ?? 0) || second.strength - first.strength || first.lower - second.lower || first.generation - second.generation).slice(0, options.maxZones);
+  return {
+    status: statusOf(state2, options),
+    time: last?.time ?? null,
+    index: state2.index,
+    atr: state2.atr,
+    zones,
+    support: zones.filter((zone) => zone.side === "support"),
+    resistance: zones.filter((zone) => zone.side === "resistance"),
+    events: state2.events
+  };
+}
+
+// ../runtime/dist/structures/snapshot.js
+function freezePublic(value) {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    for (const child of Object.values(value))
+      freezePublic(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+function malformed() {
+  throw new SupportResistanceError("snapshot-malformed");
+}
+function object(value) {
+  return isPlainRecord(value) ? value : malformed();
+}
+function number(value, min, max, integer = false) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max || integer && !Number.isSafeInteger(value))
+    return malformed();
+  return value;
+}
+function array2(value, max) {
+  if (!Array.isArray(value))
+    return malformed();
+  if (value.length > max)
+    throw new SupportResistanceError("snapshot-oversized");
+  return value;
+}
+var price = (value) => number(value, Number.MIN_VALUE, SUPPORT_RESISTANCE_LIMITS.maxPrice);
+var time2 = (value) => number(value, 0, Number.MAX_SAFE_INTEGER, true);
+var cursor = (value) => number(value, 0, SUPPORT_RESISTANCE_LIMITS.maxBars - 1, true);
+function readBar(value) {
+  const bag = object(value);
+  if (typeof bag.closed !== "boolean")
+    return malformed();
+  const result = {
+    time: time2(bag.time),
+    open: price(bag.open),
+    high: price(bag.high),
+    low: price(bag.low),
+    close: price(bag.close),
+    closed: bag.closed
+  };
+  if (result.high < Math.max(result.open, result.low, result.close) || result.low > Math.min(result.open, result.close))
+    return malformed();
+  return result;
+}
+function touchOf(value) {
+  const bag = object(value);
+  return { index: cursor(bag.index), time: time2(bag.time), price: price(bag.price) };
+}
+function evidenceOf(value, options, index, latestTime) {
+  const evidence = array2(value, SUPPORT_RESISTANCE_LIMITS.evidence).map(touchOf);
+  if (evidence.length === 0)
+    return malformed();
+  for (let position2 = 0; position2 < evidence.length; position2 += 1) {
+    const touch = evidence[position2];
+    const previous = evidence[position2 - 1];
+    if (touch.index > index - options.rightBars || touch.time > latestTime || previous !== void 0 && (touch.index - previous.index < options.touchSpacing || touch.time <= previous.time))
+      return malformed();
+  }
+  return evidence;
+}
+function sideOf(value) {
+  if (value !== "support" && value !== "resistance")
+    return malformed();
+  return value;
+}
+function zoneOf(value, options, stateIndex, latestTime, startTime, generation) {
+  const bag = object(value);
+  const zoneGeneration = number(bag.generation, 1, generation, true);
+  const id = `sr:${startTime}:${zoneGeneration}`;
+  if (bag.id !== id)
+    return malformed();
+  const evidence = evidenceOf(bag.evidence, options, stateIndex, latestTime);
+  const firstTouch = touchOf(bag.firstTouch);
+  const lastTouch = touchOf(bag.lastTouch);
+  const touchCount = number(bag.touchCount, options.minTouches, Math.min(SUPPORT_RESISTANCE_LIMITS.maxBars, stateIndex + 1), true);
+  const confirmedIndex = cursor(bag.confirmedIndex);
+  const confirmedAt = time2(bag.confirmedAt);
+  const lower = price(bag.lower);
+  const upper = number(bag.upper, lower, SUPPORT_RESISTANCE_LIMITS.maxPrice * 100);
+  const formationAtr = number(bag.formationAtr, Number.MIN_VALUE, SUPPORT_RESISTANCE_LIMITS.maxPrice * 2);
+  const strength = number(bag.strength, options.minTouches, SUPPORT_RESISTANCE_LIMITS.maxBars + 1);
+  if (confirmedIndex > stateIndex || confirmedIndex < firstTouch.index + options.rightBars || confirmedAt > latestTime || confirmedAt <= firstTouch.time || firstTouch.index > lastTouch.index || firstTouch.time > lastTouch.time || firstTouch.time < (startTime ?? 0) || lastTouch.index !== evidence.at(-1)?.index || lastTouch.time !== evidence.at(-1)?.time || lastTouch.price !== evidence.at(-1)?.price || firstTouch.index > evidence[0].index || touchCount < evidence.length || strength !== strengthOf(touchCount, firstTouch, lastTouch, options.lookback))
+    return malformed();
+  if (evidence.some((entry) => entry.price < lower || entry.price > upper || entry.time < (startTime ?? 0)) || firstTouch.price < lower || firstTouch.price > upper || touchCount > Math.floor((lastTouch.index - firstTouch.index) / options.touchSpacing) + 1 || evidence.length !== Math.min(touchCount, SUPPORT_RESISTANCE_LIMITS.evidence) || confirmedIndex < firstTouch.index + options.minSpan + options.rightBars)
+    return malformed();
+  if (touchCount <= SUPPORT_RESISTANCE_LIMITS.evidence && (firstTouch.index !== evidence[0].index || firstTouch.time !== evidence[0].time || firstTouch.price !== evidence[0].price))
+    return malformed();
+  return {
+    id,
+    generation: zoneGeneration,
+    lower,
+    upper,
+    side: sideOf(bag.side),
+    confirmedAt,
+    confirmedIndex,
+    formationAtr,
+    firstTouch,
+    lastTouch,
+    touchCount,
+    evidence,
+    strength
+  };
+}
+function stateOf(value, options) {
+  const bag = object(value);
+  const index = number(bag.index, -1, SUPPORT_RESISTANCE_LIMITS.maxBars - 1, true);
+  const startTime = bag.startTime === null ? null : time2(bag.startTime);
+  const generation = number(bag.generation, 0, 2 * (index + 1), true);
+  const candidateSerial = number(bag.candidateSerial, 0, 2 * (index + 1), true);
+  const atr2 = bag.atr === null ? null : number(bag.atr, 0, SUPPORT_RESISTANCE_LIMITS.maxPrice * 2);
+  const seedSum = number(bag.seedSum, 0, SUPPORT_RESISTANCE_LIMITS.maxPrice * 2 * options.atrLength);
+  const bars = array2(bag.bars, options.lookback).map(readBar);
+  if (bars.length !== Math.min(index + 1, options.lookback) || bars.some((bar, position2) => !bar.closed || position2 > 0 && bar.time <= bars[position2 - 1].time) || (index === -1 ? startTime !== null || generation !== 0 || candidateSerial !== 0 || seedSum !== 0 : startTime === null || startTime > bars[0].time) || index + 1 < options.atrLength !== (atr2 === null))
+    return malformed();
+  if (index + 1 <= options.lookback && index >= 0 && startTime !== bars[0].time)
+    return malformed();
+  const latestTime = bars.at(-1)?.time ?? 0;
+  const candidates = array2(bag.candidates, SUPPORT_RESISTANCE_LIMITS.candidates).map((entry) => {
+    const candidate = object(entry);
+    const evidence = evidenceOf(candidate.evidence, options, index, latestTime);
+    if (evidence.some((anchor) => index - anchor.index >= options.lookback))
+      return malformed();
+    return {
+      serial: number(candidate.serial, 1, candidateSerial, true),
+      side: sideOf(candidate.side),
+      seedAtr: number(candidate.seedAtr, Number.MIN_VALUE, SUPPORT_RESISTANCE_LIMITS.maxPrice * 2),
+      evidence
+    };
+  });
+  const active = array2(bag.active, SUPPORT_RESISTANCE_LIMITS.activeZones).map((entry) => zoneOf(entry, options, index, latestTime, startTime, generation));
+  if (new Set(candidates.map((entry) => entry.serial)).size !== candidates.length || new Set(active.map((entry) => entry.id)).size !== active.length || active.some((zone, position2) => index - zone.lastTouch.index > options.lookback || active.slice(position2 + 1).some((other) => zone.lower <= other.upper && zone.upper >= other.lower)))
+    return malformed();
+  const events = array2(bag.events, SUPPORT_RESISTANCE_LIMITS.activeZones).map((entry) => {
+    const event = object(entry);
+    if (event.kind !== "break" || event.index !== index || event.time !== latestTime || event.close !== bars.at(-1)?.close)
+      return malformed();
+    const zone = zoneOf(event.zone, options, index, latestTime, startTime, generation);
+    const buffer = zone.formationAtr * options.breakBufferAtr;
+    const close2 = price(event.close);
+    if (zone.confirmedIndex >= index || (zone.side === "support" ? close2 >= zone.lower - buffer : close2 <= zone.upper + buffer))
+      return malformed();
+    return { kind: "break", index, time: latestTime, close: close2, zone };
+  });
+  if ((/* @__PURE__ */ new Set([...active.map((entry) => entry.id), ...events.map((entry) => entry.zone.id)])).size !== active.length + events.length)
+    return malformed();
+  return {
+    index,
+    startTime,
+    generation,
+    candidateSerial,
+    atr: atr2,
+    seedSum,
+    bars,
+    candidates,
+    active,
+    events
+  };
+}
+function preflight(value) {
+  let remaining = SUPPORT_RESISTANCE_LIMITS.snapshotNodes;
+  const seen = /* @__PURE__ */ new Set();
+  function visit(node, depth) {
+    remaining -= 1;
+    if (remaining < 0 || depth > SUPPORT_RESISTANCE_LIMITS.snapshotDepth)
+      throw new SupportResistanceError("snapshot-oversized");
+    if (typeof node === "string") {
+      if (node.length > SUPPORT_RESISTANCE_LIMITS.snapshotString)
+        throw new SupportResistanceError("snapshot-oversized");
+      return;
+    }
+    if (typeof node === "number") {
+      if (!Number.isFinite(node))
+        malformed();
+      return;
+    }
+    if (node === null || typeof node === "boolean")
+      return;
+    if (typeof node !== "object" || seen.has(node))
+      malformed();
+    seen.add(node);
+    if (Array.isArray(node)) {
+      if (node.length > SUPPORT_RESISTANCE_LIMITS.lookback[1])
+        throw new SupportResistanceError("snapshot-oversized");
+      if (Object.getPrototypeOf(node) !== Array.prototype)
+        malformed();
+      for (const key in node) {
+        const position2 = Number(key);
+        if (!Number.isInteger(position2) || position2 < 0 || position2 >= node.length || String(position2) !== key)
+          malformed();
+      }
+      for (let position2 = 0; position2 < node.length; position2 += 1) {
+        const element = Object.getOwnPropertyDescriptor(node, position2);
+        if (element === void 0 || !("value" in element))
+          malformed();
+        visit(element.value, depth + 1);
+      }
+    } else {
+      const bag = object(node);
+      let keyCount = 0;
+      for (const key in bag) {
+        keyCount += 1;
+        if (keyCount > SUPPORT_RESISTANCE_LIMITS.snapshotObjectKeys || key.length > SUPPORT_RESISTANCE_LIMITS.snapshotString)
+          throw new SupportResistanceError("snapshot-oversized");
+        const descriptor = Object.getOwnPropertyDescriptor(bag, key);
+        if (descriptor === void 0 || !("value" in descriptor))
+          malformed();
+        visit(descriptor.value, depth + 1);
+      }
+    }
+    seen.delete(node);
+  }
+  visit(value, 0);
+}
+function readSnapshot(value, expected) {
+  preflight(value);
+  const bag = object(value);
+  if (bag.version !== 1)
+    throw new SupportResistanceError("snapshot-version");
+  let options;
+  try {
+    options = readOptions(bag.options);
+    const optionBag = object(bag.options);
+    if (Object.keys(optionBag).length !== Object.keys(options).length)
+      throw new SupportResistanceError("snapshot-options");
+  } catch (error) {
+    if (error instanceof SupportResistanceError)
+      throw new SupportResistanceError("snapshot-options");
+    throw error;
+  }
+  if (expected !== void 0 && !sameSupportResistanceOptions(options, expected))
+    throw new SupportResistanceError("snapshot-options");
+  const checkpoint = stateOf(bag.checkpoint, options);
+  const suffix = array2(bag.suffix, options.correctionBars).map(readBar);
+  if (checkpoint.index >= 0 && suffix.length !== options.correctionBars)
+    return malformed();
+  let previousTime = checkpoint.bars.at(-1)?.time ?? -1;
+  for (const bar of suffix) {
+    if (!bar.closed || bar.time <= previousTime)
+      return malformed();
+    previousTime = bar.time;
+  }
+  if (checkpoint.index + suffix.length >= SUPPORT_RESISTANCE_LIMITS.maxBars)
+    return malformed();
+  return { version: 1, options, checkpoint, suffix };
+}
+
+// ../runtime/dist/structures/decisions.js
+var SUPPORT_RESISTANCE_DECISIONS = Object.freeze({
+  pivot: "strict left, non-strict right; high processed before low",
+  assignment: "same side; nearest arithmetic evidence mean within tolerance; oldest serial wins ties",
+  tolerance: "candidate seed ATR times toleranceAtr, or abs(candidate mean) times tolerancePercent / 100",
+  center: "arithmetic mean of retained independent anchors (latest 64, expired anchors removed)",
+  formationAtr: "ATR after the confirming closed bar, not the historical pivot anchor",
+  bounds: "evidence min/max, symmetrically padded to minWidthAtr * confirmation ATR; lower clamped to positive evidence minimum / 2 and upper extended to preserve minimum width",
+  activeTouches: "confirmed high or low anchors inside frozen bounds, spaced by anchor index; all pre-existing zones evaluated before any activation",
+  side: "confirmation close above/below center; at center retain low/support or high/resistance provenance",
+  strength: "independent touch count + min((last anchor index - first anchor index) / lookback, 1)",
+  candidateExpiry: "drop evidence at or older than lookback bars by anchor index (current index - anchor index >= lookback); drop empty candidates",
+  activeExpiry: "current index - last touch anchor index > lookback; break takes precedence",
+  evidence: "latest 64 anchors; active first/last/count survive evidence eviction",
+  capacity: "128 candidates; 32 active; 1..8 selected; selection never erases active state",
+  candidateEviction: "oldest last anchor then oldest serial",
+  activeEviction: "lowest strength then oldest last anchor then oldest generation",
+  terminal: "all breaks on latest committed bar only (at most 32), including unselected zones",
+  order: "pre-existing breaks, expiry, confirmed pivot touches, candidate acceptance, selection",
+  overlap: "inclusive intersection with any active zone rejects activation and consumes candidate; no merge",
+  selection: "distance from close to band, higher strength, lower bound, older generation; side ranks preserve this order",
+  identity: "sr:<cold replay first epoch-ms>:<monotonic generation>; <=1e9 closed bars; restore preserves counters",
+  correction: "checkpoint immediately before suffix; replay entire retained suffix; older time reset-required; cold replay is discontinuous"
+});
+
+// ../runtime/dist/structures/structures.js
+function inputBar(input2) {
+  try {
+    return readBar(input2);
+  } catch (error) {
+    if (error instanceof SupportResistanceError)
+      return null;
+    throw error;
+  }
+}
+function barWindow(bars, capacity) {
+  const window = new RingBuffer(capacity);
+  for (const incoming of bars)
+    window.append(incoming);
+  return window;
+}
+function chronologicalBars(window) {
+  const bars = [];
+  for (let age = window.length - 1; age >= 0; age -= 1) {
+    const retained = window.at(age);
+    if (retained === void 0)
+      throw new Error("support-resistance-history-missing");
+    bars.push(retained);
+  }
+  return bars;
+}
+function engineFrom(snapshot6) {
+  const options = snapshot6.options;
+  const checkpointBars = barWindow(snapshot6.checkpoint.bars, options.lookback);
+  let checkpoint = { ...snapshot6.checkpoint, bars: [] };
+  let suffix = [...snapshot6.suffix];
+  let stateBars = barWindow(snapshot6.checkpoint.bars, options.lookback);
+  let state2 = suffix.reduce((current, bar) => advance(current, bar, options, stateBars), checkpoint);
+  const currentFrame = () => freezePublic(frameOf(state2, options, stateBars.at(0)));
+  return Object.freeze({
+    options,
+    frame: currentFrame,
+    push(input2) {
+      const bar = inputBar(input2);
+      if (bar === null)
+        return { kind: "invalid-input" };
+      if (!bar.closed)
+        return { kind: "forming" };
+      const latest = stateBars.at(0);
+      if (latest !== void 0 && bar.time <= latest.time) {
+        const retained = suffix.find((entry) => entry.time === bar.time) ?? chronologicalBars(checkpointBars).find((entry) => entry.time === bar.time);
+        if (retained !== void 0) {
+          if (sameBar(retained, bar))
+            return { kind: "duplicate", frame: currentFrame() };
+          return {
+            kind: suffix.some((entry) => entry.time === bar.time) ? "correction-required" : "reset-required"
+          };
+        }
+        return { kind: "out-of-order" };
+      }
+      if (state2.index + 1 >= SUPPORT_RESISTANCE_LIMITS.maxBars)
+        return { kind: "history-limit" };
+      state2 = advance(state2, bar, options, stateBars);
+      suffix.push(bar);
+      if (suffix.length > options.correctionBars) {
+        checkpoint = advance(checkpoint, suffix[0], options, checkpointBars);
+        suffix.shift();
+      }
+      return { kind: "committed", frame: currentFrame() };
+    },
+    snapshot() {
+      return freezePublic({
+        version: 1,
+        options,
+        checkpoint: { ...checkpoint, bars: chronologicalBars(checkpointBars) },
+        suffix: [...suffix]
+      });
+    },
+    correct(input2) {
+      const bar = inputBar(input2);
+      if (bar === null)
+        return { kind: "invalid-input" };
+      if (!bar.closed)
+        return { kind: "forming" };
+      const position2 = suffix.findIndex((entry) => entry.time === bar.time);
+      if (position2 < 0)
+        return {
+          kind: bar.time <= (checkpointBars.at(0)?.time ?? -1) ? "reset-required" : "not-found"
+        };
+      if (sameBar(suffix[position2], bar))
+        return { kind: "duplicate" };
+      const replacement = suffix.map((entry, index) => index === position2 ? bar : entry);
+      const frames = [];
+      const replayBars = barWindow(chronologicalBars(checkpointBars), options.lookback);
+      let replayed = checkpoint;
+      for (const entry of replacement) {
+        replayed = advance(replayed, entry, options, replayBars);
+        frames.push(freezePublic(frameOf(replayed, options, replayBars.at(0))));
+      }
+      suffix = replacement;
+      state2 = replayed;
+      stateBars = replayBars;
+      return freezePublic({
+        kind: "corrected",
+        frames: frames.slice(position2),
+        frame: currentFrame()
+      });
+    }
+  });
+}
+function createSupportResistanceEngine(options) {
+  return engineFrom({
+    version: 1,
+    options: normalizeSupportResistanceOptions(options),
+    checkpoint: emptyState(),
+    suffix: []
+  });
+}
+function restoreSupportResistanceEngine(snapshot6, options) {
+  const expected = options === void 0 ? void 0 : normalizeSupportResistanceOptions(options);
+  return engineFrom(readSnapshot(snapshot6, expected));
+}
+
+// ../runtime/dist/ta/supportResistanceZones.js
+function selectorBuffers(capacity) {
+  return {
+    lower: new Float64RingBuffer(capacity),
+    upper: new Float64RingBuffer(capacity),
+    generation: new Float64RingBuffer(capacity),
+    active: new Float64RingBuffer(capacity),
+    terminal: new Float64RingBuffer(capacity)
+  };
+}
+function selectorView(buffers) {
+  return Object.freeze({
+    lower: makeSeriesView(buffers.lower),
+    upper: makeSeriesView(buffers.upper),
+    generation: makeSeriesView(buffers.generation),
+    active: makeSeriesView(buffers.active),
+    terminal: makeSeriesView(buffers.terminal)
+  });
+}
+function createSupportResistanceSlot(engine, capacity, restoredBuffers) {
+  const buffers = /* @__PURE__ */ new Map();
+  for (const key of SUPPORT_RESISTANCE_SELECTOR_KEYS)
+    buffers.set(key, restoredBuffers?.get(key) ?? selectorBuffers(capacity));
+  const views = /* @__PURE__ */ new Map();
+  const view = (key) => {
+    const cached = views.get(key);
+    if (cached !== void 0)
+      return cached;
+    const channel = buffers.get(key);
+    if (channel === void 0)
+      throw new Error("zone-selector-missing");
+    const created = selectorView(channel);
+    views.set(key, created);
+    return created;
+  };
+  const slot = {
+    kind: "ta.supportResistanceZones",
+    engine,
+    buffers,
+    assignments: /* @__PURE__ */ new Map(),
+    lastTime: null,
+    symbol: null,
+    interval: null,
+    frame: engine.frame(),
+    outputs: Object.freeze({
+      get support1() {
+        return view("support1");
+      },
+      get support2() {
+        return view("support2");
+      },
+      get support3() {
+        return view("support3");
+      },
+      get support4() {
+        return view("support4");
+      },
+      get support5() {
+        return view("support5");
+      },
+      get support6() {
+        return view("support6");
+      },
+      get support7() {
+        return view("support7");
+      },
+      get support8() {
+        return view("support8");
+      },
+      get resistance1() {
+        return view("resistance1");
+      },
+      get resistance2() {
+        return view("resistance2");
+      },
+      get resistance3() {
+        return view("resistance3");
+      },
+      get resistance4() {
+        return view("resistance4");
+      },
+      get resistance5() {
+        return view("resistance5");
+      },
+      get resistance6() {
+        return view("resistance6");
+      },
+      get resistance7() {
+        return view("resistance7");
+      },
+      get resistance8() {
+        return view("resistance8");
+      },
+      get frame() {
+        return slot.frame;
+      }
+    })
+  };
+  return slot;
+}
+function selectSupportResistanceAssignments(frame2, previousActive) {
+  const assignments = /* @__PURE__ */ new Map();
+  const reserved = /* @__PURE__ */ new Set();
+  for (const [key, generation] of previousActive) {
+    const broken = frame2.events.find((event) => event.zone.generation === generation);
+    if (broken === void 0)
+      continue;
+    assignments.set(key, { zone: broken.zone, terminal: true });
+    reserved.add(broken.zone.id);
+  }
+  for (const zone of frame2.zones) {
+    if (assignments.size >= SUPPORT_RESISTANCE_LIMITS.maxZones[1])
+      break;
+    if (reserved.has(zone.id))
+      continue;
+    const key = SUPPORT_RESISTANCE_SELECTOR_KEYS.find((entry) => entry.startsWith(zone.side) && !assignments.has(entry));
+    if (key !== void 0)
+      assignments.set(key, { zone, terminal: false });
+  }
+  return assignments;
+}
+function assignSupportResistanceSelectors(slot, frame2 = slot.engine.frame()) {
+  slot.frame = frame2;
+  const previousActive = /* @__PURE__ */ new Map();
+  for (const [key, previous] of slot.assignments) {
+    if (!previous.terminal)
+      previousActive.set(key, previous.zone.generation);
+  }
+  const assignments = selectSupportResistanceAssignments(frame2, previousActive);
+  slot.assignments = assignments;
+  for (const [key, channel] of slot.buffers) {
+    const selected = assignments.get(key);
+    const values = {
+      lower: selected?.zone.lower ?? Number.NaN,
+      upper: selected?.zone.upper ?? Number.NaN,
+      generation: selected?.zone.generation ?? Number.NaN,
+      active: selected === void 0 ? 0 : Number(!selected.terminal),
+      terminal: Number(selected?.terminal ?? false)
+    };
+    for (const field of SUPPORT_RESISTANCE_SELECTOR_FIELDS)
+      channel[field].append(values[field]);
+  }
+}
+function isSupportResistanceSlot(value) {
+  return isRecord(value) && value.kind === "ta.supportResistanceZones" && "engine" in value;
+}
+function diagnoseZoneOutcome(ctx, slotId, code, kind) {
+  const key = `${code}|${slotId}|${kind}`;
+  if (ctx.diagnosedRequestKeys.has(key))
+    return;
+  ctx.diagnosedRequestKeys.add(key);
+  const message2 = code === "support-resistance-reset" ? `ta.supportResistanceZones received a ${kind} close (changed values at an already committed time); the slot was reset and restarts from this close.` : `ta.supportResistanceZones skipped a ${kind} close; zones and selector histories keep the previous close.`;
+  pushDiagnostic(ctx.emissions, {
+    kind: "diagnostic",
+    severity: "warning",
+    code,
+    message: message2,
+    slotId,
+    bar: ctx.barIndex()
+  });
+}
+function freshSlot(ctx, slotId, opts) {
+  const slot = createSupportResistanceSlot(createSupportResistanceEngine(opts), ctx.stream.ohlcv.close.capacity);
+  ctx.stream.taSlots.set(slotId, slot);
+  return slot;
+}
+function supportResistanceZones(slotId, opts) {
+  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
+  if (ctx === null)
+    throw new Error("ta.supportResistanceZones called outside an active script step");
+  const normalized = normalizeSupportResistanceOptions(opts);
+  const existing = ctx.stream.taSlots.get(slotId);
+  let slot = isSupportResistanceSlot(existing) ? existing : void 0;
+  const bar = ctx.stream.bar;
+  if (slot === void 0 || !sameSupportResistanceOptions(slot.engine.options, normalized) || slot.symbol !== null && slot.symbol !== bar.symbol || slot.interval !== null && slot.interval !== bar.interval)
+    slot = freshSlot(ctx, slotId, opts);
+  slot.symbol = bar.symbol;
+  slot.interval = bar.interval;
+  if (ctx.isTick)
+    return slot.outputs;
+  const close2 = {
+    time: bar.time,
+    open: Number(bar.open),
+    high: Number(bar.high),
+    low: Number(bar.low),
+    close: Number(bar.close),
+    closed: true
+  };
+  let outcome = slot.engine.push(close2);
+  if (outcome.kind === "correction-required" || outcome.kind === "reset-required") {
+    diagnoseZoneOutcome(ctx, slotId, "support-resistance-reset", outcome.kind);
+    slot = freshSlot(ctx, slotId, opts);
+    slot.symbol = bar.symbol;
+    slot.interval = bar.interval;
+    outcome = slot.engine.push(close2);
+  }
+  if (outcome.kind === "duplicate")
+    return slot.outputs;
+  if (outcome.kind !== "committed") {
+    diagnoseZoneOutcome(ctx, slotId, "support-resistance-bar-skipped", outcome.kind);
+    return slot.outputs;
+  }
+  assignSupportResistanceSelectors(slot, outcome.frame);
+  slot.lastTime = bar.time;
+  return slot.outputs;
+}
+
+// ../runtime/dist/ta/adl.js
+function getCtx3() {
+  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
+  if (ctx === null) {
+    throw new Error("ta.adl called outside an active script step");
+  }
+  return ctx;
+}
+function initSlot(capacity) {
+  const outBuffer = new Float64RingBuffer(capacity);
+  return {
+    outBuffer,
+    series: makeSeriesView(outBuffer),
+    cumAdl: 0,
+    prevClosedCumAdl: 0
+  };
+}
+function mfvAt(close2, high, low, volume) {
+  if (!Number.isFinite(close2) || !Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(volume)) {
+    return 0;
+  }
+  const range = high - low;
+  if (range === 0)
+    return 0;
+  const clv = (close2 - low - (high - close2)) / range;
+  return clv * volume;
+}
+function adl(slotId, _opts) {
+  const ctx = getCtx3();
+  let slot = ctx.stream.taSlots.get(slotId);
+  if (slot === void 0) {
+    slot = initSlot(ctx.stream.ohlcv.close.capacity);
+    ctx.stream.taSlots.set(slotId, slot);
+  }
+  const bar = ctx.stream.bar;
+  const close2 = +bar.close;
+  const high = +bar.high;
+  const low = +bar.low;
+  const volume = +bar.volume;
+  const mfv = mfvAt(close2, high, low, volume);
+  if (ctx.isTick) {
+    slot.outBuffer.replaceHead(slot.prevClosedCumAdl + mfv);
+    return slot.series;
+  }
+  slot.prevClosedCumAdl = slot.cumAdl;
+  slot.cumAdl += mfv;
+  slot.outBuffer.append(slot.cumAdl);
+  return slot.series;
+}
+
+// ../runtime/dist/ta/adr.js
+var DEFAULT_LENGTH = 14;
+var MS_PER_DAY = 864e5;
+function getCtx4() {
+  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
+  if (ctx === null) {
+    throw new Error("ta.adr called outside an active script step");
+  }
+  return ctx;
+}
+function initSlot2(length, capacity) {
+  const outBuffer = new Float64RingBuffer(capacity);
+  return {
+    outBuffer,
+    series: makeSeriesView(outBuffer),
+    length,
+    completedRanges: new Float64RingBuffer(length),
+    sumRanges: 0,
+    dailyHigh: Number.NaN,
+    dailyLow: Number.NaN,
+    currentDayKey: Number.NaN
+  };
+}
+function commitDay(slot) {
+  if (!Number.isFinite(slot.dailyHigh) || !Number.isFinite(slot.dailyLow))
+    return;
+  const range = slot.dailyHigh - slot.dailyLow;
+  if (slot.completedRanges.length === slot.length) {
+    slot.sumRanges -= slot.completedRanges.at(slot.length - 1);
+  }
+  slot.completedRanges.append(range);
+  slot.sumRanges += range;
+}
+function emit3(slot) {
+  if (slot.completedRanges.length < slot.length)
+    return Number.NaN;
+  return slot.sumRanges / slot.length;
+}
+function closeStep(slot, high, low, time3) {
+  if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(time3)) {
+    return emit3(slot);
+  }
+  const dayKey = Math.floor(time3 / MS_PER_DAY);
+  if (Number.isNaN(slot.currentDayKey)) {
+    slot.currentDayKey = dayKey;
+    slot.dailyHigh = high;
+    slot.dailyLow = low;
+    return emit3(slot);
+  }
+  if (dayKey !== slot.currentDayKey) {
+    commitDay(slot);
+    slot.currentDayKey = dayKey;
+    slot.dailyHigh = high;
+    slot.dailyLow = low;
+    return emit3(slot);
+  }
+  if (high > slot.dailyHigh)
+    slot.dailyHigh = high;
+  if (low < slot.dailyLow)
+    slot.dailyLow = low;
+  return emit3(slot);
+}
+function adr(slotId, opts) {
+  const ctx = getCtx4();
+  let slot = ctx.stream.taSlots.get(slotId);
+  if (slot === void 0) {
+    const length = opts?.length ?? DEFAULT_LENGTH;
+    slot = initSlot2(length, ctx.stream.ohlcv.close.capacity);
+    ctx.stream.taSlots.set(slotId, slot);
+  }
+  const bar = ctx.stream.bar;
+  const high = +bar.high;
+  const low = +bar.low;
+  const time3 = bar.time;
+  if (ctx.isTick) {
+    slot.outBuffer.replaceHead(emit3(slot));
+  } else {
+    slot.outBuffer.append(closeStep(slot, high, low, time3));
+  }
+  return slot.series;
+}
+
+// ../runtime/dist/ta/lib/directionalState.js
+function initDirectionalState(length) {
+  return {
+    length,
+    barCount: 0,
+    prevHigh: Number.NaN,
+    prevLow: Number.NaN,
+    prevClose: Number.NaN,
+    prevPrevHigh: Number.NaN,
+    prevPrevLow: Number.NaN,
+    prevPrevClose: Number.NaN,
+    seedPlusDm: 0,
+    seedMinusDm: 0,
+    seedTr: 0,
+    smoothedPlusDm: Number.NaN,
+    smoothedMinusDm: Number.NaN,
+    smoothedTr: Number.NaN,
+    prevClosedSmoothedPlusDm: Number.NaN,
+    prevClosedSmoothedMinusDm: Number.NaN,
+    prevClosedSmoothedTr: Number.NaN,
+    plusDi: Number.NaN,
+    minusDi: Number.NaN
+  };
+}
+function trueRange(high, low, prevClose) {
+  if (!Number.isFinite(prevClose))
+    return high - low;
+  return Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
+}
+function rawDirectionalMovement(high, low, prevHigh, prevLow) {
+  const upMove = high - prevHigh;
+  const downMove = prevLow - low;
+  const pDm = upMove > downMove && upMove > 0 ? upMove : 0;
+  const mDm = downMove > upMove && downMove > 0 ? downMove : 0;
+  return { pDm, mDm };
+}
+function advanceDirectionalClose(dirState, high, low, close2) {
+  const { length } = dirState;
+  if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close2)) {
+    return { plusDi: dirState.plusDi, minusDi: dirState.minusDi };
+  }
+  dirState.barCount += 1;
+  if (dirState.barCount === 1) {
+    dirState.prevPrevHigh = dirState.prevHigh;
+    dirState.prevPrevLow = dirState.prevLow;
+    dirState.prevPrevClose = dirState.prevClose;
+    dirState.prevHigh = high;
+    dirState.prevLow = low;
+    dirState.prevClose = close2;
+    dirState.seedTr += high - low;
+    return { plusDi: Number.NaN, minusDi: Number.NaN };
+  }
+  const tr = trueRange(high, low, dirState.prevClose);
+  const { pDm, mDm } = rawDirectionalMovement(high, low, dirState.prevHigh, dirState.prevLow);
+  dirState.prevPrevHigh = dirState.prevHigh;
+  dirState.prevPrevLow = dirState.prevLow;
+  dirState.prevPrevClose = dirState.prevClose;
+  dirState.prevHigh = high;
+  dirState.prevLow = low;
+  dirState.prevClose = close2;
+  if (dirState.barCount <= length) {
+    dirState.seedPlusDm += pDm;
+    dirState.seedMinusDm += mDm;
+    dirState.seedTr += tr;
+    return { plusDi: Number.NaN, minusDi: Number.NaN };
+  }
+  if (dirState.barCount === length + 1) {
+    dirState.prevClosedSmoothedPlusDm = dirState.seedPlusDm;
+    dirState.prevClosedSmoothedMinusDm = dirState.seedMinusDm;
+    dirState.prevClosedSmoothedTr = dirState.seedTr;
+    dirState.seedPlusDm += pDm;
+    dirState.seedMinusDm += mDm;
+    dirState.seedTr += tr;
+    dirState.smoothedPlusDm = dirState.seedPlusDm;
+    dirState.smoothedMinusDm = dirState.seedMinusDm;
+    dirState.smoothedTr = dirState.seedTr;
+    const tr0 = dirState.smoothedTr;
+    const plusDi2 = tr0 === 0 ? 0 : 100 * dirState.smoothedPlusDm / tr0;
+    const minusDi2 = tr0 === 0 ? 0 : 100 * dirState.smoothedMinusDm / tr0;
+    dirState.plusDi = plusDi2;
+    dirState.minusDi = minusDi2;
+    return { plusDi: plusDi2, minusDi: minusDi2 };
+  }
+  dirState.prevClosedSmoothedPlusDm = dirState.smoothedPlusDm;
+  dirState.prevClosedSmoothedMinusDm = dirState.smoothedMinusDm;
+  dirState.prevClosedSmoothedTr = dirState.smoothedTr;
+  dirState.smoothedPlusDm = wilderStep(dirState.smoothedPlusDm, pDm, length);
+  dirState.smoothedMinusDm = wilderStep(dirState.smoothedMinusDm, mDm, length);
+  dirState.smoothedTr = wilderStep(dirState.smoothedTr, tr, length);
+  const tr1 = dirState.smoothedTr;
+  const plusDi = tr1 === 0 ? 0 : 100 * dirState.smoothedPlusDm / tr1;
+  const minusDi = tr1 === 0 ? 0 : 100 * dirState.smoothedMinusDm / tr1;
+  dirState.plusDi = plusDi;
+  dirState.minusDi = minusDi;
+  return { plusDi, minusDi };
+}
+function tickDirectional(dirState, high, low, close2) {
+  if (dirState.barCount < dirState.length + 1) {
+    return { plusDi: Number.NaN, minusDi: Number.NaN };
+  }
+  if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close2)) {
+    return { plusDi: dirState.plusDi, minusDi: dirState.minusDi };
+  }
+  const tr = trueRange(high, low, dirState.prevPrevClose);
+  const { pDm, mDm } = rawDirectionalMovement(high, low, dirState.prevPrevHigh, dirState.prevPrevLow);
+  if (dirState.barCount === dirState.length + 1) {
+    const seedPlusDm = dirState.prevClosedSmoothedPlusDm + pDm;
+    const seedMinusDm = dirState.prevClosedSmoothedMinusDm + mDm;
+    const seedTr = dirState.prevClosedSmoothedTr + tr;
+    const plusDi2 = (
+      /* c8 ignore next */
+      seedTr === 0 ? 0 : 100 * seedPlusDm / seedTr
+    );
+    const minusDi2 = (
+      /* c8 ignore next */
+      seedTr === 0 ? 0 : 100 * seedMinusDm / seedTr
+    );
+    return { plusDi: plusDi2, minusDi: minusDi2 };
+  }
+  const plusDmSm = wilderStep(dirState.prevClosedSmoothedPlusDm, pDm, dirState.length);
+  const minusDmSm = wilderStep(dirState.prevClosedSmoothedMinusDm, mDm, dirState.length);
+  const trSm = wilderStep(dirState.prevClosedSmoothedTr, tr, dirState.length);
+  const plusDi = (
+    /* c8 ignore next */
+    trSm === 0 ? 0 : 100 * plusDmSm / trSm
+  );
+  const minusDi = (
+    /* c8 ignore next */
+    trSm === 0 ? 0 : 100 * minusDmSm / trSm
+  );
+  return { plusDi, minusDi };
+}
+
+// ../runtime/dist/ta/adx.js
+var DEFAULT_SMOOTHING = 14;
+function getCtx5() {
+  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
+  if (ctx === null) {
+    throw new Error("ta.adx called outside an active script step");
+  }
+  return ctx;
+}
+function initSlot3(length, smoothingLength, capacity) {
+  const outBuffer = new Float64RingBuffer(capacity);
+  return {
+    outBuffer,
+    series: makeSeriesView(outBuffer),
+    smoothingLength,
+    dirState: initDirectionalState(length),
+    dxSeed: 0,
+    dxSeedCount: 0,
+    adx: Number.NaN,
+    prevClosedAdx: Number.NaN,
+    prevClosedDxSeed: 0,
+    prevClosedDxSeedCount: 0,
+    shiftedViews: /* @__PURE__ */ new Map()
+  };
+}
+function viewForOffset(slot, offset) {
+  if (offset === 0)
+    return slot.series;
+  let view = slot.shiftedViews.get(offset);
+  if (view === void 0) {
+    view = makeShiftedSeriesView(slot.outBuffer, offset);
+    slot.shiftedViews.set(offset, view);
+  }
+  return view;
+}
+function dxFromDi(plusDi, minusDi) {
+  const sum2 = plusDi + minusDi;
+  if (sum2 === 0)
+    return 0;
+  return 100 * Math.abs(plusDi - minusDi) / sum2;
+}
+function closeValue(slot, high, low, close2) {
+  if (!Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close2)) {
+    return Number.isFinite(slot.adx) ? slot.adx : Number.NaN;
+  }
+  const { plusDi, minusDi } = advanceDirectionalClose(slot.dirState, high, low, close2);
+  if (!Number.isFinite(plusDi) || !Number.isFinite(minusDi)) {
+    slot.prevClosedAdx = slot.adx;
+    slot.prevClosedDxSeed = slot.dxSeed;
+    slot.prevClosedDxSeedCount = slot.dxSeedCount;
+    return Number.NaN;
+  }
+  const dx = dxFromDi(plusDi, minusDi);
+  slot.prevClosedAdx = slot.adx;
+  slot.prevClosedDxSeed = slot.dxSeed;
+  slot.prevClosedDxSeedCount = slot.dxSeedCount;
+  if (slot.dxSeedCount < slot.smoothingLength) {
+    slot.dxSeed += dx;
+    slot.dxSeedCount += 1;
+    if (slot.dxSeedCount === slot.smoothingLength) {
+      slot.adx = slot.dxSeed / slot.smoothingLength;
+      return slot.adx;
+    }
+    return Number.NaN;
+  }
+  slot.adx = wilderStep(slot.adx, dx, slot.smoothingLength);
+  return slot.adx;
+}
+function tickValue(slot, high, low, close2) {
+  const { plusDi, minusDi } = tickDirectional(slot.dirState, high, low, close2);
+  if (!Number.isFinite(plusDi) || !Number.isFinite(minusDi)) {
+    return (
+      /* c8 ignore next */
+      Number.isFinite(slot.adx) ? slot.adx : Number.NaN
+    );
+  }
+  const dx = dxFromDi(plusDi, minusDi);
+  if (slot.prevClosedDxSeedCount < slot.smoothingLength) {
+    const provisionalCount = slot.prevClosedDxSeedCount + 1;
+    if (provisionalCount < slot.smoothingLength)
+      return Number.NaN;
+    return (slot.prevClosedDxSeed + dx) / slot.smoothingLength;
+  }
+  return wilderStep(slot.prevClosedAdx, dx, slot.smoothingLength);
+}
+function adx(slotId, length, opts) {
+  const ctx = getCtx5();
+  const smoothingLength = opts?.smoothing ?? DEFAULT_SMOOTHING;
+  let slot = ctx.stream.taSlots.get(slotId);
+  if (slot === void 0) {
+    slot = initSlot3(length, smoothingLength, ctx.stream.ohlcv.close.capacity);
+    ctx.stream.taSlots.set(slotId, slot);
+  }
+  const bar = ctx.stream.bar;
+  const high = +bar.high;
+  const low = +bar.low;
+  const close2 = +bar.close;
+  if (ctx.isTick) {
+    slot.outBuffer.replaceHead(tickValue(slot, high, low, close2));
+  } else {
+    slot.outBuffer.append(closeValue(slot, high, low, close2));
+  }
+  return viewForOffset(slot, opts?.offset ?? 0);
+}
+
+// ../runtime/dist/ta/lib/sourceValue.js
+function readSourceValue(source) {
+  if (typeof source === "number")
+    return source;
+  return source.current;
+}
+
+// ../runtime/dist/ta/alma.js
+var DEFAULT_OFFSET = 0.85;
+var DEFAULT_SIGMA = 6;
+function getCtx6() {
+  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
+  if (ctx === null) {
+    throw new Error("ta.alma called outside an active script step");
+  }
+  return ctx;
+}
+function initSlot4(length, offsetCentre, sigma, capacity) {
+  const outBuffer = new Float64RingBuffer(capacity);
+  const m = offsetCentre * (length - 1);
+  const s = length / sigma;
+  const weights = new Float64Array(length);
+  let normaliser = 0;
+  for (let j = 0; j < length; j += 1) {
+    const d = j - m;
+    const w = Math.exp(-(d * d) / (2 * s * s));
+    weights[j] = w;
+    normaliser += w;
+  }
+  return {
+    outBuffer,
+    series: makeSeriesView(outBuffer),
+    length,
+    sourceWindow: new Float64RingBuffer(length),
+    weights,
+    normaliser,
+    shiftedViews: /* @__PURE__ */ new Map()
+  };
+}
+function viewForOffset2(slot, barShift) {
+  if (barShift === 0)
+    return slot.series;
+  let view = slot.shiftedViews.get(barShift);
+  if (view === void 0) {
+    view = makeShiftedSeriesView(slot.outBuffer, barShift);
+    slot.shiftedViews.set(barShift, view);
+  }
+  return view;
+}
+function weightedFromWindow(slot, headOverride) {
+  let sum2 = 0;
+  for (let j = 0; j < slot.length; j += 1) {
+    const ageFromHead = slot.length - 1 - j;
+    const v = ageFromHead === 0 && headOverride !== void 0 ? headOverride : slot.sourceWindow.at(ageFromHead);
+    if (!Number.isFinite(v))
+      return Number.NaN;
+    sum2 += v * slot.weights[j];
+  }
+  return sum2 / slot.normaliser;
+}
+function closeValue2(slot, src) {
+  slot.sourceWindow.append(src);
+  if (slot.sourceWindow.length < slot.length)
+    return Number.NaN;
+  return weightedFromWindow(slot);
+}
+function tickValue2(slot, src) {
+  if (slot.sourceWindow.length < slot.length)
+    return Number.NaN;
+  if (!Number.isFinite(src))
+    return Number.NaN;
+  return weightedFromWindow(slot, src);
+}
+function alma(slotId, source, length, opts) {
+  const ctx = getCtx6();
+  let slot = ctx.stream.taSlots.get(slotId);
+  if (slot === void 0) {
+    slot = initSlot4(length, opts?.offset ?? DEFAULT_OFFSET, opts?.sigma ?? DEFAULT_SIGMA, ctx.stream.ohlcv.close.capacity);
+    ctx.stream.taSlots.set(slotId, slot);
+  }
+  const src = readSourceValue(source);
+  if (ctx.isTick) {
+    slot.outBuffer.replaceHead(tickValue2(slot, src));
+  } else {
+    slot.outBuffer.append(closeValue2(slot, src));
+  }
+  return viewForOffset2(slot, opts?.barShift ?? 0);
+}
+
+// ../runtime/dist/ta/lib/volume-profile/bucketEdges.js
+function buildBucketEdges(priceMin, priceMax, rowsLayout, rowSize, tickSize) {
+  if (!Number.isFinite(priceMin) || !Number.isFinite(priceMax) || rowSize <= 0) {
+    return new Float64Array([priceMin, priceMin]);
+  }
+  if (priceMax <= priceMin)
+    return new Float64Array([priceMin, priceMin]);
+  if (rowsLayout === "ticksPerRow") {
+    const bucketWidth = rowSize * tickSize;
+    if (bucketWidth <= 0)
+      return new Float64Array([priceMin, priceMin]);
+    const startEdge = Math.floor(priceMin / bucketWidth) * bucketWidth;
+    const endEdge = Math.ceil(priceMax / bucketWidth) * bucketWidth;
+    const count2 = Math.max(1, Math.round((endEdge - startEdge) / bucketWidth));
+    const edges2 = new Float64Array(count2 + 1);
+    for (let i = 0; i <= count2; i += 1)
+      edges2[i] = startEdge + i * bucketWidth;
+    return edges2;
+  }
+  const count = Math.max(1, Math.floor(rowSize));
+  const width = (priceMax - priceMin) / count;
+  const edges = new Float64Array(count + 1);
+  for (let i = 0; i <= count; i += 1)
+    edges[i] = priceMin + i * width;
+  return edges;
+}
+
+// ../runtime/dist/ta/lib/volume-profile/bucketizeVolume.js
+function bucketizeVolumeDetailed(bars, bucketEdges, volumeSplit) {
+  const bucketCount = bucketEdges.length - 1;
+  if (bucketCount <= 0)
+    return { buckets: [], pocIdx: -1, rows: [], totalVolume: 0 };
+  const upPerBucket = new Float64Array(bucketCount);
+  const downPerBucket = new Float64Array(bucketCount);
+  for (const bar of bars) {
+    const vol2 = Number.isFinite(bar.volume) ? bar.volume : 0;
+    if (vol2 <= 0)
+      continue;
+    const low = bar.low;
+    const high = bar.high;
+    if (!Number.isFinite(low) || !Number.isFinite(high))
+      continue;
+    if (!Number.isFinite(bar.open) || !Number.isFinite(bar.close))
+      continue;
+    if (high <= low)
+      continue;
+    const span = high - low;
+    const isUp = bar.close >= bar.open;
+    for (let b = 0; b < bucketCount; b += 1) {
+      const edgeLow = bucketEdges[b];
+      const edgeHigh = bucketEdges[b + 1];
+      if (edgeHigh <= low)
+        continue;
+      if (edgeLow >= high)
+        break;
+      const overlap = Math.min(edgeHigh, high) - Math.max(edgeLow, low);
+      if (overlap <= 0)
+        continue;
+      const share = vol2 * overlap / span;
+      if (isUp)
+        upPerBucket[b] += share;
+      else
+        downPerBucket[b] += share;
+    }
+  }
+  const rows = new Array(bucketCount);
+  const buckets = new Array(bucketCount);
+  let totalVolume = 0;
+  let pocIdx = -1;
+  let pocVolume = -1;
+  for (let b = 0; b < bucketCount; b += 1) {
+    const rawUp = upPerBucket[b];
+    const rawDown = downPerBucket[b];
+    const split = splitVolume(rawUp, rawDown, volumeSplit);
+    const low = bucketEdges[b];
+    const high = bucketEdges[b + 1];
+    const mid = (low + high) / 2;
+    rows[b] = {
+      downVolume: split.downVolume,
+      high,
+      low,
+      mid,
+      upVolume: split.upVolume,
+      volume: split.volume
+    };
+    buckets[b] = { price: mid, volume: split.volume };
+    totalVolume += split.volume;
+    if (split.volume > pocVolume) {
+      pocVolume = split.volume;
+      pocIdx = b;
+    }
+  }
+  return { buckets, pocIdx, rows, totalVolume };
+}
+function splitVolume(rawUp, rawDown, volumeSplit) {
+  switch (volumeSplit) {
+    case "total": {
+      const volume = rawUp + rawDown;
+      return { downVolume: 0, upVolume: volume, volume };
+    }
+    case "delta": {
+      const upVolume = Math.max(0, rawUp - rawDown);
+      const downVolume = Math.max(0, rawDown - rawUp);
+      return { downVolume, upVolume, volume: upVolume + downVolume };
+    }
+    case "upDown":
+      return { downVolume: rawDown, upVolume: rawUp, volume: rawUp + rawDown };
+  }
+}
+
+// ../runtime/dist/ta/lib/volume-profile/types.js
+var DEFAULT_TICK_SIZE = 0.01;
+
+// ../runtime/dist/ta/lib/volume-profile/valueArea.js
+function computeValueArea(rows, valueAreaPct = 70, pocIdx = findPocIndex(rows)) {
+  if (rows.length === 0 || pocIdx < 0 || pocIdx >= rows.length) {
+    return {
+      cumulativeVolume: 0,
+      poc: Number.NaN,
+      pocIdx,
+      vahIdx: pocIdx,
+      valHigh: Number.NaN,
+      valIdx: pocIdx,
+      valLow: Number.NaN
+    };
+  }
+  const totalVolume = rows.reduce((sum2, row) => sum2 + row.volume, 0);
+  const targetPct = Math.max(0, Math.min(100, valueAreaPct));
+  const target = totalVolume * (targetPct / 100);
+  let lowIdx = pocIdx;
+  let highIdx = pocIdx;
+  let cumulative = rows[pocIdx].volume;
+  while (cumulative < target && (lowIdx > 0 || highIdx + 1 < rows.length)) {
+    const aboveAvailable = highIdx + 1 < rows.length;
+    const belowAvailable = lowIdx - 1 >= 0;
+    let aboveSum = 0;
+    if (aboveAvailable) {
+      aboveSum = rows[highIdx + 1].volume;
+      if (highIdx + 2 < rows.length)
+        aboveSum += rows[highIdx + 2].volume;
+    }
+    let belowSum = 0;
+    if (belowAvailable) {
+      belowSum = rows[lowIdx - 1].volume;
+      if (lowIdx - 2 >= 0)
+        belowSum += rows[lowIdx - 2].volume;
+    }
+    if (aboveAvailable && (!belowAvailable || aboveSum >= belowSum)) {
+      const takeTwo = highIdx + 2 < rows.length;
+      cumulative += rows[highIdx + 1].volume;
+      highIdx += 1;
+      if (takeTwo && cumulative < target) {
+        cumulative += rows[highIdx + 1].volume;
+        highIdx += 1;
+      }
+    } else {
+      const takeTwo = lowIdx - 2 >= 0;
+      cumulative += rows[lowIdx - 1].volume;
+      lowIdx -= 1;
+      if (takeTwo && cumulative < target) {
+        cumulative += rows[lowIdx - 1].volume;
+        lowIdx -= 1;
+      }
+    }
+  }
+  return {
+    cumulativeVolume: cumulative,
+    poc: rows[pocIdx].mid,
+    pocIdx,
+    vahIdx: highIdx,
+    valHigh: rows[highIdx].high,
+    valIdx: lowIdx,
+    valLow: rows[lowIdx].low
+  };
+}
+function findPocIndex(rows) {
+  let pocIdx = -1;
+  let pocVolume = -1;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (rows[i].volume > pocVolume) {
+      pocIdx = i;
+      pocVolume = rows[i].volume;
+    }
+  }
+  return pocIdx;
+}
+
+// ../runtime/dist/ta/lib/volume-profile/developingSeries.js
+var WARMUP_BARS = 30;
+function computeDevelopingSeries(args) {
+  const { laneBars, finerBars, windowFromIdx, windowToIdx, config } = args;
+  const laneCount = laneBars.length;
+  const developingPoc = new Float64Array(laneCount);
+  const developingVahHigh = new Float64Array(laneCount);
+  const developingVahLow = new Float64Array(laneCount);
+  developingPoc.fill(Number.NaN);
+  developingVahHigh.fill(Number.NaN);
+  developingVahLow.fill(Number.NaN);
+  if (laneCount === 0)
+    return { developingPoc, developingVahHigh, developingVahLow };
+  const fromIdx = Math.max(0, Math.min(laneCount - 1, windowFromIdx));
+  const toIdx = Math.max(fromIdx, Math.min(laneCount - 1, windowToIdx));
+  const source = finerBars.length > 0 ? finerBars : laneBars;
+  const sourceStart = lowerBoundTime(source, laneBars[fromIdx].time);
+  let sourceEnd = sourceStart;
+  for (let i = fromIdx; i <= toIdx; i += 1) {
+    while (sourceEnd < source.length && source[sourceEnd].time <= laneBars[i].time)
+      sourceEnd += 1;
+    const slice = source.slice(sourceStart, sourceEnd);
+    if (slice.length <= WARMUP_BARS)
+      continue;
+    const { priceMax, priceMin } = derivePriceRange(slice);
+    const edges = buildBucketEdges(priceMin, priceMax, config.rowsLayout ?? "numberOfRows", config.rowSize, config.tickSize ?? DEFAULT_TICK_SIZE);
+    const bucketized = bucketizeVolumeDetailed(slice, edges, config.volumeSplit ?? "upDown");
+    if (bucketized.totalVolume <= 0)
+      continue;
+    const valueArea = computeValueArea(bucketized.rows, config.valueAreaPct, bucketized.pocIdx);
+    developingPoc[i] = valueArea.poc;
+    developingVahHigh[i] = valueArea.valHigh;
+    developingVahLow[i] = valueArea.valLow;
+  }
+  return { developingPoc, developingVahHigh, developingVahLow };
+}
+function lowerBoundTime(bars, target) {
+  let lo = 0;
+  let hi = bars.length;
+  while (lo < hi) {
+    const mid = lo + hi >>> 1;
+    if (bars[mid].time < target)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo;
+}
+function derivePriceRange(bars) {
+  let priceMin = Number.POSITIVE_INFINITY;
+  let priceMax = Number.NEGATIVE_INFINITY;
+  for (const bar of bars) {
+    if (!Number.isFinite(bar.low) || !Number.isFinite(bar.high))
+      continue;
+    if (bar.low < priceMin)
+      priceMin = bar.low;
+    if (bar.high > priceMax)
+      priceMax = bar.high;
+  }
+  if (priceMin === Number.POSITIVE_INFINITY)
+    return { priceMax: 0, priceMin: 0 };
+  return { priceMax, priceMin };
+}
+
+// ../runtime/dist/ta/lib/volume-profile/tooHeavy.js
+var VOLUME_PROFILE_HEAVY_THRESHOLD = 5e4;
+var VOLUME_PROFILE_MAX_BUCKETS = 2e3;
+function assessVolumeProfileCost(args) {
+  if (args.finerCandleCount > VOLUME_PROFILE_HEAVY_THRESHOLD) {
+    return { heavy: true, reason: "too-many-finer-bars", recommendedRowSize: null };
+  }
+  const maxBuckets = args.maxBuckets ?? VOLUME_PROFILE_MAX_BUCKETS;
+  const estimate = estimateBucketCount(args);
+  if (estimate.kind === "estimated" && estimate.bucketCount > maxBuckets) {
+    return {
+      heavy: true,
+      reason: "too-many-buckets",
+      recommendedRowSize: args.rowsLayout === "ticksPerRow" ? Math.ceil((estimate.priceMax - estimate.priceMin) / (maxBuckets * estimate.tickSize)) : Math.max(1, maxBuckets)
+    };
+  }
+  return { heavy: false, reason: null, recommendedRowSize: null };
+}
+function estimateBucketCount(args) {
+  const { priceMax, priceMin, rowSize } = args;
+  if (rowSize === void 0 || priceMin === void 0 || priceMax === void 0 || !Number.isFinite(priceMin) || !Number.isFinite(priceMax) || rowSize <= 0 || priceMax <= priceMin) {
+    return { bucketCount: 0, kind: "invalid" };
+  }
+  const tickSize = args.tickSize ?? 0.01;
+  if (args.rowsLayout === "ticksPerRow") {
+    const width = rowSize * tickSize;
+    return width > 0 ? {
+      bucketCount: Math.ceil((priceMax - priceMin) / width),
+      kind: "estimated",
+      priceMax,
+      priceMin,
+      rowSize,
+      tickSize
+    } : { bucketCount: 0, kind: "invalid" };
+  }
+  return {
+    bucketCount: Math.floor(rowSize),
+    kind: "estimated",
+    priceMax,
+    priceMin,
+    rowSize,
+    tickSize
+  };
+}
+
+// ../runtime/dist/ta/lib/volume-profile/volumeProfileShared.js
+function computeProfile(args) {
+  const { laneBars, config } = args;
+  const finerBars = args.finerBars ?? [];
+  if (laneBars.length === 0)
+    return emptyProfile(false, null, null);
+  const fromIdx = Math.max(0, Math.min(laneBars.length - 1, args.windowFromIdx));
+  const toIdx = Math.max(fromIdx, Math.min(laneBars.length - 1, args.windowToIdx));
+  const laneSlice = laneBars.slice(fromIdx, toIdx + 1);
+  const finerSlice = sliceBarsByTime(finerBars, laneSlice[0].time, laneSlice[laneSlice.length - 1].time);
+  const bucketSource = finerSlice.length > 0 ? finerSlice : laneSlice;
+  const range = derivePriceRange(bucketSource);
+  const costStatus = assessVolumeProfileCost({
+    finerCandleCount: finerSlice.length,
+    priceMax: range.priceMax,
+    priceMin: range.priceMin,
+    rowSize: config.rowSize,
+    rowsLayout: config.rowsLayout ?? "numberOfRows",
+    tickSize: config.tickSize ?? DEFAULT_TICK_SIZE
+  });
+  if (costStatus.heavy)
+    return emptyProfile(costStatus.heavy, costStatus.reason, costStatus.recommendedRowSize);
+  if (range.priceMax <= range.priceMin)
+    return emptyProfile(false, null, null);
+  const edges = buildBucketEdges(range.priceMin, range.priceMax, config.rowsLayout ?? "numberOfRows", config.rowSize, config.tickSize ?? DEFAULT_TICK_SIZE);
+  const bucketized = bucketizeVolumeDetailed(bucketSource, edges, config.volumeSplit ?? "upDown");
+  if (bucketized.totalVolume <= 0)
+    return emptyProfile(false, null, null);
+  const valueArea = computeValueArea(bucketized.rows, config.valueAreaPct, bucketized.pocIdx);
+  const valueAreaMask = new Float64Array(bucketized.rows.length);
+  const lo = Math.min(valueArea.vahIdx, valueArea.valIdx);
+  const hi = Math.max(valueArea.vahIdx, valueArea.valIdx);
+  for (let i = 0; i < valueAreaMask.length; i += 1)
+    valueAreaMask[i] = i >= lo && i <= hi ? 1 : 0;
+  const base = {
+    buckets: bucketized.buckets,
+    costStatus,
+    poc: valueArea.poc,
+    rows: bucketized.rows,
+    valHigh: valueArea.valHigh,
+    valLow: valueArea.valLow,
+    valueAreaMask
+  };
+  if (args.computeDeveloping === true) {
+    return {
+      ...base,
+      developing: computeDevelopingSeries({
+        config,
+        finerBars,
+        laneBars,
+        windowFromIdx: fromIdx,
+        windowToIdx: toIdx
+      })
+    };
+  }
+  return base;
+}
+function emptyProfile(heavy, reason, recommendedRowSize) {
+  return {
+    buckets: [],
+    costStatus: { heavy, reason, recommendedRowSize },
+    poc: Number.NaN,
+    rows: [],
+    valHigh: Number.NaN,
+    valLow: Number.NaN,
+    valueAreaMask: new Float64Array(0)
+  };
+}
+function sliceBarsByTime(bars, timeFromMs, timeToMs) {
+  if (bars.length === 0)
+    return bars;
+  const start = lowerBoundTime2(bars, timeFromMs);
+  const end = upperBoundTime(bars, timeToMs);
+  if (start >= end)
+    return [];
+  return bars.slice(start, end);
+}
+function lowerBoundTime2(bars, target) {
+  let lo = 0;
+  let hi = bars.length;
+  while (lo < hi) {
+    const mid = lo + hi >>> 1;
+    if (bars[mid].time < target)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo;
+}
+function upperBoundTime(bars, target) {
+  let lo = 0;
+  let hi = bars.length;
+  while (lo < hi) {
+    const mid = lo + hi >>> 1;
+    if (bars[mid].time <= target)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  return lo;
 }
 
 // ../runtime/dist/ta/lib/volume-profile/scaffold.js
@@ -14257,6 +14366,9 @@ function obv(slotId, _opts) {
 // ../runtime/dist/ta/pivotsHighLow.js
 var DEFAULT_LEFT = 4;
 var DEFAULT_RIGHT = 4;
+function resolveLength(side, shared, fallback2) {
+  return side ?? shared ?? fallback2;
+}
 function getCtx69() {
   const ctx = ACTIVE_RUNTIME_CONTEXT.current;
   if (ctx === null) {
@@ -14264,10 +14376,11 @@ function getCtx69() {
   }
   return ctx;
 }
-function initSlot63(capacity, leftLength, rightLength) {
+function initSlot63(capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength) {
   const highBuffer = new Float64RingBuffer(capacity);
   const lowBuffer = new Float64RingBuffer(capacity);
-  const windowSize = leftLength + rightLength + 1;
+  const highWindowSize = highLeftLength + highRightLength + 1;
+  const lowWindowSize = lowLeftLength + lowRightLength + 1;
   return {
     outputs: Object.freeze({
       high: makeSeriesView(highBuffer),
@@ -14275,10 +14388,12 @@ function initSlot63(capacity, leftLength, rightLength) {
     }),
     highBuffer,
     lowBuffer,
-    leftLength,
-    rightLength,
-    highWindow: new Float64RingBuffer(windowSize),
-    lowWindow: new Float64RingBuffer(windowSize),
+    highLeftLength,
+    highRightLength,
+    lowLeftLength,
+    lowRightLength,
+    highWindow: new Float64RingBuffer(highWindowSize),
+    lowWindow: new Float64RingBuffer(lowWindowSize),
     barCount: 0
   };
 }
@@ -14292,34 +14407,27 @@ function pivotsHighLow(slotId, opts) {
   const ctx = getCtx69();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    const leftLength = opts?.leftLength ?? DEFAULT_LEFT;
-    const rightLength = opts?.rightLength ?? DEFAULT_RIGHT;
-    slot = initSlot63(ctx.stream.ohlcv.close.capacity, leftLength, rightLength);
+    const highLeftLength = resolveLength(opts?.highLeftLength, opts?.leftLength, DEFAULT_LEFT);
+    const highRightLength = resolveLength(opts?.highRightLength, opts?.rightLength, DEFAULT_RIGHT);
+    const lowLeftLength = resolveLength(opts?.lowLeftLength, opts?.leftLength, DEFAULT_LEFT);
+    const lowRightLength = resolveLength(opts?.lowRightLength, opts?.rightLength, DEFAULT_RIGHT);
+    slot = initSlot63(ctx.stream.ohlcv.close.capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
   const high = +bar.high;
   const low = +bar.low;
-  const windowSize = slot.leftLength + slot.rightLength + 1;
+  const highWindowSize = slot.highLeftLength + slot.highRightLength + 1;
+  const lowWindowSize = slot.lowLeftLength + slot.lowRightLength + 1;
   if (ctx.isTick) {
-    if (slot.barCount < windowSize) {
-      slot.highBuffer.replaceHead(Number.NaN);
-      slot.lowBuffer.replaceHead(Number.NaN);
-    } else {
-      slot.highBuffer.replaceHead(scanUpPivot(slot.highWindow, high, slot.leftLength, slot.rightLength));
-      slot.lowBuffer.replaceHead(scanDownPivot(slot.lowWindow, low, slot.leftLength, slot.rightLength));
-    }
+    slot.highBuffer.replaceHead(slot.barCount < highWindowSize ? Number.NaN : scanUpPivot(slot.highWindow, high, slot.highLeftLength, slot.highRightLength));
+    slot.lowBuffer.replaceHead(slot.barCount < lowWindowSize ? Number.NaN : scanDownPivot(slot.lowWindow, low, slot.lowLeftLength, slot.lowRightLength));
   } else {
     slot.highWindow.append(high);
     slot.lowWindow.append(low);
     slot.barCount += 1;
-    if (slot.barCount < windowSize) {
-      slot.highBuffer.append(Number.NaN);
-      slot.lowBuffer.append(Number.NaN);
-    } else {
-      slot.highBuffer.append(scanUpPivot(slot.highWindow, slot.highWindow.at(0), slot.leftLength, slot.rightLength));
-      slot.lowBuffer.append(scanDownPivot(slot.lowWindow, slot.lowWindow.at(0), slot.leftLength, slot.rightLength));
-    }
+    slot.highBuffer.append(slot.barCount < highWindowSize ? Number.NaN : scanUpPivot(slot.highWindow, slot.highWindow.at(0), slot.highLeftLength, slot.highRightLength));
+    slot.lowBuffer.append(slot.barCount < lowWindowSize ? Number.NaN : scanDownPivot(slot.lowWindow, slot.lowWindow.at(0), slot.lowLeftLength, slot.lowRightLength));
   }
   return slot.outputs;
 }
@@ -18690,7 +18798,10 @@ function serialiseSupportResistanceSlot(slot) {
     })),
     channels: Object.fromEntries([...slot.buffers].map(([key, channel]) => [
       key,
-      Object.fromEntries(SELECTOR_FIELDS.map((field) => [field, serialiseBuffer(channel[field])]))
+      Object.fromEntries(SUPPORT_RESISTANCE_SELECTOR_FIELDS.map((field) => [
+        field,
+        serialiseBuffer(channel[field])
+      ]))
     ]))
   };
 }
@@ -18700,7 +18811,7 @@ function channelBuffer(value, capacity, headIndex) {
   return restoreBuffer(value, capacity) ?? invalid();
 }
 function readChannel(value, capacity, headIndex) {
-  if (!isRecord(value) || Object.keys(value).length !== SELECTOR_FIELDS.length)
+  if (!isRecord(value) || Object.keys(value).length !== SUPPORT_RESISTANCE_SELECTOR_FIELDS.length)
     return invalid();
   return {
     lower: channelBuffer(value.lower, capacity, headIndex),
@@ -18713,115 +18824,145 @@ function readChannel(value, capacity, headIndex) {
 function selectorKey(value) {
   return SUPPORT_RESISTANCE_SELECTOR_KEYS.find((key) => key === value) ?? null;
 }
+function readCapacity(value, expectedCapacity) {
+  if (!isRecord(value) || value.kind !== "ta.supportResistanceZones" || value.version !== 1 || !isRecord(value.channels))
+    return invalid();
+  if (Object.keys(value.channels).length !== SUPPORT_RESISTANCE_SELECTOR_KEYS.length)
+    return invalid();
+  const firstChannel = value.channels.support1;
+  if (!isRecord(firstChannel) || !isRecord(firstChannel.lower) || !Array.isArray(firstChannel.lower.values) || firstChannel.lower.values.length > MAX_SELECTOR_CAPACITY || !isBufferSnapshot(firstChannel.lower))
+    return invalid();
+  const capacity = firstChannel.lower.values.length;
+  if (capacity < 1 || capacity > MAX_SELECTOR_CAPACITY || expectedCapacity !== void 0 && expectedCapacity !== capacity)
+    return invalid();
+  return { record: value, channels: value.channels, capacity };
+}
+function validateChannelHistory(channel, expectedLength, frameIndex) {
+  for (let age = 0; age < expectedLength; age += 1) {
+    const lower = channel.lower.at(age);
+    const upper = channel.upper.at(age);
+    const generation = channel.generation.at(age);
+    const active = channel.active.at(age);
+    const terminal = channel.terminal.at(age);
+    if (active !== 0 && active !== 1 || terminal !== 0 && terminal !== 1 || active + terminal > 1)
+      invalid();
+    if (active + terminal === 0) {
+      if (![lower, upper, generation].every(Number.isNaN))
+        invalid();
+    } else if (!(lower > 0 && upper >= lower && Number.isSafeInteger(generation) && generation > 0 && generation <= 2 * (frameIndex + 1)))
+      invalid();
+    if (terminal === 1 && age + 1 < expectedLength && (channel.generation.at(age + 1) !== generation || channel.active.at(age + 1) !== 1 || channel.lower.at(age + 1) !== lower || channel.upper.at(age + 1) !== upper))
+      invalid();
+  }
+}
+function readChannels(channels, capacity, frame2, expectedLength) {
+  const buffers = /* @__PURE__ */ new Map();
+  for (const key of SUPPORT_RESISTANCE_SELECTOR_KEYS) {
+    const channel = readChannel(channels[key], capacity, frame2.index < 0 ? -1 : frame2.index % capacity);
+    if (SUPPORT_RESISTANCE_SELECTOR_FIELDS.some((field) => channel[field].length !== expectedLength))
+      return invalid();
+    validateChannelHistory(channel, expectedLength, frame2.index);
+    buffers.set(key, channel);
+  }
+  return buffers;
+}
+function validateOccupancy(buffers, expectedLength) {
+  for (let age = 0; age < expectedLength; age += 1) {
+    const seen = /* @__PURE__ */ new Set();
+    let occupied = 0;
+    for (const channel of buffers.values()) {
+      const generation = channel.generation.at(age);
+      if (Number.isNaN(generation))
+        continue;
+      if (seen.has(generation))
+        invalid();
+      seen.add(generation);
+      occupied += 1;
+    }
+    if (occupied > SUPPORT_RESISTANCE_LIMITS.maxZones[1])
+      invalid();
+  }
+}
+function readAssignments(entries, frame2) {
+  const assignments = /* @__PURE__ */ new Map();
+  const generations = /* @__PURE__ */ new Set();
+  for (const rawEntry of entries) {
+    if (!isRecord(rawEntry) || typeof rawEntry.terminal !== "boolean")
+      return invalid();
+    const key = selectorKey(rawEntry.key);
+    const zone = rawEntry.terminal ? frame2.events.find((event) => event.zone.generation === rawEntry.generation)?.zone : frame2.zones.find((entry) => entry.generation === rawEntry.generation);
+    if (key === null || zone === void 0 || !key.startsWith(zone.side) || assignments.has(key) || generations.has(zone.generation))
+      return invalid();
+    assignments.set(key, { zone, terminal: rawEntry.terminal });
+    generations.add(zone.generation);
+  }
+  return assignments;
+}
+function validateHeads(buffers, assignments, expectedLength) {
+  if (expectedLength === 0)
+    return;
+  for (const [key, channel] of buffers) {
+    const assignment = assignments.get(key);
+    if (assignment === void 0) {
+      if (!Number.isNaN(channel.generation.at(0)))
+        invalid();
+    } else if (channel.generation.at(0) !== assignment.zone.generation || channel.lower.at(0) !== assignment.zone.lower || channel.upper.at(0) !== assignment.zone.upper || channel.terminal.at(0) !== Number(assignment.terminal))
+      invalid();
+  }
+}
+function validateCanonicalAssignments(buffers, assignments, frame2, capacity, expectedLength) {
+  const previousActive = /* @__PURE__ */ new Map();
+  for (const [key, channel] of buffers) {
+    if (expectedLength > 1 && channel.active.at(1) === 1)
+      previousActive.set(key, channel.generation.at(1));
+    else if (capacity === 1 && assignments.get(key)?.terminal)
+      previousActive.set(key, channel.generation.at(0));
+  }
+  const expectedAssignments = selectSupportResistanceAssignments(frame2, previousActive);
+  if (assignments.size !== expectedAssignments.size || [...expectedAssignments].some(([key, expected]) => {
+    const actual = assignments.get(key);
+    return actual === void 0 || actual.zone.generation !== expected.zone.generation || actual.terminal !== expected.terminal;
+  }))
+    invalid();
+}
+function readStreamIdentity(stream) {
+  const validIdentity = (entry) => entry === null || typeof entry === "string" && entry.length <= SUPPORT_RESISTANCE_LIMITS.snapshotString;
+  if (!isRecord(stream) || Object.keys(stream).length !== 2 || !validIdentity(stream.symbol) || !validIdentity(stream.interval))
+    return invalid();
+  return { symbol: stream.symbol, interval: stream.interval };
+}
+function stageSlot(value, expectedCapacity) {
+  const { record, channels, capacity } = readCapacity(value, expectedCapacity);
+  const engine = restoreSupportResistanceEngine(record.engine);
+  const frame2 = engine.frame();
+  if (record.lastTime !== frame2.time)
+    return invalid();
+  if (!Array.isArray(record.assignments) || record.assignments.length > SUPPORT_RESISTANCE_LIMITS.maxZones[1])
+    return invalid();
+  const expectedLength = Math.min(frame2.index + 1, capacity);
+  const buffers = readChannels(channels, capacity, frame2, expectedLength);
+  validateOccupancy(buffers, expectedLength);
+  const slot = createSupportResistanceSlot(engine, capacity, buffers);
+  const assignments = readAssignments(record.assignments, frame2);
+  validateHeads(buffers, assignments, expectedLength);
+  validateCanonicalAssignments(buffers, assignments, frame2, capacity, expectedLength);
+  const stream = readStreamIdentity(record.stream);
+  slot.symbol = stream.symbol;
+  slot.interval = stream.interval;
+  slot.assignments = assignments;
+  slot.lastTime = frame2.time;
+  return slot;
+}
 function restoreSupportResistanceSlot(value, expectedCapacity) {
   try {
-    if (!isRecord(value) || value.kind !== "ta.supportResistanceZones" || value.version !== 1 || !isRecord(value.channels))
-      return invalid();
-    if (Object.keys(value.channels).length !== SUPPORT_RESISTANCE_SELECTOR_KEYS.length)
-      return invalid();
-    const firstChannel = value.channels.support1;
-    if (!isRecord(firstChannel) || !isRecord(firstChannel.lower) || !Array.isArray(firstChannel.lower.values) || firstChannel.lower.values.length > MAX_SELECTOR_CAPACITY || !isBufferSnapshot(firstChannel.lower))
-      return invalid();
-    const capacity = firstChannel.lower.values.length;
-    if (capacity < 1 || capacity > MAX_SELECTOR_CAPACITY || expectedCapacity !== void 0 && expectedCapacity !== capacity)
-      return invalid();
-    const engine = restoreSupportResistanceEngine(value.engine);
-    const frame2 = engine.frame();
-    if (value.lastTime !== frame2.time)
-      return invalid();
-    if (!Array.isArray(value.assignments) || value.assignments.length > SUPPORT_RESISTANCE_LIMITS.maxZones[1])
-      return invalid();
-    const buffers = /* @__PURE__ */ new Map();
-    const expectedLength = Math.min(frame2.index + 1, capacity);
-    for (const key of SUPPORT_RESISTANCE_SELECTOR_KEYS) {
-      const channel = readChannel(value.channels[key], capacity, frame2.index < 0 ? -1 : frame2.index % capacity);
-      if (SELECTOR_FIELDS.some((field) => channel[field].length !== expectedLength))
-        return invalid();
-      for (let age = 0; age < expectedLength; age += 1) {
-        const lower = channel.lower.at(age);
-        const upper = channel.upper.at(age);
-        const generation = channel.generation.at(age);
-        const active = channel.active.at(age);
-        const terminal = channel.terminal.at(age);
-        if (active !== 0 && active !== 1 || terminal !== 0 && terminal !== 1 || active + terminal > 1)
-          return invalid();
-        if (active + terminal === 0) {
-          if (![lower, upper, generation].every(Number.isNaN))
-            return invalid();
-        } else if (!(lower > 0 && upper >= lower && Number.isSafeInteger(generation) && generation > 0 && generation <= 2 * (frame2.index + 1)))
-          return invalid();
-        if (terminal === 1 && age + 1 < expectedLength && (channel.generation.at(age + 1) !== generation || channel.active.at(age + 1) !== 1 || channel.lower.at(age + 1) !== lower || channel.upper.at(age + 1) !== upper))
-          return invalid();
-      }
-      buffers.set(key, channel);
-    }
-    for (let age = 0; age < expectedLength; age += 1) {
-      const seen = /* @__PURE__ */ new Set();
-      let occupied = 0;
-      for (const channel of buffers.values()) {
-        const generation = channel.generation.at(age);
-        if (Number.isNaN(generation))
-          continue;
-        if (seen.has(generation))
-          return invalid();
-        seen.add(generation);
-        occupied += 1;
-      }
-      if (occupied > SUPPORT_RESISTANCE_LIMITS.maxZones[1])
-        return invalid();
-    }
-    const slot = createSupportResistanceSlot(engine, capacity, buffers);
-    const assignments = /* @__PURE__ */ new Map();
-    const generations = /* @__PURE__ */ new Set();
-    for (const rawEntry of value.assignments) {
-      if (!isRecord(rawEntry) || typeof rawEntry.terminal !== "boolean")
-        return invalid();
-      const key = selectorKey(rawEntry.key);
-      const zone = rawEntry.terminal ? frame2.events.find((event) => event.zone.generation === rawEntry.generation)?.zone : frame2.zones.find((entry) => entry.generation === rawEntry.generation);
-      if (key === null || zone === void 0 || !key.startsWith(zone.side) || assignments.has(key) || generations.has(zone.generation))
-        return invalid();
-      assignments.set(key, { zone, terminal: rawEntry.terminal });
-      generations.add(zone.generation);
-    }
-    if (expectedLength > 0)
-      for (const [key, channel] of buffers) {
-        const assignment = assignments.get(key);
-        if (assignment === void 0) {
-          if (!Number.isNaN(channel.generation.at(0)))
-            return invalid();
-        } else if (channel.generation.at(0) !== assignment.zone.generation || channel.lower.at(0) !== assignment.zone.lower || channel.upper.at(0) !== assignment.zone.upper || channel.terminal.at(0) !== Number(assignment.terminal))
-          return invalid();
-      }
-    const previousActive = /* @__PURE__ */ new Map();
-    for (const [key, channel] of buffers) {
-      if (expectedLength > 1 && channel.active.at(1) === 1)
-        previousActive.set(key, channel.generation.at(1));
-      else if (capacity === 1 && assignments.get(key)?.terminal)
-        previousActive.set(key, channel.generation.at(0));
-    }
-    const expectedAssignments = selectSupportResistanceAssignments(frame2, previousActive);
-    if (assignments.size !== expectedAssignments.size || [...expectedAssignments].some(([key, expected]) => {
-      const actual = assignments.get(key);
-      return actual === void 0 || actual.zone.generation !== expected.zone.generation || actual.terminal !== expected.terminal;
-    }))
-      return invalid();
-    const stream = value.stream;
-    const validIdentity = (entry) => entry === null || typeof entry === "string" && entry.length <= SUPPORT_RESISTANCE_LIMITS.snapshotString;
-    if (!isRecord(stream) || Object.keys(stream).length !== 2 || !validIdentity(stream.symbol) || !validIdentity(stream.interval))
-      return invalid();
-    slot.symbol = stream.symbol;
-    slot.interval = stream.interval;
-    slot.assignments = assignments;
-    slot.lastTime = frame2.time;
-    return slot;
+    return stageSlot(value, expectedCapacity);
   } catch (error) {
     if (error instanceof SnapshotError)
       throw error;
-    return invalid();
+    if (error instanceof SupportResistanceError)
+      return invalid();
+    throw error;
   }
-}
-function isSupportResistanceSlot(value) {
-  return isRecord(value) && value.kind === "ta.supportResistanceZones" && "engine" in value;
 }
 
 // ../runtime/dist/ta/persistence.js

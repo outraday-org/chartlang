@@ -21,6 +21,14 @@ const entries: ReadonlyArray<ExampleMeta> = [
         primitives: ["ta.supportResistanceZones"],
     },
     {
+        id: "pivots-high-low",
+        label: "Pivot Points High Low",
+        description:
+            "ta.pivotsHighLow — swing highs and swing lows with independent per-side confirmation windows, up to eight recent pivot highs and eight recent pivot lows drawn as horizontal lines (solid while unbroken, dashed stopping at the first wick or close break) with price labels.",
+        category: "ta-pivots-utility",
+        primitives: ["ta.pivotsHighLow", "draw.line", "draw.text"],
+    },
+    {
         id: "standard-pivots",
         label: "Standard Pivots",
         description:

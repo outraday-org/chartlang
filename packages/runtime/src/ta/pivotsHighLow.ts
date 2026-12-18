@@ -32,20 +32,30 @@ type PivotsHighLowSlot = {
     readonly outputs: PivotsHighLowResult;
     readonly highBuffer: Float64RingBuffer;
     readonly lowBuffer: Float64RingBuffer;
-    readonly leftLength: number;
-    readonly rightLength: number;
+    readonly highLeftLength: number;
+    readonly highRightLength: number;
+    readonly lowLeftLength: number;
+    readonly lowRightLength: number;
     /**
-     * Trailing `leftLength + rightLength + 1` highs. `at(0)` is the
-     * most recent close (right-window head); `at(rightLength)` is the
-     * centre bar; `at(leftLength + rightLength)` is the oldest
+     * Trailing `highLeftLength + highRightLength + 1` highs. `at(0)` is the
+     * most recent close (right-window head); `at(highRightLength)` is the
+     * centre bar; `at(highLeftLength + highRightLength)` is the oldest
      * left-window bar.
      */
     readonly highWindow: Float64RingBuffer;
-    /** Trailing `leftLength + rightLength + 1` lows. */
+    /** Trailing `lowLeftLength + lowRightLength + 1` lows. */
     readonly lowWindow: Float64RingBuffer;
     /** Number of CLOSED bars folded into the slot so far. */
     barCount: number;
 };
+
+function resolveLength(
+    side: number | undefined,
+    shared: number | undefined,
+    fallback: number,
+): number {
+    return side ?? shared ?? fallback;
+}
 
 function getCtx(): RuntimeContext {
     const ctx = ACTIVE_RUNTIME_CONTEXT.current;
@@ -55,10 +65,17 @@ function getCtx(): RuntimeContext {
     return ctx;
 }
 
-function initSlot(capacity: number, leftLength: number, rightLength: number): PivotsHighLowSlot {
+function initSlot(
+    capacity: number,
+    highLeftLength: number,
+    highRightLength: number,
+    lowLeftLength: number,
+    lowRightLength: number,
+): PivotsHighLowSlot {
     const highBuffer = new Float64RingBuffer(capacity);
     const lowBuffer = new Float64RingBuffer(capacity);
-    const windowSize = leftLength + rightLength + 1;
+    const highWindowSize = highLeftLength + highRightLength + 1;
+    const lowWindowSize = lowLeftLength + lowRightLength + 1;
     return {
         outputs: Object.freeze({
             high: makeSeriesView<number>(highBuffer),
@@ -66,10 +83,12 @@ function initSlot(capacity: number, leftLength: number, rightLength: number): Pi
         }),
         highBuffer,
         lowBuffer,
-        leftLength,
-        rightLength,
-        highWindow: new Float64RingBuffer(windowSize),
-        lowWindow: new Float64RingBuffer(windowSize),
+        highLeftLength,
+        highRightLength,
+        lowLeftLength,
+        lowRightLength,
+        highWindow: new Float64RingBuffer(highWindowSize),
+        lowWindow: new Float64RingBuffer(lowWindowSize),
         barCount: 0,
     };
 }
@@ -119,23 +138,31 @@ function scanDownPivot(
 }
 
 /**
- * Pivots High Low — centred-window swing-pivot detector with
- * asymmetric `(leftLength, rightLength)` confirmation windows. For
- * each centre bar `c`, marks an **up-pivot** if `bar.high(c)` is
- * strictly greater than every `bar.high` in the `leftLength`-bar
- * left window AND greater-or-equal to every `bar.high` in the
- * `rightLength`-bar right window (matches Pine `ta.pivothigh`
- * tie-break — equal highs to the right do not disqualify the centre).
- * Mirrors for **down-pivot** with `bar.low` (strict-less on left,
- * leq on right).
+ * Pivots High Low — centred-window swing-pivot detector with optional
+ * independent per-side confirmation windows (`highLeftLength`,
+ * `highRightLength`, `lowLeftLength`, `lowRightLength`), each falling
+ * back to the shared `(leftLength, rightLength)` options and then to
+ * `4`:
  *
- * Output is centred — at live bar `t`, the value emitted at
- * `high.current` / `low.current` is the pivot status of bar `t −
- * rightLength` (when bar `t` closes, we now have enough right-
- * window bars to confirm bar `t − rightLength`). The most recent
- * `rightLength` slots of each Series are intentionally NaN
- * (pending right-window confirmation). Warmup is `leftLength +
- * rightLength` bars before the first confirmed centre.
+ * - `highLeft  = opts?.highLeftLength  ?? opts?.leftLength  ?? 4`
+ * - `highRight = opts?.highRightLength ?? opts?.rightLength ?? 4`
+ * - `lowLeft   = opts?.lowLeftLength   ?? opts?.leftLength  ?? 4`
+ * - `lowRight  = opts?.lowRightLength  ?? opts?.rightLength ?? 4`
+ *
+ * For each centre bar `c`, marks an **up-pivot** if `bar.high(c)` is
+ * strictly greater than every `bar.high` in the `highLeft`-bar left
+ * window AND greater-or-equal to every `bar.high` in the `highRight`-bar
+ * right window (matches Pine `ta.pivothigh` tie-break — equal highs to
+ * the right do not disqualify the centre). Mirrors for **down-pivot**
+ * with `bar.low` over `(lowLeft, lowRight)` (strict-less on left, leq
+ * on right).
+ *
+ * Output is centred independently per side — at live bar `t`,
+ * `high.current` reports the up-pivot status of bar `t − highRight`
+ * (warming up after `highLeft + highRight` bars) and `low.current`
+ * reports the down-pivot status of bar `t − lowRight` (warming up after
+ * `lowLeft + lowRight` bars). Full warmup for both sides is
+ * `max(highLeft + highRight, lowLeft + lowRight)` bars.
  *
  * Outputs encode **price levels**: `high.current` =
  * `bar.high(centre)` when up-pivot, NaN otherwise; `low.current` =
@@ -145,14 +172,19 @@ function scanDownPivot(
  *
  * @formula  high = bar.high(centre) when bar.high(centre) > every left high AND ≥ every right high, NaN otherwise ;
  *           low  = bar.low(centre)  when bar.low(centre)  < every left low  AND ≤ every right low,  NaN otherwise
- * @warmup   leftLength + rightLength
- * @anchors  leftLength, rightLength
+ * @warmup   max(highLeftLength + highRightLength, lowLeftLength + lowRightLength)
+ * @anchors  highLeftLength, highRightLength, lowLeftLength, lowRightLength, leftLength, rightLength
  * @since 0.2
  * @stable
  *
  * @example
  *     // import { ta } from "@invinite-org/chartlang-core";
- *     // const p = ta.pivotsHighLow({ leftLength: 4, rightLength: 4 });
+ *     // const p = ta.pivotsHighLow({
+ *     //     highLeftLength: 10,
+ *     //     highRightLength: 10,
+ *     //     lowLeftLength: 6,
+ *     //     lowRightLength: 6,
+ *     // });
  *     // plot(p.high);
  *     // plot(p.low);
  */
@@ -160,9 +192,25 @@ export function pivotsHighLow(slotId: string, opts?: PivotsHighLowOpts): PivotsH
     const ctx = getCtx();
     let slot = ctx.stream.taSlots.get(slotId) as PivotsHighLowSlot | undefined;
     if (slot === undefined) {
-        const leftLength = opts?.leftLength ?? DEFAULT_LEFT;
-        const rightLength = opts?.rightLength ?? DEFAULT_RIGHT;
-        slot = initSlot(ctx.stream.ohlcv.close.capacity, leftLength, rightLength);
+        const highLeftLength = resolveLength(opts?.highLeftLength, opts?.leftLength, DEFAULT_LEFT);
+        const highRightLength = resolveLength(
+            opts?.highRightLength,
+            opts?.rightLength,
+            DEFAULT_RIGHT,
+        );
+        const lowLeftLength = resolveLength(opts?.lowLeftLength, opts?.leftLength, DEFAULT_LEFT);
+        const lowRightLength = resolveLength(
+            opts?.lowRightLength,
+            opts?.rightLength,
+            DEFAULT_RIGHT,
+        );
+        slot = initSlot(
+            ctx.stream.ohlcv.close.capacity,
+            highLeftLength,
+            highRightLength,
+            lowLeftLength,
+            lowRightLength,
+        );
         ctx.stream.taSlots.set(slotId, slot);
     }
     const bar = ctx.stream.bar;
@@ -171,50 +219,49 @@ export function pivotsHighLow(slotId: string, opts?: PivotsHighLowOpts): PivotsH
     // real number (and the ring `append` stores a number, not a proxy).
     const high = +bar.high;
     const low = +bar.low;
-    const windowSize = slot.leftLength + slot.rightLength + 1;
+    const highWindowSize = slot.highLeftLength + slot.highRightLength + 1;
+    const lowWindowSize = slot.lowLeftLength + slot.lowRightLength + 1;
 
     if (ctx.isTick) {
-        // Tick: substitute head (age 0) with the tick's high/low; centre
-        // is still at age `rightLength` in the closed window. Warmup
-        // requires `barCount >= windowSize`.
-        if (slot.barCount < windowSize) {
-            slot.highBuffer.replaceHead(Number.NaN);
-            slot.lowBuffer.replaceHead(Number.NaN);
-        } else {
-            slot.highBuffer.replaceHead(
-                scanUpPivot(slot.highWindow, high, slot.leftLength, slot.rightLength),
-            );
-            slot.lowBuffer.replaceHead(
-                scanDownPivot(slot.lowWindow, low, slot.leftLength, slot.rightLength),
-            );
-        }
+        // Tick: substitute head (age 0) with the tick's high/low when that
+        // side has a non-zero right window; centre is at age `rightLength`
+        // in the closed window. Warmup is checked independently per side.
+        slot.highBuffer.replaceHead(
+            slot.barCount < highWindowSize
+                ? Number.NaN
+                : scanUpPivot(slot.highWindow, high, slot.highLeftLength, slot.highRightLength),
+        );
+        slot.lowBuffer.replaceHead(
+            slot.barCount < lowWindowSize
+                ? Number.NaN
+                : scanDownPivot(slot.lowWindow, low, slot.lowLeftLength, slot.lowRightLength),
+        );
     } else {
         slot.highWindow.append(high);
         slot.lowWindow.append(low);
         slot.barCount += 1;
-        if (slot.barCount < windowSize) {
-            slot.highBuffer.append(Number.NaN);
-            slot.lowBuffer.append(Number.NaN);
-        } else {
-            // Close-side: head (age 0) IS this bar's high/low — pass
-            // `headHigh = highWindow.at(0)` (no substitution).
-            slot.highBuffer.append(
-                scanUpPivot(
-                    slot.highWindow,
-                    slot.highWindow.at(0),
-                    slot.leftLength,
-                    slot.rightLength,
-                ),
-            );
-            slot.lowBuffer.append(
-                scanDownPivot(
-                    slot.lowWindow,
-                    slot.lowWindow.at(0),
-                    slot.leftLength,
-                    slot.rightLength,
-                ),
-            );
-        }
+        // Close-side: head (age 0) IS this bar's high/low — pass
+        // `headHigh = highWindow.at(0)` / `headLow = lowWindow.at(0)`.
+        slot.highBuffer.append(
+            slot.barCount < highWindowSize
+                ? Number.NaN
+                : scanUpPivot(
+                      slot.highWindow,
+                      slot.highWindow.at(0),
+                      slot.highLeftLength,
+                      slot.highRightLength,
+                  ),
+        );
+        slot.lowBuffer.append(
+            slot.barCount < lowWindowSize
+                ? Number.NaN
+                : scanDownPivot(
+                      slot.lowWindow,
+                      slot.lowWindow.at(0),
+                      slot.lowLeftLength,
+                      slot.lowRightLength,
+                  ),
+        );
     }
     return slot.outputs;
 }

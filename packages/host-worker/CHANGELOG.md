@@ -1,5 +1,11 @@
 # @invinite-org/chartlang-host-worker
 
+## 1.8.2
+
+### Patch Changes
+
+- Rebuild the bundled worker runtime to pick up per-side `ta.pivotsHighLow` windows from `@invinite-org/chartlang-runtime@1.17.0`.
+
 ## 1.8.1
 
 ### Patch Changes

@@ -450,6 +450,10 @@ declare module "@invinite-org/chartlang-core" {
     export type PivotsHighLowOpts = Readonly<{
         leftLength?: number;
         rightLength?: number;
+        highLeftLength?: number;
+        highRightLength?: number;
+        lowLeftLength?: number;
+        lowRightLength?: number;
         offset?: number;
     }>;
     export type PivotsHighLowResult = Readonly<{

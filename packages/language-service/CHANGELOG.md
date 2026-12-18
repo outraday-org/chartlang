@@ -1,5 +1,13 @@
 # @invinite-org/chartlang-language-service
 
+## 1.6.10
+
+### Patch Changes
+
+- Updated dependencies
+  - @invinite-org/chartlang-core@1.18.0
+  - @invinite-org/chartlang-compiler@1.18.0
+
 ## 1.6.9
 
 ### Patch Changes

@@ -1,5 +1,20 @@
 # @invinite-org/chartlang-host-quickjs
 
+## 1.10.3
+
+### Patch Changes
+
+- Updated dependencies
+  - @invinite-org/chartlang-host-worker@1.8.2
+
+## 1.10.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @invinite-org/chartlang-core@1.18.0
+  - @invinite-org/chartlang-runtime@1.17.0
+
 ## 1.10.1
 
 ### Patch Changes
