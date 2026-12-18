@@ -172,7 +172,7 @@ function pushBounded(levels: number[], value: number): void {
 }
 
 function findNearestUnbrokenHigh(levels: readonly number[], close: number): number {
-    if (levels.length === 0) return Number.NaN;
+    if (levels.length === 0 || !Number.isFinite(close)) return Number.NaN;
     let bestAbove = Number.POSITIVE_INFINITY;
     let lowest = Number.POSITIVE_INFINITY;
     for (let i = 0; i < levels.length; i += 1) {
@@ -184,7 +184,7 @@ function findNearestUnbrokenHigh(levels: readonly number[], close: number): numb
 }
 
 function findNearestUnbrokenLow(levels: readonly number[], close: number): number {
-    if (levels.length === 0) return Number.NaN;
+    if (levels.length === 0 || !Number.isFinite(close)) return Number.NaN;
     let bestBelow = Number.NEGATIVE_INFINITY;
     let highest = Number.NEGATIVE_INFINITY;
     for (let i = 0; i < levels.length; i += 1) {
@@ -382,8 +382,10 @@ export function pivotsHighLow(slotId: string, opts?: PivotsHighLowOpts): PivotsH
     } else {
         slot.prevClosedLastHigh = slot.lastConfirmedHigh;
         slot.prevClosedLastLow = slot.lastConfirmedLow;
-        slot.prevClosedUnbrokenHighs = slot.unbrokenHighs.slice();
-        slot.prevClosedUnbrokenLows = slot.unbrokenLows.slice();
+        // Aliased, never copied: every update below REPLACES `slot.unbrokenHighs` / `Lows` with the fresh array
+        // `evaluateUnbrokenBreaks` returns (its early return copies too), so the snapshot is never mutated.
+        slot.prevClosedUnbrokenHighs = slot.unbrokenHighs;
+        slot.prevClosedUnbrokenLows = slot.unbrokenLows;
 
         slot.highWindow.append(high);
         slot.lowWindow.append(low);

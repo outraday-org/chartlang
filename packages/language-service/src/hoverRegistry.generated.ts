@@ -4664,7 +4664,7 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "fqn": "PivotsHighLowResult",
         "kind": "type",
         "title": "PivotsHighLowResult",
-        "summary": "The eight-series result of `ta.pivotsHighLow`:",
+        "summary": "The eight-series result of `ta.pivotsHighLow`: the confirmation impulses\n`high` / `low`, the forward-filled levels `lastHigh` / `lastLow`, the nearest\nunbroken levels `nearestUnbrokenHigh` / `nearestUnbrokenLow`, and the break\nevents `unbrokenHighBreak` / `unbrokenLowBreak`.",
         "examples": [
             "const p = ta.pivotsHighLow({ leftLength: 4, rightLength: 4 });\nplot(p.high);\nplot(p.low);"
         ],

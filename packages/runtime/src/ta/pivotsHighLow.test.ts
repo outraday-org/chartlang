@@ -567,7 +567,7 @@ describe("ta.pivotsHighLow forward-fill, nearest unbroken & break tracking", () 
         expect(out[7].brk).toBe(false);
     });
 
-    it("nearestUnbrokenHigh / nearestUnbrokenLow select closest level and fall back when close is past all levels", () => {
+    it("nearestUnbrokenHigh / nearestUnbrokenLow select the closest level and answer NaN without a finite close", () => {
         // Use close-rule so wick doesn't break levels, and test fallback when close is NaN or past level.
         // Pivot highs: 20 (bar 1 -> confirms bar 2), 15 (bar 4 -> confirms bar 5).
         // Pivot lows: 5 (bar 3 -> confirms bar 4), 8 (bar 6 -> confirms bar 7).
@@ -580,7 +580,7 @@ describe("ta.pivotsHighLow forward-fill, nearest unbroken & break tracking", () 
             makeOhlcBar(12, 8, 10, 5), // confirms high 15 -> highs=[20,15], lows=[5]
             makeOhlcBar(12, 7, 10, 6), // pivot low 7
             makeOhlcBar(13, 9, 11, 7), // confirms low 7 -> lows=[5,7], close=11 -> nearestLow=7, nearestHigh=15
-            makeOhlcBar(14, 10, Number.NaN, 8), // NaN close -> probe NaN (no break), fallback lowest high=15, highest low=7
+            makeOhlcBar(14, 10, Number.NaN, 8), // NaN close -> probe NaN (no break), and no price to be nearest to -> NaN
         ];
         const out = harness(bars, bars.length + 1, () => {
             const p = pivotsHighLow("slot", { leftLength: 1, rightLength: 1, breakRule: "close" });
@@ -595,15 +595,15 @@ describe("ta.pivotsHighLow forward-fill, nearest unbroken & break tracking", () 
         expect(out[7].nl).toBe(7);
         expect(out[8].hb).toBe(false);
         expect(out[8].lb).toBe(false);
-        expect(out[8].nh).toBe(15);
-        expect(out[8].nl).toBe(7);
+        expect(out[8].nh).toBeNaN();
+        expect(out[8].nl).toBeNaN();
     });
 
     it("caps tracked unbroken pivots at 64 per side by evicting oldest", () => {
         // Construct 66 strictly descending pivot highs (200, 199, ..., 135) with left=1, right=1
-        // so none are broken while forming, then probe 199.5 (breaks 199 and below, NOT 200).
-        // Since 200 and 199 were evicted (66 pivots -> oldest 2 evicted -> remaining 198..135),
-        // probing 198.5 breaks everything remaining and nearestUnbrokenHigh becomes NaN (proving 200 & 199 were evicted).
+        // so none are broken while forming. 66 pivots -> the oldest 2 (200, 199) are evicted -> 198..135 remain.
+        // Probing 198.5 breaks everything remaining, so nearestUnbrokenHigh becomes NaN — it would stay finite if
+        // 200 or 199 were still tracked.
         const bars: Bar[] = [];
         let idx = 0;
         for (let p = 0; p < 66; p += 1) {

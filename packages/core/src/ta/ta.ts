@@ -2080,7 +2080,10 @@ export type PivotsHighLowOpts = Readonly<{
 }>;
 
 /**
- * The eight-series result of `ta.pivotsHighLow`:
+ * The eight-series result of `ta.pivotsHighLow`: the confirmation impulses
+ * `high` / `low`, the forward-filled levels `lastHigh` / `lastLow`, the nearest
+ * unbroken levels `nearestUnbrokenHigh` / `nearestUnbrokenLow`, and the break
+ * events `unbrokenHighBreak` / `unbrokenLowBreak`.
  *
  * - `high` / `low`: centred swing-high / swing-low confirmation impulses
  *   (`bar.high(centre)` / `bar.low(centre)` on the confirmation bar, `NaN`
@@ -2090,7 +2093,10 @@ export type PivotsHighLowOpts = Readonly<{
  * - `nearestUnbrokenHigh` / `nearestUnbrokenLow`: nearest currently unbroken
  *   confirmed pivot high `>= bar.close` (falling back to lowest unbroken high)
  *   and low `<= bar.close` (falling back to highest unbroken low), or `NaN`
- *   when no unbroken pivots remain (tracked set capped at 64 per side).
+ *   when no unbroken pivots remain, or when `bar.close` is not finite. The
+ *   tracked set is capped at 64 per side (oldest evicted) — wider than a chart
+ *   that draws only its most recent pivots, so a break of an older, undrawn
+ *   pivot still fires.
  * - `unbrokenHighBreak` / `unbrokenLowBreak`: boolean event series that emit
  *   `true` on a bar whose break probe (`bar.high`/`bar.low` for `"wick"`,
  *   `bar.close` for `"close"`) strictly breaks at least one currently unbroken

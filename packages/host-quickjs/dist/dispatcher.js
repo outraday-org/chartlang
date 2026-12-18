@@ -14449,7 +14449,7 @@ function pushBounded(levels, value) {
   }
 }
 function findNearestUnbrokenHigh(levels, close2) {
-  if (levels.length === 0)
+  if (levels.length === 0 || !Number.isFinite(close2))
     return Number.NaN;
   let bestAbove = Number.POSITIVE_INFINITY;
   let lowest2 = Number.POSITIVE_INFINITY;
@@ -14463,7 +14463,7 @@ function findNearestUnbrokenHigh(levels, close2) {
   return bestAbove !== Number.POSITIVE_INFINITY ? bestAbove : lowest2;
 }
 function findNearestUnbrokenLow(levels, close2) {
-  if (levels.length === 0)
+  if (levels.length === 0 || !Number.isFinite(close2))
     return Number.NaN;
   let bestBelow = Number.NEGATIVE_INFINITY;
   let highest2 = Number.NEGATIVE_INFINITY;
@@ -14526,8 +14526,8 @@ function pivotsHighLow(slotId, opts) {
   } else {
     slot.prevClosedLastHigh = slot.lastConfirmedHigh;
     slot.prevClosedLastLow = slot.lastConfirmedLow;
-    slot.prevClosedUnbrokenHighs = slot.unbrokenHighs.slice();
-    slot.prevClosedUnbrokenLows = slot.unbrokenLows.slice();
+    slot.prevClosedUnbrokenHighs = slot.unbrokenHighs;
+    slot.prevClosedUnbrokenLows = slot.unbrokenLows;
     slot.highWindow.append(high);
     slot.lowWindow.append(low);
     slot.barCount += 1;
