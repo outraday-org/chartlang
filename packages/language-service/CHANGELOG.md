@@ -1,5 +1,22 @@
 # @invinite-org/chartlang-language-service
 
+## 1.7.0
+
+### Minor Changes
+
+- f5fab88: Extend `ta.pivotsHighLow`, `ta.williamsFractal`, and `ta.supertrend` outputs:
+
+  - `ta.pivotsHighLow`: add `breakRule?: "wick" | "close"` option (default `"wick"`) and `lastHigh`, `lastLow`, `nearestUnbrokenHigh`, `nearestUnbrokenLow`, `unbrokenHighBreak`, `unbrokenLowBreak` series (bounded 64-pivot tracking per side, tick-safe non-mutating replay, matching the chart break-line semantics).
+  - `ta.williamsFractal`: add forward-filled `lastUp` and `lastDown` series.
+  - `ta.supertrend`: add mutually exclusive `bull` and `bear` regime series alongside `line` and `direction`.
+  - Regenerate compiler ambient shim, QuickJS dispatcher bundle, language-service hover registry, primitive docs, and skills reference.
+
+### Patch Changes
+
+- Updated dependencies [f5fab88]
+  - @invinite-org/chartlang-core@1.19.0
+  - @invinite-org/chartlang-compiler@1.19.0
+
 ## 1.6.10
 
 ### Patch Changes
