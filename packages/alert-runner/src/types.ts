@@ -67,6 +67,7 @@ export type AlertBar = Readonly<{
     low: number;
     close: number;
     volume: number;
+    vwap?: number | null;
     closeTime?: number;
 }>;
 

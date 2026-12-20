@@ -79,6 +79,7 @@ export function toRuntimeBar(bar: AlertBar, symbol: string, interval: string): B
         hlc3: (high + low + close) / 3,
         ohlc4: (open + high + low + close) / 4,
         hlcc4: (high + low + close + close) / 4,
+        ...(bar.vwap === undefined ? {} : { vwap: bar.vwap }),
         ...(bar.closeTime === undefined ? {} : { closeTime: bar.closeTime }),
         point: (_offset: number, price: number) => ({ time, price }),
     };
@@ -101,6 +102,7 @@ export function projectBar(bar: AlertBar): AlertBar {
         low: bar.low,
         close: bar.close,
         volume: bar.volume,
+        ...(bar.vwap === undefined ? {} : { vwap: bar.vwap }),
         ...(bar.closeTime === undefined ? {} : { closeTime: bar.closeTime }),
     };
 }

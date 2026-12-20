@@ -80,6 +80,8 @@ declare module "@invinite-org/chartlang-core" {
         readonly hlc3: Price;
         readonly ohlc4: Price;
         readonly hlcc4: Price;
+        /** Optional host-supplied per-bar VWAP; absent/null/<=0 falls back to hlc3. */
+        readonly vwap?: Price | null | undefined;
         readonly viewport?: BarViewport;
         /** The host's real close instant for THIS bar; absent means absent. */
         readonly closeTime?: Time | undefined;

@@ -60,6 +60,19 @@ function resolveHostCloseTime(rawBar: Bar, barTime: number): number | undefined 
 }
 
 /**
+ * Runtime boundary for the host's optional per-bar VWAP (`Bar.vwap`).
+ * Accepted ONLY when finite and strictly positive (`> 0`); absent, `null`,
+ * `NaN`, non-finite, or `<= 0` legacy sentinels resolve to `undefined` so
+ * `ta.vwap` / `ta.anchoredVwap` fall back to `hlc3`.
+ */
+function resolveHostVwap(rawBar: Bar): number | undefined {
+    const { vwap } = rawBar;
+    if (vwap === undefined || vwap === null) return undefined;
+    if (!Number.isFinite(vwap) || vwap <= 0) return undefined;
+    return vwap;
+}
+
+/**
  * The per-stream OHLCV ring-buffer set. Each field is a
  * `Float64RingBuffer` of identical capacity. Derived sources
  * (`hl2`, `hlc3`, `ohlc4`, `hlcc4`) are pre-computed by Task 6's
@@ -84,6 +97,7 @@ export type OhlcvBuffers = {
     readonly low: Float64RingBuffer;
     readonly close: Float64RingBuffer;
     readonly volume: Float64RingBuffer;
+    readonly vwap: Float64RingBuffer;
     readonly hl2: Float64RingBuffer;
     readonly hlc3: Float64RingBuffer;
     readonly ohlc4: Float64RingBuffer;
@@ -127,6 +141,11 @@ export type BarView = {
     hlc3: PriceSeries;
     ohlc4: PriceSeries;
     hlcc4: PriceSeries;
+    /**
+     * Optional host-supplied per-bar VWAP for the head bar, or `undefined` when
+     * absent, `null`, non-finite, or `<= 0`.
+     */
+    vwap: number | undefined;
     symbol: string;
     interval: string;
     /**
@@ -237,6 +256,11 @@ function recomputeDerivedBuffers(ohlcv: OhlcvBuffers, snapshot: StreamSnapshot):
     ohlcv.hlc3.restoreFromSnapshotBuffer({ headIndex, filled, values: derived.hlc3 });
     ohlcv.ohlc4.restoreFromSnapshotBuffer({ headIndex, filled, values: derived.ohlc4 });
     ohlcv.hlcc4.restoreFromSnapshotBuffer({ headIndex, filled, values: derived.hlcc4 });
+    ohlcv.vwap.restoreFromSnapshotBuffer({
+        headIndex,
+        filled,
+        values: new Array<number | null>(capacity).fill(null),
+    });
 }
 
 /**
@@ -270,6 +294,7 @@ export function createStreamState(args: {
         low: new Float64RingBuffer(capacity),
         close: new Float64RingBuffer(capacity),
         volume: new Float64RingBuffer(capacity),
+        vwap: new Float64RingBuffer(capacity),
         hl2: new Float64RingBuffer(capacity),
         hlc3: new Float64RingBuffer(capacity),
         ohlc4: new Float64RingBuffer(capacity),
@@ -303,6 +328,7 @@ export function createStreamState(args: {
         hlc3: seriesViews.hlc3 as PriceSeries,
         ohlc4: seriesViews.ohlc4 as PriceSeries,
         hlcc4: seriesViews.hlcc4 as PriceSeries,
+        vwap: undefined,
         symbol,
         interval,
         closeTime: undefined,
@@ -359,6 +385,7 @@ export function createStreamState(args: {
             // lookback state (it is absent from `StreamSnapshot` on purpose).
             // The next feed event re-supplies it.
             bar.closeTime = undefined;
+            bar.vwap = undefined;
         },
     };
     return stream;
@@ -376,6 +403,7 @@ export function createStreamState(args: {
  */
 export function appendBarToStream(stream: StreamState, rawBar: Bar): void {
     const values = deriveBarSources(rawBar);
+    const vwap = resolveHostVwap(rawBar);
     const { ohlcv, bar } = stream;
     ohlcv.time.append(rawBar.time);
     ohlcv.open.append(rawBar.open);
@@ -383,6 +411,7 @@ export function appendBarToStream(stream: StreamState, rawBar: Bar): void {
     ohlcv.low.append(rawBar.low);
     ohlcv.close.append(rawBar.close);
     ohlcv.volume.append(rawBar.volume);
+    ohlcv.vwap.append(vwap ?? Number.NaN);
     ohlcv.hl2.append(values.hl2);
     ohlcv.hlc3.append(values.hlc3);
     ohlcv.ohlc4.append(values.ohlc4);
@@ -393,6 +422,7 @@ export function appendBarToStream(stream: StreamState, rawBar: Bar): void {
     bar.time = rawBar.time;
     bar.symbol = rawBar.symbol;
     bar.interval = rawBar.interval;
+    bar.vwap = vwap;
     bar.closeTime = resolveHostCloseTime(rawBar, rawBar.time);
 }
 
@@ -413,6 +443,7 @@ export function replaceStreamHead(stream: StreamState, rawBar: Bar): void {
         return;
     }
     const values = deriveBarSources(rawBar);
+    const vwap = resolveHostVwap(rawBar);
     const { ohlcv, bar } = stream;
     ohlcv.time.replaceHead(rawBar.time);
     ohlcv.open.replaceHead(rawBar.open);
@@ -420,6 +451,7 @@ export function replaceStreamHead(stream: StreamState, rawBar: Bar): void {
     ohlcv.low.replaceHead(rawBar.low);
     ohlcv.close.replaceHead(rawBar.close);
     ohlcv.volume.replaceHead(rawBar.volume);
+    ohlcv.vwap.replaceHead(vwap ?? Number.NaN);
     ohlcv.hl2.replaceHead(values.hl2);
     ohlcv.hlc3.replaceHead(values.hlc3);
     ohlcv.ohlc4.replaceHead(values.ohlc4);
@@ -428,6 +460,7 @@ export function replaceStreamHead(stream: StreamState, rawBar: Bar): void {
     bar.time = rawBar.time;
     bar.symbol = rawBar.symbol;
     bar.interval = rawBar.interval;
+    bar.vwap = vwap;
     bar.closeTime = resolveHostCloseTime(rawBar, rawBar.time);
 }
 
@@ -444,11 +477,13 @@ export function replaceStreamHead(stream: StreamState, rawBar: Bar): void {
  */
 export function replaceTickHead(stream: StreamState, rawBar: Bar): void {
     const values = deriveBarSources(rawBar);
+    const vwap = resolveHostVwap(rawBar);
     const { ohlcv, bar } = stream;
     ohlcv.close.replaceHead(rawBar.close);
     ohlcv.high.replaceHead(rawBar.high);
     ohlcv.low.replaceHead(rawBar.low);
     ohlcv.volume.replaceHead(rawBar.volume);
+    ohlcv.vwap.replaceHead(vwap ?? Number.NaN);
     ohlcv.hl2.replaceHead(values.hl2);
     ohlcv.hlc3.replaceHead(values.hlc3);
     ohlcv.ohlc4.replaceHead(values.ohlc4);
@@ -459,6 +494,7 @@ export function replaceTickHead(stream: StreamState, rawBar: Bar): void {
     // The close fact is neither, so a tick MAY revise the in-progress bar's
     // real close — validated against the live bar start, which the tick did not
     // move.
+    bar.vwap = vwap;
     bar.closeTime = resolveHostCloseTime(rawBar, bar.time);
 }
 

@@ -55,6 +55,8 @@ export function barFromStream(stream: StreamState, age: number): Bar {
     const low = stream.ohlcv.low.at(age);
     const close = stream.ohlcv.close.at(age);
     const barTime = stream.ohlcv.time.at(age);
+    const rawVwap = stream.ohlcv.vwap.at(age);
+    const vwap = Number.isFinite(rawVwap) && rawVwap > 0 ? rawVwap : undefined;
     return {
         time: barTime,
         open,
@@ -62,6 +64,7 @@ export function barFromStream(stream: StreamState, age: number): Bar {
         low,
         close,
         volume: stream.ohlcv.volume.at(age),
+        ...(vwap === undefined ? {} : { vwap }),
         symbol: stream.bar.symbol,
         interval: stream.bar.interval,
         hl2: (high + low) / 2,

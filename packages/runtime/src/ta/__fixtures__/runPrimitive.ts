@@ -26,6 +26,13 @@ const TEST_CAPABILITIES: Capabilities = {
     maxTickHz: 10,
 };
 
+function resolveBarVwap(bar: Bar): number | undefined {
+    const { vwap } = bar;
+    if (vwap === undefined || vwap === null) return undefined;
+    if (!Number.isFinite(vwap) || vwap <= 0) return undefined;
+    return vwap;
+}
+
 /**
  * Lightweight harness for unit-testing a single `ta.*` primitive without
  * involving the full `createScriptRunner` lifecycle. Constructs a minimal
@@ -86,12 +93,14 @@ export function harness<T>(
             const hlc3 = (bar.high + bar.low + bar.close) / 3;
             const ohlc4 = (bar.open + bar.high + bar.low + bar.close) / 4;
             const hlcc4 = (bar.high + bar.low + bar.close + bar.close) / 4;
+            const vwap = resolveBarVwap(bar);
             stream.ohlcv.time.append(bar.time);
             stream.ohlcv.open.append(bar.open);
             stream.ohlcv.high.append(bar.high);
             stream.ohlcv.low.append(bar.low);
             stream.ohlcv.close.append(bar.close);
             stream.ohlcv.volume.append(bar.volume);
+            stream.ohlcv.vwap.append(vwap ?? Number.NaN);
             stream.ohlcv.hl2.append(hl2);
             stream.ohlcv.hlc3.append(hlc3);
             stream.ohlcv.ohlc4.append(ohlc4);
@@ -101,6 +110,7 @@ export function harness<T>(
             // `seriesViews.*` proxies (number-coercible, history-indexable) so
             // a primitive that mishandles the proxy fails here, not in prod.
             stream.bar.time = bar.time;
+            stream.bar.vwap = vwap;
             updateFallbackViewport(stream);
             ctx.isTick = false;
             out.push(step(bar, ctx));
@@ -123,16 +133,19 @@ export function tick<T>(ctxRef: { ctx: RuntimeContext }, tickBar: Bar, step: () 
     const hlc3 = (tickBar.high + tickBar.low + tickBar.close) / 3;
     const ohlc4 = (tickBar.open + tickBar.high + tickBar.low + tickBar.close) / 4;
     const hlcc4 = (tickBar.high + tickBar.low + tickBar.close + tickBar.close) / 4;
+    const vwap = resolveBarVwap(tickBar);
     stream.ohlcv.close.replaceHead(tickBar.close);
     stream.ohlcv.high.replaceHead(tickBar.high);
     stream.ohlcv.low.replaceHead(tickBar.low);
     stream.ohlcv.volume.replaceHead(tickBar.volume);
+    stream.ohlcv.vwap.replaceHead(vwap ?? Number.NaN);
     stream.ohlcv.hl2.replaceHead(hl2);
     stream.ohlcv.hlc3.replaceHead(hlc3);
     stream.ohlcv.ohlc4.replaceHead(ohlc4);
     stream.ohlcv.hlcc4.replaceHead(hlcc4);
     // Mirror `onBarTick`: no `BarView` scalar writes — the close-side proxies
     // read the replaced ring head live.
+    stream.bar.vwap = vwap;
     updateFallbackViewport(stream);
     ACTIVE_RUNTIME_CONTEXT.current = ctx;
     ctx.isTick = true;
@@ -202,12 +215,14 @@ export function harnessWithCtx<T>(
             const hlc3 = (bar.high + bar.low + bar.close) / 3;
             const ohlc4 = (bar.open + bar.high + bar.low + bar.close) / 4;
             const hlcc4 = (bar.high + bar.low + bar.close + bar.close) / 4;
+            const vwap = resolveBarVwap(bar);
             stream.ohlcv.time.append(bar.time);
             stream.ohlcv.open.append(bar.open);
             stream.ohlcv.high.append(bar.high);
             stream.ohlcv.low.append(bar.low);
             stream.ohlcv.close.append(bar.close);
             stream.ohlcv.volume.append(bar.volume);
+            stream.ohlcv.vwap.append(vwap ?? Number.NaN);
             stream.ohlcv.hl2.append(hl2);
             stream.ohlcv.hlc3.append(hlc3);
             stream.ohlcv.ohlc4.append(ohlc4);
@@ -215,6 +230,7 @@ export function harnessWithCtx<T>(
             // See `harness` — only the scalar `time` is written; OHLCV/derived
             // fields stay the live proxies, matching the real `onBarClose`.
             stream.bar.time = bar.time;
+            stream.bar.vwap = vwap;
             updateFallbackViewport(stream);
             ctx.isTick = false;
             out.push(step(bar, ctx));
@@ -281,12 +297,14 @@ export function withPrefilledContext<T>(
         const hlc3 = (bar.high + bar.low + bar.close) / 3;
         const ohlc4 = (bar.open + bar.high + bar.low + bar.close) / 4;
         const hlcc4 = (bar.high + bar.low + bar.close + bar.close) / 4;
+        const vwap = resolveBarVwap(bar);
         stream.ohlcv.time.append(bar.time);
         stream.ohlcv.open.append(bar.open);
         stream.ohlcv.high.append(bar.high);
         stream.ohlcv.low.append(bar.low);
         stream.ohlcv.close.append(bar.close);
         stream.ohlcv.volume.append(bar.volume);
+        stream.ohlcv.vwap.append(vwap ?? Number.NaN);
         stream.ohlcv.hl2.append(hl2);
         stream.ohlcv.hlc3.append(hlc3);
         stream.ohlcv.ohlc4.append(ohlc4);
@@ -294,6 +312,7 @@ export function withPrefilledContext<T>(
         // See `harness` — only the scalar `time` is written; OHLCV/derived
         // fields stay the live proxies, matching the real `onBarClose`.
         stream.bar.time = bar.time;
+        stream.bar.vwap = vwap;
     }
     updateFallbackViewport(stream);
 

@@ -1867,6 +1867,14 @@ function resolveHostCloseTime(rawBar, barTime) {
     return void 0;
   return closeTime > barTime ? closeTime : void 0;
 }
+function resolveHostVwap(rawBar) {
+  const { vwap: vwap2 } = rawBar;
+  if (vwap2 === void 0 || vwap2 === null)
+    return void 0;
+  if (!Number.isFinite(vwap2) || vwap2 <= 0)
+    return void 0;
+  return vwap2;
+}
 var rawBufferKeys = ["time", "open", "high", "low", "close", "volume"];
 function rawBuffers(ohlcv) {
   return {
@@ -1905,6 +1913,11 @@ function recomputeDerivedBuffers(ohlcv, snapshot6) {
   ohlcv.hlc3.restoreFromSnapshotBuffer({ headIndex, filled, values: derived.hlc3 });
   ohlcv.ohlc4.restoreFromSnapshotBuffer({ headIndex, filled, values: derived.ohlc4 });
   ohlcv.hlcc4.restoreFromSnapshotBuffer({ headIndex, filled, values: derived.hlcc4 });
+  ohlcv.vwap.restoreFromSnapshotBuffer({
+    headIndex,
+    filled,
+    values: new Array(capacity).fill(null)
+  });
 }
 function createStreamState(args) {
   const { interval, capacity, symbol } = args;
@@ -1915,6 +1928,7 @@ function createStreamState(args) {
     low: new Float64RingBuffer(capacity),
     close: new Float64RingBuffer(capacity),
     volume: new Float64RingBuffer(capacity),
+    vwap: new Float64RingBuffer(capacity),
     hl2: new Float64RingBuffer(capacity),
     hlc3: new Float64RingBuffer(capacity),
     ohlc4: new Float64RingBuffer(capacity),
@@ -1943,6 +1957,7 @@ function createStreamState(args) {
     hlc3: seriesViews.hlc3,
     ohlc4: seriesViews.ohlc4,
     hlcc4: seriesViews.hlcc4,
+    vwap: void 0,
     symbol,
     interval,
     closeTime: void 0,
@@ -1990,12 +2005,14 @@ function createStreamState(args) {
       bar.time = snapshot6.filled === 0 || current < 0 ? 0 : valueAt(snapshot6.buffers.time, current);
       bar.interval = snapshot6.interval;
       bar.closeTime = void 0;
+      bar.vwap = void 0;
     }
   };
   return stream;
 }
 function appendBarToStream(stream, rawBar) {
   const values = deriveBarSources(rawBar);
+  const vwap2 = resolveHostVwap(rawBar);
   const { ohlcv, bar } = stream;
   ohlcv.time.append(rawBar.time);
   ohlcv.open.append(rawBar.open);
@@ -2003,6 +2020,7 @@ function appendBarToStream(stream, rawBar) {
   ohlcv.low.append(rawBar.low);
   ohlcv.close.append(rawBar.close);
   ohlcv.volume.append(rawBar.volume);
+  ohlcv.vwap.append(vwap2 ?? Number.NaN);
   ohlcv.hl2.append(values.hl2);
   ohlcv.hlc3.append(values.hlc3);
   ohlcv.ohlc4.append(values.ohlc4);
@@ -2010,6 +2028,7 @@ function appendBarToStream(stream, rawBar) {
   bar.time = rawBar.time;
   bar.symbol = rawBar.symbol;
   bar.interval = rawBar.interval;
+  bar.vwap = vwap2;
   bar.closeTime = resolveHostCloseTime(rawBar, rawBar.time);
 }
 function replaceStreamHead(stream, rawBar) {
@@ -2018,6 +2037,7 @@ function replaceStreamHead(stream, rawBar) {
     return;
   }
   const values = deriveBarSources(rawBar);
+  const vwap2 = resolveHostVwap(rawBar);
   const { ohlcv, bar } = stream;
   ohlcv.time.replaceHead(rawBar.time);
   ohlcv.open.replaceHead(rawBar.open);
@@ -2025,6 +2045,7 @@ function replaceStreamHead(stream, rawBar) {
   ohlcv.low.replaceHead(rawBar.low);
   ohlcv.close.replaceHead(rawBar.close);
   ohlcv.volume.replaceHead(rawBar.volume);
+  ohlcv.vwap.replaceHead(vwap2 ?? Number.NaN);
   ohlcv.hl2.replaceHead(values.hl2);
   ohlcv.hlc3.replaceHead(values.hlc3);
   ohlcv.ohlc4.replaceHead(values.ohlc4);
@@ -2032,19 +2053,23 @@ function replaceStreamHead(stream, rawBar) {
   bar.time = rawBar.time;
   bar.symbol = rawBar.symbol;
   bar.interval = rawBar.interval;
+  bar.vwap = vwap2;
   bar.closeTime = resolveHostCloseTime(rawBar, rawBar.time);
 }
 function replaceTickHead(stream, rawBar) {
   const values = deriveBarSources(rawBar);
+  const vwap2 = resolveHostVwap(rawBar);
   const { ohlcv, bar } = stream;
   ohlcv.close.replaceHead(rawBar.close);
   ohlcv.high.replaceHead(rawBar.high);
   ohlcv.low.replaceHead(rawBar.low);
   ohlcv.volume.replaceHead(rawBar.volume);
+  ohlcv.vwap.replaceHead(vwap2 ?? Number.NaN);
   ohlcv.hl2.replaceHead(values.hl2);
   ohlcv.hlc3.replaceHead(values.hlc3);
   ohlcv.ohlc4.replaceHead(values.ohlc4);
   ohlcv.hlcc4.replaceHead(values.hlcc4);
+  bar.vwap = vwap2;
   bar.closeTime = resolveHostCloseTime(rawBar, bar.time);
 }
 function updateFallbackViewport(stream, limit = 100) {
@@ -3231,6 +3256,8 @@ function barFromStream(stream, age) {
   const low = stream.ohlcv.low.at(age);
   const close2 = stream.ohlcv.close.at(age);
   const barTime = stream.ohlcv.time.at(age);
+  const rawVwap = stream.ohlcv.vwap.at(age);
+  const vwap2 = Number.isFinite(rawVwap) && rawVwap > 0 ? rawVwap : void 0;
   return {
     time: barTime,
     open,
@@ -3238,6 +3265,7 @@ function barFromStream(stream, age) {
     low,
     close: close2,
     volume: stream.ohlcv.volume.at(age),
+    ...vwap2 === void 0 ? {} : { vwap: vwap2 },
     symbol: stream.bar.symbol,
     interval: stream.bar.interval,
     hl2: (high + low) / 2,
@@ -9841,7 +9869,6 @@ function anchoredVolumeProfile(slotId, opts) {
 }
 
 // ../runtime/dist/ta/anchoredVwap.js
-var DEFAULT_SOURCE = "hlc3";
 function getCtx8() {
   const ctx = ACTIVE_RUNTIME_CONTEXT.current;
   if (ctx === null) {
@@ -9864,6 +9891,13 @@ function initSlot6(capacity, anchorTime) {
   };
 }
 function readSource(ctx, source) {
+  if (source === void 0) {
+    const barVwap = ctx.stream.bar.vwap;
+    if (typeof barVwap === "number" && Number.isFinite(barVwap) && barVwap > 0) {
+      return barVwap;
+    }
+    return +ctx.stream.bar.hlc3;
+  }
   switch (source) {
     case "close":
       return +ctx.stream.bar.close;
@@ -9896,13 +9930,12 @@ function valueFromCum(started, cumPV, cumV) {
 }
 function anchoredVwap(slotId, anchorTime, opts) {
   const ctx = getCtx8();
-  const source = opts?.source ?? DEFAULT_SOURCE;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     slot = initSlot6(ctx.stream.ohlcv.close.capacity, anchorTime);
     ctx.stream.taSlots.set(slotId, slot);
   }
-  const src = readSource(ctx, source);
+  const src = readSource(ctx, opts?.source);
   const volume = +ctx.stream.bar.volume;
   const time3 = ctx.stream.bar.time;
   if (ctx.isTick) {
@@ -17132,7 +17165,6 @@ function vortex(slotId, length, opts) {
 }
 
 // ../runtime/dist/ta/vwap.js
-var DEFAULT_SOURCE2 = "hlc3";
 var MS_PER_DAY3 = 864e5;
 function getCtx97() {
   const ctx = ACTIVE_RUNTIME_CONTEXT.current;
@@ -17155,6 +17187,13 @@ function initSlot86(capacity) {
   };
 }
 function readSource2(ctx, source) {
+  if (source === void 0) {
+    const barVwap = ctx.stream.bar.vwap;
+    if (typeof barVwap === "number" && Number.isFinite(barVwap) && barVwap > 0) {
+      return barVwap;
+    }
+    return +ctx.stream.bar.hlc3;
+  }
   switch (source) {
     case "close":
       return +ctx.stream.bar.close;
@@ -17191,13 +17230,12 @@ function valueFromCum2(cumPV, cumV) {
 }
 function vwap(slotId, opts) {
   const ctx = getCtx97();
-  const source = opts?.source ?? DEFAULT_SOURCE2;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     slot = initSlot86(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
-  const src = readSource2(ctx, source);
+  const src = readSource2(ctx, opts?.source);
   const volume = +ctx.stream.bar.volume;
   const dayKey = dayKeyOf(ctx.stream.bar.time);
   if (ctx.isTick) {

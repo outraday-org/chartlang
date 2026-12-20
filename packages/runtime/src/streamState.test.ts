@@ -345,3 +345,59 @@ describe("streamState — host-supplied bar close", () => {
         expect(restored.bar.closeTime).toBeUndefined();
     });
 });
+
+describe("streamState — host-supplied bar vwap", () => {
+    function daily() {
+        return createStreamState({ interval: "1D", capacity: 4, symbol: "TQQQ" });
+    }
+
+    function barWithVwap(vwap?: number | null): Bar {
+        const base = dailyBar();
+        return vwap === undefined ? base : { ...base, vwap };
+    }
+
+    it("appendBarToStream stores finite positive vwap on bar and ring buffer", () => {
+        const stream = daily();
+        appendBarToStream(stream, barWithVwap(100.25));
+        expect(stream.bar.vwap).toBe(100.25);
+        expect(stream.ohlcv.vwap.at(0)).toBe(100.25);
+    });
+
+    it("treats absent, null, zero, negative, and non-finite vwap as missing", () => {
+        const stream = daily();
+        for (const bad of [undefined, null, 0, -5, Number.NaN, Number.POSITIVE_INFINITY] as const) {
+            appendBarToStream(stream, barWithVwap(bad));
+            expect(stream.bar.vwap).toBeUndefined();
+            expect(stream.ohlcv.vwap.at(0)).toBeNaN();
+        }
+    });
+
+    it("replaceStreamHead and replaceTickHead update bar.vwap and ohlcv.vwap", () => {
+        const stream = daily();
+        appendBarToStream(stream, barWithVwap(100.25));
+        replaceStreamHead(stream, barWithVwap(101.5));
+        expect(stream.bar.vwap).toBe(101.5);
+        expect(stream.ohlcv.vwap.at(0)).toBe(101.5);
+
+        replaceTickHead(stream, barWithVwap(102.75));
+        expect(stream.bar.vwap).toBe(102.75);
+        expect(stream.ohlcv.vwap.at(0)).toBe(102.75);
+
+        replaceTickHead(stream, barWithVwap(null));
+        expect(stream.bar.vwap).toBeUndefined();
+        expect(stream.ohlcv.vwap.at(0)).toBeNaN();
+    });
+
+    it("restoreFromSnapshot clears bar.vwap and aligns ohlcv.vwap", () => {
+        const stream = daily();
+        appendBarToStream(stream, barWithVwap(100.25));
+        const snapshot = stream.serialiseSnapshot();
+
+        const restored = daily();
+        appendBarToStream(restored, barWithVwap(100.25));
+        restored.restoreFromSnapshot(snapshot);
+        expect(restored.bar.vwap).toBeUndefined();
+        expect(restored.ohlcv.vwap.length).toBe(snapshot.filled);
+        expect(restored.ohlcv.vwap.at(0)).toBeNaN();
+    });
+});

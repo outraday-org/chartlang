@@ -17,8 +17,6 @@ import { makeSeriesView } from "../seriesView.js";
 
 type AnchoredVwapSource = NonNullable<AnchoredVwapOpts["source"]>;
 
-const DEFAULT_SOURCE: AnchoredVwapSource = "hlc3";
-
 type AnchoredVwapSlot = {
     readonly outBuffer: Float64RingBuffer;
     readonly series: Series<number>;
@@ -61,7 +59,17 @@ function initSlot(capacity: number, anchorTime: number): AnchoredVwapSlot {
     };
 }
 
-function readSource(ctx: RuntimeContext, source: AnchoredVwapSource): number {
+function readSource(ctx: RuntimeContext, source: AnchoredVwapSource | undefined): number {
+    // When `source` is omitted, prefer the host-supplied per-bar VWAP when
+    // finite and strictly positive; otherwise fall back to `hlc3`. An explicit
+    // `source` (including `"hlc3"`) always uses that exact candle source.
+    if (source === undefined) {
+        const barVwap = ctx.stream.bar.vwap;
+        if (typeof barVwap === "number" && Number.isFinite(barVwap) && barVwap > 0) {
+            return barVwap;
+        }
+        return +ctx.stream.bar.hlc3;
+    }
     // The `bar.*` source fields are number-coercible series-view proxies, not
     // real numbers — coerce so `fold`'s `Number.isFinite(src)` guard works.
     switch (source) {
@@ -150,13 +158,12 @@ export function anchoredVwap(
     opts?: AnchoredVwapOpts,
 ): Series<number> {
     const ctx = getCtx();
-    const source = opts?.source ?? DEFAULT_SOURCE;
     let slot = ctx.stream.taSlots.get(slotId) as AnchoredVwapSlot | undefined;
     if (slot === undefined) {
         slot = initSlot(ctx.stream.ohlcv.close.capacity, anchorTime);
         ctx.stream.taSlots.set(slotId, slot);
     }
-    const src = readSource(ctx, source);
+    const src = readSource(ctx, opts?.source);
     const volume = +ctx.stream.bar.volume;
     const time = ctx.stream.bar.time;
 

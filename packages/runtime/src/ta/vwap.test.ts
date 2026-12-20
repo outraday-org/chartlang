@@ -285,3 +285,89 @@ describe("ta.vwap tick-mode", () => {
         expect(head).toBeCloseTo(250, 12);
     });
 });
+
+describe("ta.vwap — host-supplied bar.vwap", () => {
+    const dayStart = Math.floor(1_700_000_000_000 / MS_PER_DAY) * MS_PER_DAY;
+
+    function barWithVwap(
+        offsetMin: number,
+        ohlc: { open: number; high: number; low: number; close: number },
+        volume: number,
+        barVwap?: number | null,
+    ): Bar {
+        return {
+            time: dayStart + offsetMin * 60_000,
+            open: ohlc.open,
+            high: ohlc.high,
+            low: ohlc.low,
+            close: ohlc.close,
+            volume,
+            symbol: "T",
+            interval: "1m",
+            hl2: (ohlc.high + ohlc.low) / 2,
+            hlc3: (ohlc.high + ohlc.low + ohlc.close) / 3,
+            ohlc4: (ohlc.open + ohlc.high + ohlc.low + ohlc.close) / 4,
+            hlcc4: (ohlc.high + ohlc.low + ohlc.close + ohlc.close) / 4,
+            point: (o, p) => ({ time: dayStart + (offsetMin + o) * 60_000, price: p }),
+            ...(barVwap !== undefined ? { vwap: barVwap } : {}),
+        };
+    }
+
+    it("uses valid positive bar.vwap (distinct from hlc3) when source is omitted", () => {
+        // hlc3 = (120 + 90 + 105) / 3 = 105; bar.vwap = 112 (bar 0), 118 (bar 1).
+        const bars: Bar[] = [
+            barWithVwap(0, { open: 100, high: 120, low: 90, close: 105 }, 10, 112),
+            barWithVwap(1, { open: 105, high: 130, low: 100, close: 115 }, 30, 118),
+        ];
+        const out = harness(bars, bars.length + 1, () => vwap("slot").current);
+        expect(out[0]).toBeCloseTo(112, 12);
+        expect(out[1]).toBeCloseTo((112 * 10 + 118 * 30) / 40, 12);
+    });
+
+    it("falls back to hlc3 when bar.vwap is null, undefined, 0, negative, NaN, or Infinity", () => {
+        // Every bar has hlc3 = (120 + 90 + 105) / 3 = 105.
+        const ohlc = { open: 100, high: 120, low: 90, close: 105 };
+        const invalidValues: ReadonlyArray<number | null | undefined> = [
+            null,
+            undefined,
+            0,
+            -10,
+            Number.NaN,
+            Number.POSITIVE_INFINITY,
+        ];
+        for (const bad of invalidValues) {
+            const bars = [barWithVwap(0, ohlc, 10, bad)];
+            const out = harness(bars, 4, () => vwap("slot").current);
+            expect(out[0]).toBeCloseTo(105, 12);
+        }
+    });
+
+    it("ignores bar.vwap when source is explicitly set to 'hlc3'", () => {
+        // hlc3 = 105, bar.vwap = 119 — explicit source: 'hlc3' must use 105.
+        const bars: Bar[] = [
+            barWithVwap(0, { open: 100, high: 120, low: 90, close: 105 }, 10, 119),
+            barWithVwap(1, { open: 105, high: 150, low: 90, close: 120 }, 10, 140),
+        ];
+        const out = harness(bars, bars.length + 1, () => vwap("slot", { source: "hlc3" }).current);
+        // Bar 0 hlc3 = 105; bar 1 hlc3 = (150 + 90 + 120) / 3 = 120.
+        expect(out[0]).toBeCloseTo(105, 12);
+        expect(out[1]).toBeCloseTo((105 * 10 + 120 * 10) / 20, 12);
+    });
+
+    it("updates bar.vwap on tick replacement and falls back to hlc3 when tick clears vwap", () => {
+        const bars: Bar[] = [
+            barWithVwap(0, { open: 100, high: 120, low: 90, close: 105 }, 10, 112),
+            barWithVwap(1, { open: 105, high: 130, low: 100, close: 115 }, 10, 118),
+        ];
+        const { ctxRef } = harnessWithCtx(bars, bars.length + 1, () => vwap("slot"));
+
+        const revisedTick = barWithVwap(1, { open: 105, high: 130, low: 100, close: 115 }, 10, 124);
+        const head1 = tick(ctxRef, revisedTick, () => vwap("slot").current);
+        expect(head1).toBeCloseTo((112 * 10 + 124 * 10) / 20, 12);
+
+        // Tick with null vwap falls back to hlc3 = (130 + 100 + 115) / 3 = 115.
+        const nullTick = barWithVwap(1, { open: 105, high: 130, low: 100, close: 115 }, 10, null);
+        const head2 = tick(ctxRef, nullTick, () => vwap("slot").current);
+        expect(head2).toBeCloseTo((112 * 10 + 115 * 10) / 20, 12);
+    });
+});

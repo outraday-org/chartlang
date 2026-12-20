@@ -17,7 +17,6 @@ import { makeSeriesView } from "../seriesView.js";
 
 type VwapSource = NonNullable<VwapOpts["source"]>;
 
-const DEFAULT_SOURCE: VwapSource = "hlc3";
 const MS_PER_DAY = 86_400_000;
 
 type VwapSlot = {
@@ -59,7 +58,17 @@ function initSlot(capacity: number): VwapSlot {
     };
 }
 
-function readSource(ctx: RuntimeContext, source: VwapSource): number {
+function readSource(ctx: RuntimeContext, source: VwapSource | undefined): number {
+    // When `source` is omitted, prefer the host-supplied per-bar VWAP when
+    // finite and strictly positive; otherwise fall back to `hlc3`. An explicit
+    // `source` (including `"hlc3"`) always uses that exact candle source.
+    if (source === undefined) {
+        const barVwap = ctx.stream.bar.vwap;
+        if (typeof barVwap === "number" && Number.isFinite(barVwap) && barVwap > 0) {
+            return barVwap;
+        }
+        return +ctx.stream.bar.hlc3;
+    }
     // The `bar.*` source fields are number-coercible series-view proxies, not
     // real numbers — coerce so `fold`'s `Number.isFinite(src)` guard works.
     switch (source) {
@@ -148,13 +157,12 @@ function valueFromCum(cumPV: number, cumV: number): number {
  */
 export function vwap(slotId: string, opts?: VwapOpts): Series<number> {
     const ctx = getCtx();
-    const source = opts?.source ?? DEFAULT_SOURCE;
     let slot = ctx.stream.taSlots.get(slotId) as VwapSlot | undefined;
     if (slot === undefined) {
         slot = initSlot(ctx.stream.ohlcv.close.capacity);
         ctx.stream.taSlots.set(slotId, slot);
     }
-    const src = readSource(ctx, source);
+    const src = readSource(ctx, opts?.source);
     const volume = +ctx.stream.bar.volume;
     const dayKey = dayKeyOf(ctx.stream.bar.time);
 

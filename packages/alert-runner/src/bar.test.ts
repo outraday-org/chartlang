@@ -21,14 +21,18 @@ describe("bar helpers", () => {
             hlcc4: 2.5,
         });
         expect("closeTime" in bar).toBe(false);
+        expect("vwap" in bar).toBe(false);
         expect(bar.point(-3, 5)).toEqual({ time: 1_000, price: 5 });
         expect(toRuntimeBar({ ...BAR, closeTime: 2_000 }, "AAPL", "1h").closeTime).toBe(2_000);
+        expect(toRuntimeBar({ ...BAR, vwap: 2.75 }, "AAPL", "1h").vwap).toBe(2.75);
+        expect(toRuntimeBar({ ...BAR, vwap: null }, "AAPL", "1h").vwap).toBeNull();
     });
 
     it("projects only the OHLCV fields", () => {
         const wide = { ...BAR, symbol: "X", hl2: 2 } as AlertBar;
         expect(projectBar(wide)).toEqual(BAR);
         expect(projectBar({ ...BAR, closeTime: 5 })).toEqual({ ...BAR, closeTime: 5 });
+        expect(projectBar({ ...BAR, vwap: 2.75 })).toEqual({ ...BAR, vwap: 2.75 });
     });
 
     it("validates fields and ordering", () => {

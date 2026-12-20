@@ -108,6 +108,14 @@ export type Bar = {
     readonly ohlc4: Price;
     /** `(high + low + close + close) / 4` (Pine's `hlcc4`). @since 0.2 */
     readonly hlcc4: Price;
+    /**
+     * Optional per-bar volume-weighted average price supplied by the host/feed.
+     * When finite and strictly positive (`> 0`), `ta.vwap()` and
+     * `ta.anchoredVwap()` with omitted `source` accumulate this value instead
+     * of falling back to `hlc3`. Absent, `null`, non-finite, or `<= 0` values
+     * are treated as missing and fall back to `hlc3`.
+     */
+    readonly vwap?: Price | null | undefined;
     /** Visible-range fallback used by viewport-aware primitives. @since 0.5 */
     readonly viewport?: BarViewport;
     /**
