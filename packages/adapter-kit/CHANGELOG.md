@@ -1,5 +1,18 @@
 # @invinite-org/chartlang-adapter-kit
 
+## 1.14.1
+
+### Patch Changes
+
+- cc7f59e: `time.*` and `session.isOpen` follow daylight saving in 55 bundled exchange timezones (plus 5 aliases). **Scripts that name one of them, or run with it as `syminfo.timezone`, now return different, correct results**: `session.isOpen(bar.time, "0930-1600", "America/New_York")` used to test 09:30-16:00 UTC and now tests New York time, including holidays and half days from the session calendar. `time.timestamp` moves a skipped local time forward and takes the first of a repeated one. UTC and fixed offsets are unchanged. `tz-dst-unsupported` now fires only for names outside the table, with a new message. The conformance suite gains `CALENDAR_SESSION_DST_SCENARIO`.
+- cc7f59e: `ta.sessionVolumeProfile` resets at the start of `syminfo.session` in `syminfo.timezone`, daylight saving included. **Hosts that supply a parseable `session` together with a timezone get different session boundaries**, whether the timezone is a bundled exchange zone or a fixed offset such as `"+05:30"`: `"0930-1600"` in `America/New_York` used to reset at 09:30 UTC and now resets at 09:30 New York time. A timezone outside the table counts as UTC and raises `tz-dst-unsupported` once. Hosts that supply no timezone, or no usable session, get the same output as before.
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+  - @invinite-org/chartlang-core@1.20.0
+
 ## 1.14.0
 
 ### Minor Changes

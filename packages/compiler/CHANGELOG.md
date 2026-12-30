@@ -1,5 +1,28 @@
 # @invinite-org/chartlang-compiler
 
+## 1.20.0
+
+### Minor Changes
+
+- cc7f59e: The compiler writes `manifest.warmup`: the bars a script's `ta.*` calls need before they are warm, following chained indicators, history reads (`ta.sma(bar.close, 20)[5]` declares 24) and `input.int` / `input.float` lengths. Turn it into a bar count with `resolveWarmup` from core. Where the compiler cannot know (a `state.*` slot other than `state.array`, another script's output, a data-dependent primitive, a `ta.*` call that does not run on every bar, ...), the declaration says `complete: false` and is a lower bound. `maxLookback` and `seriesCapacities` are unchanged.
+
+  **Recompiled scripts get a new identity.** The compiled module embeds the manifest, so hosts that key on a hash of the module text, such as the alert runner's snapshots, see a new key for every recompiled script and warm up again. Stored modules that are not recompiled keep theirs.
+
+  Scripts can now use the documented options `ta.adx({ smoothing })`, `ta.pmo` / `ta.smi` / `ta.tsi({ firstSmoothing, secondSmoothing, lineStyle })` and `ta.vortex({ outputs })`; the compiler rejected them with TS2353. The names it accepted instead (`length` for `pmo`, `smoothLength` for `smi`, `shortLength` / `longLength` for `tsi`) never had an effect at run time and are now type errors.
+
+  Corrected the `@warmup` line of 23 primitives, which now state the bar index of the first value. `ta.*` results do not change. A new audit in the conformance package measures every primitive against the compiler's rules.
+
+### Patch Changes
+
+- cc7f59e: Bars can carry the feed's own volume-weighted average price in the new optional `Bar.vwap`. `ta.vwap()` and `ta.anchoredVwap(anchor)` without a `source` now use it instead of `hlc3` for every bar where it is finite and positive, and fall back to `hlc3` otherwise. **Hosts that already send a `vwap` field on their bars get different values from these two calls.** An explicit `source`, `"hlc3"` included, is unaffected, and so are hosts that send no `vwap`. Scripts can read `bar.vwap`; the alert runner accepts it on `AlertBar`.
+- cc7f59e: Add the warmup contract: `ScriptManifest.warmup` (optional, absent means unknown) declares the history a script's `ta.*` calls need as an expression over its inputs, and `resolveWarmup(manifest, inputs)` turns it into a bar count of at most `MAX_WARMUP_BARS` (5,000). New types `WarmupExpr`, `WarmupDeclaration` and `ResolvedWarmup`. The compiler's ambient core shim and the hover registry know the new names.
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+  - @invinite-org/chartlang-core@1.20.0
+
 ## 1.19.1
 
 ### Patch Changes
