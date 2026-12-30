@@ -70,8 +70,15 @@ Further facts the requirements build on:
   keeps listings undecided). Otherwise keep `unresolvedLeaves`.
 - Do not report the limit when 500 or fewer were sent and some could not be
   read.
-- `candidateLimit` alone (candidate read not exhausted, 500 or fewer undecided)
-  is out of scope: it keeps today's sentence. Note it in the pull request.
+- **Second cause: `candidateLimit`.** The matcher already returns it when the
+  candidate read was not exhausted. Pass it through in the error data with
+  `{ candidatesRead: number }`. A retry cannot help there either. When both
+  causes apply, report `indicatorLimit` first; it names the more useful number.
+- **Source-list runs.** Add `sourceList: boolean` to the `indicatorLimit`
+  details: true when the candidates come from a source list. The server adds
+  sibling share classes to a source roster (`expandSourceListIdentifiers`), so
+  a list of at most 500 items can still exceed the limit. Section 4 uses the
+  flag to pick the sentence.
 - `refuseIncompleteFinderScreen` takes the details and puts them into the
   `ConvexError` data (today `{ severity, code, message }`). The code
   `finder_evaluation_incomplete` stays. Its consumers:
@@ -110,6 +117,12 @@ before the stage's token, the debit and the candle reads.
 - The reader test in `finderBooleanReaders.test.ts` ("keeps the existing
   500-listing budget shared by every indicator alternative") calls the reader
   directly and stays as it is. Add matcher tests instead.
+- **`candidateLimit`.** Exhaustion is known before the stage. A non-exhausted
+  run can end only as `overflow` or `incomplete`, never complete, so the stage
+  is worth running only when it could still prove overflow. Apply the same
+  test: run the stage only if the non-misses plus the undecided listings the
+  stage would read (at most 500) can reach `cap + 1`. Otherwise stop before
+  the stage with `candidateLimit`.
 - "Costs nothing" means: no stage token, no debit, no candle read. The doors'
   own rate-limit token (see "Current Behavior") is still spent; do not move it.
 - `runIndicatorStage` keeps its behaviour. It serves automation inline
@@ -127,9 +140,10 @@ Show them where the choice is made, as short muted text, not as a dialog.
   > by sector or market cap.
 
   Hide it when the search is limited to a source list: a list holds at most
-  500 items on every plan. The server also adds sibling share classes to a
-  source roster, so a list near 500 can still exceed the limit; the failure
-  text in section 4 covers that. Do not add a request for the list size.
+  500 items on every plan, and "narrow by sector" is the wrong advice for
+  someone screening their own list. A list near 500 can still exceed the limit
+  through sibling share classes; the source-list sentence in section 4 covers
+  that rare case. Do not add a request for the list size.
 - **In `ChartlangScriptOperandConfig`** and on a chosen script rule:
 
   > Uses the script's default settings, not the settings on your chart.
@@ -170,21 +184,32 @@ Replace the generic sentence when details are present:
 
 - With `atLeast`, write "more than {undecided}". The count is of the candidates
   read, not of the cap: a non-exhausted run can have 2,340 undecided.
-- No "Try again" button in this case, only "Edit filters". Real read failures keep
-  the retry. `FinderFailedSearchState` (in `FinderEmptyResultsState.tsx`) shows
-  both buttons always today.
+- With `sourceList`, the remedy "sector or market cap" does not fit someone
+  screening their own list:
+
+  > This list covers 512 assets including other share classes; at most 500 can
+  > be checked. Remove some assets, or add a rule that every result must match.
+- For `candidateLimit`:
+
+  > The search covers more than 8,000 assets and cannot finish. Add a rule that
+  > every result must match.
+
+  Take the number from `candidatesRead`, not from text.
+- No "Try again" button for `indicatorLimit` and `candidateLimit`, only "Edit
+  filters". Real read failures keep the retry. `FinderFailedSearchState` (in
+  `FinderEmptyResultsState.tsx`) shows both buttons always today.
 - Use one shared function for the sentence, in `FinderFailedSearchState`, the
   preview and the three surfaces named in section 1.
 - **Preview:** today a failure goes to `handleLimitError` or a toast
   (`use-smart-filter-preview.ts`), and the hook returns no error. Return the
   error and show it in the footer of `FinderListForm`, where the match count
   normally stands. Plan-limit errors stay on `handleLimitError`, which offers
-  the upgrade. Do not also show a toast for `indicatorLimit`.
+  the upgrade. Do not also show a toast for the two limit causes.
 - The two dialogs have no footer count. They render a result block only when
   `previewResult` exists; show the error in that block's place.
 - `FinderListForm`'s `isRefused` does not cover a failed preview, so such a list can
-  be saved and then fail on its page. Block saving for `indicatorLimit`. Keep
-  saving possible after a temporary read failure.
+  be saved and then fail on its page. Block saving for `indicatorLimit` and
+  `candidateLimit`. Keep saving possible after a temporary read failure.
 - **Pending preview.** `isSearching` turns true only when the request starts,
   after a 700 ms debounce for indicator rules; until then `previewResult` is
   null and Save is enabled. Block saving while a preview for the current
@@ -263,6 +288,11 @@ The code must reach the builder, which it would not today:
   failed plain read with more than 500 unknown reports `unresolvedLeaves`, not
   the limit; every indicator leaf unavailable; overflow with the 1,000 cap
   still runs the stage, and cannot occur with the 8,000 cap.
+- `candidateLimit`: non-exhausted with 500 or fewer undecided stops before the
+  stage; the same run that can still reach `cap + 1` runs it and reports
+  overflow; both causes at once report `indicatorLimit`.
+- Source list of 498 items that expands past 500: `sourceList: true` and the
+  list sentence.
 - No stage token, no charge and no candle read above the limit.
 - Error data survives the action boundary, and all consumers in section 1 use
   it; the typed API answers with retry `never`.
@@ -317,6 +347,8 @@ None.
 - [ ] The 500 limit and default inputs are visible before the first run.
 - [ ] A run over the limit names the number and the remedy, and spends no stage
       token, debit or candle read.
+- [ ] A search over more than the candidate cap says so, without "Try again".
+- [ ] A source list that expands past 500 gets the list sentence.
 - [ ] A read failure is never reported as "too many assets".
 - [ ] A saved list that would overflow still reports overflow.
 - [ ] A screen known to exceed the limit cannot be saved.
