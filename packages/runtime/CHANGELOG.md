@@ -1,5 +1,32 @@
 # @invinite-org/chartlang-runtime
 
+## 1.19.0
+
+### Minor Changes
+
+- cc7f59e: `time.*` and `session.isOpen` follow daylight saving in 55 bundled exchange timezones (plus 5 aliases). **Scripts that name one of them, or run with it as `syminfo.timezone`, now return different, correct results**: `session.isOpen(bar.time, "0930-1600", "America/New_York")` used to test 09:30-16:00 UTC and now tests New York time, including holidays and half days from the session calendar. `time.timestamp` moves a skipped local time forward and takes the first of a repeated one. UTC and fixed offsets are unchanged. `tz-dst-unsupported` now fires only for names outside the table, with a new message. The conformance suite gains `CALENDAR_SESSION_DST_SCENARIO`.
+- cc7f59e: Bars can carry the feed's own volume-weighted average price in the new optional `Bar.vwap`. `ta.vwap()` and `ta.anchoredVwap(anchor)` without a `source` now use it instead of `hlc3` for every bar where it is finite and positive, and fall back to `hlc3` otherwise. **Hosts that already send a `vwap` field on their bars get different values from these two calls.** An explicit `source`, `"hlc3"` included, is unaffected, and so are hosts that send no `vwap`. Scripts can read `bar.vwap`; the alert runner accepts it on `AlertBar`.
+- cc7f59e: The runtime bundles the UTC-offset transitions of 55 exchange timezones (plus 5 aliases) for 1970-2050, pinned to tzdata 2026e, and never asks `Intl`, so every host computes the same local time. `time.*`, `session.isOpen` and `ta.sessionVolumeProfile` use the table in this release. Dates after 2050 have no clock changes.
+- cc7f59e: `ta.sessionVolumeProfile` resets at the start of `syminfo.session` in `syminfo.timezone`, daylight saving included. **Hosts that supply a parseable `session` together with a timezone get different session boundaries**, whether the timezone is a bundled exchange zone or a fixed offset such as `"+05:30"`: `"0930-1600"` in `America/New_York` used to reset at 09:30 UTC and now resets at 09:30 New York time. A timezone outside the table counts as UTC and raises `tz-dst-unsupported` once. Hosts that supply no timezone, or no usable session, get the same output as before.
+
+### Patch Changes
+
+- cc7f59e: The compiler writes `manifest.warmup`: the bars a script's `ta.*` calls need before they are warm, following chained indicators, history reads (`ta.sma(bar.close, 20)[5]` declares 24) and `input.int` / `input.float` lengths. Turn it into a bar count with `resolveWarmup` from core. Where the compiler cannot know (a `state.*` slot other than `state.array`, another script's output, a data-dependent primitive, a `ta.*` call that does not run on every bar, ...), the declaration says `complete: false` and is a lower bound. `maxLookback` and `seriesCapacities` are unchanged.
+
+  **Recompiled scripts get a new identity.** The compiled module embeds the manifest, so hosts that key on a hash of the module text, such as the alert runner's snapshots, see a new key for every recompiled script and warm up again. Stored modules that are not recompiled keep theirs.
+
+  Scripts can now use the documented options `ta.adx({ smoothing })`, `ta.pmo` / `ta.smi` / `ta.tsi({ firstSmoothing, secondSmoothing, lineStyle })` and `ta.vortex({ outputs })`; the compiler rejected them with TS2353. The names it accepted instead (`length` for `pmo`, `smoothLength` for `smi`, `shortLength` / `longLength` for `tsi`) never had an effect at run time and are now type errors.
+
+  Corrected the `@warmup` line of 23 primitives, which now state the bar index of the first value. `ta.*` results do not change. A new audit in the conformance package measures every primitive against the compiler's rules.
+
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+  - @invinite-org/chartlang-core@1.20.0
+  - @invinite-org/chartlang-adapter-kit@1.14.1
+
 ## 1.18.1
 
 ### Patch Changes

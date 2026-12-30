@@ -1,5 +1,32 @@
 # @invinite-org/chartlang-conformance
 
+## 1.8.0
+
+### Minor Changes
+
+- cc7f59e: `time.*` and `session.isOpen` follow daylight saving in 55 bundled exchange timezones (plus 5 aliases). **Scripts that name one of them, or run with it as `syminfo.timezone`, now return different, correct results**: `session.isOpen(bar.time, "0930-1600", "America/New_York")` used to test 09:30-16:00 UTC and now tests New York time, including holidays and half days from the session calendar. `time.timestamp` moves a skipped local time forward and takes the first of a repeated one. UTC and fixed offsets are unchanged. `tz-dst-unsupported` now fires only for names outside the table, with a new message. The conformance suite gains `CALENDAR_SESSION_DST_SCENARIO`.
+
+### Patch Changes
+
+- cc7f59e: The compiler writes `manifest.warmup`: the bars a script's `ta.*` calls need before they are warm, following chained indicators, history reads (`ta.sma(bar.close, 20)[5]` declares 24) and `input.int` / `input.float` lengths. Turn it into a bar count with `resolveWarmup` from core. Where the compiler cannot know (a `state.*` slot other than `state.array`, another script's output, a data-dependent primitive, a `ta.*` call that does not run on every bar, ...), the declaration says `complete: false` and is a lower bound. `maxLookback` and `seriesCapacities` are unchanged.
+
+  **Recompiled scripts get a new identity.** The compiled module embeds the manifest, so hosts that key on a hash of the module text, such as the alert runner's snapshots, see a new key for every recompiled script and warm up again. Stored modules that are not recompiled keep theirs.
+
+  Scripts can now use the documented options `ta.adx({ smoothing })`, `ta.pmo` / `ta.smi` / `ta.tsi({ firstSmoothing, secondSmoothing, lineStyle })` and `ta.vortex({ outputs })`; the compiler rejected them with TS2353. The names it accepted instead (`length` for `pmo`, `smoothLength` for `smi`, `shortLength` / `longLength` for `tsi`) never had an effect at run time and are now type errors.
+
+  Corrected the `@warmup` line of 23 primitives, which now state the bar index of the first value. `ta.*` results do not change. A new audit in the conformance package measures every primitive against the compiler's rules.
+
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+  - @invinite-org/chartlang-compiler@1.20.0
+  - @invinite-org/chartlang-runtime@1.19.0
+  - @invinite-org/chartlang-core@1.20.0
+  - @invinite-org/chartlang-adapter-kit@1.14.1
+
 ## 1.7.0
 
 ### Minor Changes

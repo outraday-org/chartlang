@@ -1,5 +1,26 @@
 # @invinite-org/chartlang-alert-runner
 
+## 1.3.0
+
+### Minor Changes
+
+- cc7f59e: `requiredHistoryFor(manifest, floor, inputs?)` and `runner.requiredHistory()` now include the history a script declares in `manifest.warmup`, evaluated for the alert's inputs. A script using `ta.sma(bar.close, 1500)` asks for 1,500 bars instead of 1,000, so its first live bar has a value; with a floor of 0, `ta.sma(bar.close, 200)` asks for 200 instead of 1. Pass the same `inputs` to `requiredHistoryFor` as to the runner to get the same number.
+
+  The default floor stays 1,000, and manifests without `warmup` keep their number. `capabilitiesHash` does not change, so snapshots of stored modules still restore. A script recompiled with a compiler that declares warmup gets a new `scriptHash` and warms up once.
+
+- cc7f59e: Bars can carry the feed's own volume-weighted average price in the new optional `Bar.vwap`. `ta.vwap()` and `ta.anchoredVwap(anchor)` without a `source` now use it instead of `hlc3` for every bar where it is finite and positive, and fall back to `hlc3` otherwise. **Hosts that already send a `vwap` field on their bars get different values from these two calls.** An explicit `source`, `"hlc3"` included, is unaffected, and so are hosts that send no `vwap`. Scripts can read `bar.vwap`; the alert runner accepts it on `AlertBar`.
+
+### Patch Changes
+
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+- Updated dependencies [cc7f59e]
+  - @invinite-org/chartlang-core@1.20.0
+  - @invinite-org/chartlang-adapter-kit@1.14.1
+  - @invinite-org/chartlang-host-quickjs@1.11.2
+
 ## 1.2.5
 
 ### Patch Changes
