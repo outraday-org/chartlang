@@ -52,7 +52,9 @@ export type ExtractMaxLookbackResult = Readonly<{
  * The optional `scope` parameter narrows both the series-variable
  * collection and the lookback walk to a single AST subtree (typically
  * one binding's `defineCall`) so multi-export files derive per-binding
- * `maxLookback` values. Defaults to the whole `sourceFile`.
+ * `maxLookback` values. Defaults to the whole `sourceFile`. Subtrees in
+ * `skip` are not walked: with every `define*` call skipped, a whole-file pass
+ * measures the file-level helpers.
  *
  * @since 0.1
  * @example
@@ -68,6 +70,7 @@ export function extractMaxLookback(
     scope: ts.Node = sourceFile,
     inputLoopBounds: InputLoopBounds = new Map(),
     externalSeriesInputKeys: ReadonlySet<string> = new Set(),
+    skip: ReadonlySet<ts.Node> = new Set(),
 ): ExtractMaxLookbackResult {
     let maxLookback = 0;
     const seriesCapacities: Record<string, number> = {};
@@ -76,6 +79,7 @@ export function extractMaxLookback(
     const seriesVarNames = collectSeriesVarNames(scope, checker, externalSeriesInputKeys);
 
     const visit = (node: ts.Node, inSecurityCallback: boolean): void => {
+        if (skip.has(node)) return;
         if (ts.isCallExpression(node)) {
             const calleeName = resolveCalleeName(node, checker);
             // A `request.security({ interval }, (bar) => …)` expression callback
@@ -105,6 +109,7 @@ export function extractMaxLookback(
                     if (!inSecurityCallback)
                         seriesCapacities[`sr:${callsiteIdFor(sourceFile, node, sourcePath)}`] = 1;
                 }
+                maxLookback = Math.max(maxLookback, (PROFILE_BARS.get(calleeName) ?? 1) - 1);
                 const barsDepth = readHighestLowestBarsDepth(calleeName, node);
                 if (barsDepth > maxLookback) maxLookback = barsDepth;
                 if (inSecurityCallback) {
@@ -172,6 +177,27 @@ export function extractMaxLookback(
         diagnostics: Object.freeze(diagnostics.slice()),
     });
 }
+
+/**
+ * The window of a profile that starts at a time (session start, anchor, range
+ * start), so that no bar count is known here. One day of 1-minute bars is 1,440.
+ *
+ * Every extra bar costs run time: once the window fills the buffer, each new bar
+ * walks all of it. With 5,000 bars that alone exceeds the alert runner's
+ * default `maxSteps` for a warm-up chunk of 25 bars.
+ */
+const OPEN_ENDED_PROFILE_BARS = 1500;
+
+/**
+ * Bars the volume profiles read straight from the bar buffer. The visible range
+ * is the runtime's: `updateFallbackViewport` in `streamState.ts`.
+ */
+const PROFILE_BARS: ReadonlyMap<string, number> = new Map([
+    ["ta.visibleRangeVolumeProfile", 100],
+    ["ta.anchoredVolumeProfile", OPEN_ENDED_PROFILE_BARS],
+    ["ta.fixedRangeVolumeProfile", OPEN_ENDED_PROFILE_BARS],
+    ["ta.sessionVolumeProfile", OPEN_ENDED_PROFILE_BARS],
+]);
 
 /**
  * Cap on the warmup capacity a single `request.security` indicator may request,

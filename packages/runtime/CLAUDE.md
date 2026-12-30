@@ -48,7 +48,10 @@
   BOTH the single-script return AND the bundle `primary`, recovers siblings
   (`mod[exportName]` behind a compiled-object guard) + `__dependencies`, and
   returns the `CompiledScriptObject | CompiledScriptBundle` `createScriptRunner`
-  expects. It **throws** `manifest-stub: …` when `__manifest` is absent AND
+  expects. A named export still carries its author stub, so each sibling takes
+  `maxLookback` + `seriesCapacities` from its own sidecar entry, and ONLY those:
+  the sidecar's `name` is the binding name and its `overlay` / `maxDrawings` /
+  ... are the default export's, so a full merge would move the sibling's pane. It **throws** `manifest-stub: …` when `__manifest` is absent AND
   `mod.default.manifest` is stub-shaped (`maxLookback 0`, no `plots`, empty
   `seriesCapacities`, no `requestedFeeds`) — i.e. a raw `defineIndicator(...)`
   author-eval object was fed instead of a compiled bundle (which would
@@ -62,6 +65,16 @@
   idempotent on real output; the guard only fires on misuse. `createScriptRunner`
   does NOT re-guard (it cannot tell a stub from a legitimately-trivial script
   without the sidecar).
+- **The bar buffers belong to the bundle, not to the default export.**
+  `resolveBundleCapacity` takes the largest `resolveCapacity` over the primary,
+  the siblings and the dependencies; main stream, secondary streams, `state.*`
+  series rings and the `DepOutputStore` all follow it. A private dependency has
+  only a stub manifest at run time, so the compiler folds its depth into its
+  consumer's `maxLookback`. Because a stored snapshot can predate a change of
+  this rule, `restoreStateSnapshot` compares ring sizes BEFORE it writes and
+  throws `SnapshotError("state-snapshot-capacity-mismatch")`: `warmStart` then
+  reports `state-snapshot-malformed` and the host replays. A plain `Error` there
+  would escape `warmStart` with the cursor already moved.
 - **Property tests run with a pinned `fast-check` seed.**
   `vitest.setup.ts` calls `fc.configureGlobal({ seed: 42, numRuns: 25 })`
   before any test loads. Per-test `fc.assert(prop, { seed, numRuns })`
@@ -934,11 +947,15 @@
   identical to the Phase-1 `${slotId}:state` key); `DepRunner`
   contexts carry `dep:<localId>/`; `SiblingRunner` contexts carry
   `export:<exportName>/`. TA slots live on the shared
-  `mainStream.taSlots` (not on any stateStore) and do NOT carry
-  the prefix — the bundle's deps + siblings share the primary's
-  mainStream by the Task-4 bundle-runner invariant, so TA slot
-  ids (file-relative `<sourcePath>:<line>:<col>#<callIndex>`)
-  can't collide across runners. Reason: this gives bundle
+  `mainStream.taSlots` (not on any stateStore) and carry the same
+  prefix: `dep/DepRunner.ts:scopedStream` gives each sub-runner a view of
+  the main stream whose `taSlots` prepends it. Slot ids are callsites, and
+  one callsite can run in several runners (two `withInputs` aliases, a named
+  export that is also a dependency, a shared helper); an unprefixed slot would
+  advance once per runner per bar. A composed snapshot says so with
+  `taSlotScope: "runner"`; one without the marker that holds TA slots is from
+  before 1.20 and refused (`state-snapshot-shared-ta-slots`), because a restored
+  slot keeps its `length` and two aliases shared one. Reason: this gives bundle
   warm-restart the same byte-identity guarantee as Phase-1 while
   letting each runner's persisted state survive independently.
 - **`StateSnapshot` is structured per-runner.** `primary.slots`
@@ -952,6 +969,10 @@
   Restore drops snapshot sections whose `localId` /
   `exportName` is not declared by the current bundle and pushes
   a single `state-snapshot-malformed` diagnostic per orphan.
+- **A consumed named export is mounted twice**, as the dependency its consumers
+  read and as the sibling the host draws. Only the dependency feeds the
+  `DepOutputStore` (`capturesOutputs`), and the compiler lists
+  `__dependencies` in run order, so a producer always runs before its readers.
 - **Bundle runners walk deps → siblings → primary every bar.**
   `onBarClose` / `onBarTick` call `resetBarEmissions(state)` once
   (clearing the parent's queues), then iterate `state.depRunners`

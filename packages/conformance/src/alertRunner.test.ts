@@ -31,29 +31,13 @@ import { ALL_SCENARIOS } from "./scenarios/index.js";
 const BARS = 200;
 const WARM = 100;
 
-/**
- * Scenarios the QuickJS host cannot load today: a bundle with private
- * `const` dependencies compiles to `export { x as default, … }`, which
- * `moduleSourceToScript` does not recognise ("compiled module did not declare
- * an export default") — a host-quickjs gap, not an alert-runner one. Pinned
- * so a fix shows up here.
- */
-const QUICKJS_UNLOADABLE = [
-    "dep-crossover-gate",
-    "dep-diamond",
-    "dep-error-halts-parent",
-    "dep-multi-export",
-    "dep-private-single-file",
-];
-
 describe("alert runner pass", () => {
-    it("every_time equals the runtime drain on every scenario the QuickJS host loads", async () => {
+    it("every_time equals the runtime drain on every scenario", async () => {
         const bars = (await loadGoldenBars()).slice(0, BARS);
         let compared = 0;
         let alerting = 0;
         let events = 0;
         const mismatches: string[] = [];
-        const unloadable: string[] = [];
         for (const scenario of ALL_SCENARIOS.filter(isRunnerEligible)) {
             if (!(await scenarioMentionsAlerts(scenario))) continue;
             const compiled = await compileScenario(scenario);
@@ -63,14 +47,7 @@ describe("alert runner pass", () => {
                 bars,
                 Math.min(WARM, Math.floor((scenario.candleLimit ?? BARS) / 2)),
             );
-            let actual: Record<string, unknown>[];
-            try {
-                actual = (await runnerEvents(compiled, plan)).map(comparable);
-            } catch (err) {
-                if ((err as { code?: unknown }).code !== "load-failed") throw err;
-                unloadable.push(scenario.id);
-                continue;
-            }
+            const actual = (await runnerEvents(compiled, plan)).map(comparable);
             const expected = comparableDrains(await referenceEmissions(compiled, plan));
             if (JSON.stringify(actual) !== JSON.stringify(expected)) {
                 mismatches.push(
@@ -81,36 +58,10 @@ describe("alert runner pass", () => {
             events += actual.length;
         }
         expect(mismatches).toEqual([]);
-        expect(unloadable.filter((id) => !QUICKJS_UNLOADABLE.includes(id))).toEqual([]);
         expect(compared).toBeGreaterThanOrEqual(5);
         expect(alerting).toBeGreaterThanOrEqual(5);
         expect(events).toBeGreaterThan(0);
     }, 300_000);
-});
-
-describe("alert runner and the QuickJS host", () => {
-    it("still cannot load private-dependency bundles", async () => {
-        const failing: string[] = [];
-        for (const id of QUICKJS_UNLOADABLE) {
-            const scenario = ALL_SCENARIOS.find((s) => s.id === id);
-            if (scenario === undefined) continue;
-            const compiled = await compileScenario(scenario);
-            const failure = await createAlertRunner({
-                compiled,
-                interval: INTERVAL,
-                frequency: "every_time",
-            }).then(
-                (runner) => {
-                    runner.dispose();
-                    return null;
-                },
-                (err: unknown) => err,
-            );
-            if ((failure as { code?: unknown } | null)?.code === "load-failed") failing.push(id);
-        }
-        // A host fix makes this list shrink: drop the id from QUICKJS_UNLOADABLE.
-        expect(failing).toEqual(QUICKJS_UNLOADABLE);
-    }, 120_000);
 });
 
 describe("alert runner frequency scenarios", () => {

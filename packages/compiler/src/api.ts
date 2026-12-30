@@ -15,9 +15,16 @@ import type {
 } from "@invinite-org/chartlang-core";
 import ts from "typescript";
 
-import type { DepGraph, DrawnScript } from "./analysis/extractDependencyGraph.js";
+import type {
+    DepGraph,
+    DrawnScript,
+    ProducerSnapshot,
+    ResolveProducer,
+} from "./analysis/extractDependencyGraph.js";
 import type { ExtractedDescriptor } from "./analysis/extractInputs.js";
 import {
+    type HistoryNeed,
+    collectProducerHistory,
     extractAlertConditions,
     extractCapabilities,
     extractDependencyGraph,
@@ -26,8 +33,11 @@ import {
     extractRequestAnalysis,
     extractRequiresIntervals,
     extractWarmup,
+    listProducerMounts,
+    mergeHistory,
     runForbiddenConstructs,
     runStateArrayCapacity,
+    runStatefulAlias,
     runStatefulCallInLoop,
     runStructuralChecks,
     validateLowerTfIntervals,
@@ -110,6 +120,9 @@ export type TransformAndAnalyseOptions = Readonly<{
         readonly name: string;
         readonly outputs: ReadonlyArray<{ readonly title: string; readonly kind: string }>;
         readonly inputs: Readonly<Record<string, unknown>>;
+        /** History fields of the producer's manifest. @since 1.21 */
+        readonly maxLookback?: number;
+        readonly seriesCapacities?: Readonly<Record<string, number>>;
     }> | null;
 }>;
 
@@ -141,6 +154,11 @@ export type TransformAndAnalyseResult = Readonly<{
     manifest: ScriptManifest;
     diagnostics: ReadonlyArray<CompileDiagnostic>;
     siblings?: ReadonlyArray<ScriptManifest>;
+    /**
+     * The producers the module mounts, in run order: `__dependencies`. Absent
+     * when no export consumes one. @since 1.21
+     */
+    mounts?: ReturnType<typeof listProducerMounts>;
 }>;
 
 /**
@@ -201,6 +219,12 @@ export function transformAndAnalyse(
         sourcePath,
         STATEFUL_PRIMITIVES_BY_NAME,
     );
+    const statefulAlias = runStatefulAlias(
+        sourceFile,
+        checker,
+        sourcePath,
+        STATEFUL_PRIMITIVES_BY_NAME,
+    );
     const stateArrayCapacity = runStateArrayCapacity(sourceFile, checker, sourcePath);
     // PLAN §5.2 step 1: the pipeline starts with tsc programmatic-API
     // typechecking against `@invinite-org/chartlang-core`'s ambient
@@ -213,11 +237,7 @@ export function transformAndAnalyse(
         .filter((d) => d.file?.fileName === sourceFile.fileName)
         .map((d) => mapTsDiagnostic(d, sourcePath));
 
-    const depGraph: DepGraph = extractDependencyGraph(
-        sourceFile,
-        checker,
-        sourcePath,
-        structural.bindings,
+    const resolveSnapshot: ResolveProducer =
         opts.resolveProducer === undefined
             ? () => null
             : (modSpec, expName) => {
@@ -225,7 +245,7 @@ export function transformAndAnalyse(
                   /* v8 ignore next */
                   if (snap === undefined || snap === null) return null;
                   return Object.freeze({
-                      name: snap.name,
+                      ...snap,
                       outputs: Object.freeze(
                           snap.outputs.map((o) =>
                               Object.freeze({
@@ -234,9 +254,14 @@ export function transformAndAnalyse(
                               }),
                           ),
                       ),
-                      inputs: snap.inputs,
                   });
-              },
+              };
+    const depGraph: DepGraph = extractDependencyGraph(
+        sourceFile,
+        checker,
+        sourcePath,
+        structural.bindings,
+        resolveSnapshot,
     );
 
     const earlyDiagnostics: CompileDiagnostic[] = [
@@ -244,6 +269,7 @@ export function transformAndAnalyse(
         ...structural.diagnostics,
         ...forbidden,
         ...statefulInLoop,
+        ...statefulAlias,
         ...stateArrayCapacity,
         ...depGraph.diagnostics,
     ];
@@ -330,6 +356,41 @@ export function transformAndAnalyse(
         new Set([...fileRequestedIntervalsFromCalls, ...fileRequiresIntervals]),
     ).sort();
 
+    // Bar buffers are shared by everything in the bundle, so each manifest asks
+    // for the depth of its export, of the producers it consumes, and of the
+    // file-level helpers (which export calls them is not tracked).
+    const helperHistory: ReadonlyArray<HistoryNeed> = isMultiExport
+        ? [
+              extractMaxLookback(
+                  sourceFile,
+                  checker,
+                  sourcePath,
+                  sourceFile,
+                  new Map(),
+                  new Set(),
+                  new Set(structural.bindings.map((binding) => binding.defineCall)),
+              ),
+          ]
+        : [];
+    const historyFor = (drawn: DrawnScript, own: HistoryNeed): HistoryNeed =>
+        mergeHistory(own, [
+            ...helperHistory,
+            ...collectProducerHistory(
+                drawn.consumes,
+                depGraph,
+                (defineCall) =>
+                    readScopedHistory(
+                        sourceFile,
+                        checker,
+                        sourcePath,
+                        defineCall,
+                        extractInputs(sourceFile, checker, sourcePath, defineCall).inputs,
+                    ),
+                resolveSnapshot,
+            ),
+        ]);
+
+    const mounts = listProducerMounts(depGraph);
     const namedManifests: ScriptManifest[] = [];
     if (isMultiExport) {
         for (const drawn of depGraph.drawn) {
@@ -344,6 +405,7 @@ export function transformAndAnalyse(
                     structural.kind,
                     structuralOverrides,
                     alertConditions.alertConditions,
+                    historyFor,
                 ),
             );
         }
@@ -362,6 +424,7 @@ export function transformAndAnalyse(
               structural.kind,
               structuralOverrides,
               alertConditions.alertConditions,
+              historyFor,
               namedManifests,
               plotSlots,
           )
@@ -371,8 +434,7 @@ export function transformAndAnalyse(
               capabilities: fileCapabilities,
               requestedIntervals: fileRequestedIntervals,
               userPickableInterval: fileInputs.userPickableInterval,
-              seriesCapacities: fileLookback.seriesCapacities,
-              maxLookback: fileLookback.maxLookback,
+              ...historyFor(defaultDrawn, fileLookback),
               warmup: extractWarmup(
                   sourceFile,
                   checker,
@@ -417,6 +479,7 @@ export function transformAndAnalyse(
         manifest,
         diagnostics: Object.freeze(allDiagnostics.slice()),
         ...(isMultiExport ? { siblings: Object.freeze(namedManifests.slice()) } : {}),
+        ...(mounts.length === 0 ? {} : { mounts }),
     });
 }
 
@@ -437,6 +500,42 @@ function externalSeriesInputKeysFromDescriptors(
     return keys;
 }
 
+/** The history one `define*` call indexes itself, with the bounds of its own inputs. */
+function readScopedHistory(
+    sourceFile: ts.SourceFile,
+    checker: ts.TypeChecker,
+    sourcePath: string,
+    scope: ts.CallExpression,
+    inputs: Readonly<Record<string, ExtractedDescriptor>>,
+): HistoryNeed {
+    return extractMaxLookback(
+        sourceFile,
+        checker,
+        sourcePath,
+        scope,
+        inputLoopBoundsFromDescriptors(inputs),
+        externalSeriesInputKeysFromDescriptors(inputs),
+    );
+}
+
+/** The part of a resolved producer's manifest a consumer's analysis reads. */
+function snapshotOf(manifest: ScriptManifest): ProducerSnapshot {
+    /* v8 ignore next */
+    const outputs = manifest.outputs ?? [];
+    return Object.freeze({
+        name: manifest.name,
+        outputs: Object.freeze(outputs.map((o) => Object.freeze({ title: o.title, kind: o.kind }))),
+        inputs: Object.fromEntries(
+            Object.entries(manifest.inputs).map(([key, descriptor]) => [
+                key,
+                descriptor as unknown,
+            ]),
+        ),
+        maxLookback: manifest.maxLookback,
+        seriesCapacities: manifest.seriesCapacities,
+    });
+}
+
 function buildDrawnManifest(
     drawn: DrawnScript,
     depGraph: DepGraph,
@@ -449,6 +548,7 @@ function buildDrawnManifest(
         "requiresIntervals"
     >,
     sharedAlertConditions: ReturnType<typeof extractAlertConditions>["alertConditions"],
+    historyFor: (drawn: DrawnScript, own: HistoryNeed) => HistoryNeed,
     siblings?: ReadonlyArray<ScriptManifest>,
     plotSlots?: ReadonlyArray<PlotSlotDescriptor>,
 ): ScriptManifest {
@@ -456,15 +556,7 @@ function buildDrawnManifest(
     const scope = drawn.defineCall;
     const capabilities = extractCapabilities(sourceFile, checker, kind, scope);
     const inputs = extractInputs(sourceFile, checker, sourcePath, scope);
-    const inputLoopBounds = inputLoopBoundsFromDescriptors(inputs.inputs);
-    const lookback = extractMaxLookback(
-        sourceFile,
-        checker,
-        sourcePath,
-        scope,
-        inputLoopBounds,
-        externalSeriesInputKeysFromDescriptors(inputs.inputs),
-    );
+    const ownHistory = readScopedHistory(sourceFile, checker, sourcePath, scope, inputs.inputs);
     const requestAnalysis = extractRequestAnalysis(
         sourceFile,
         checker,
@@ -493,8 +585,7 @@ function buildDrawnManifest(
         capabilities,
         requestedIntervals,
         userPickableInterval: inputs.userPickableInterval,
-        seriesCapacities: lookback.seriesCapacities,
-        maxLookback: lookback.maxLookback,
+        ...historyFor(drawn, ownHistory),
         warmup: extractWarmup(sourceFile, checker, scope, scope, inputs.inputs),
         inputs: inputs.inputs,
         ...structuralOverrides,
@@ -755,20 +846,7 @@ export async function compile(source: string, opts: CompileOptions): Promise<Com
             if (manifest === undefined) {
                 return null;
             }
-            /* v8 ignore next */
-            const outputs = manifest.outputs ?? [];
-            return Object.freeze({
-                name: manifest.name,
-                outputs: Object.freeze(
-                    outputs.map((o) => Object.freeze({ title: o.title, kind: o.kind })),
-                ),
-                inputs: Object.fromEntries(
-                    Object.entries(manifest.inputs).map(([key, descriptor]) => [
-                        key,
-                        descriptor as unknown,
-                    ]),
-                ),
-            });
+            return snapshotOf(manifest);
         },
     };
     const result = transformAndAnalyse(source, transformOpts);
@@ -811,8 +889,8 @@ export async function compile(source: string, opts: CompileOptions): Promise<Com
         printedSource,
         specifierToHash,
     );
-    // §22.10 indicator-composition: when the default manifest declares
-    // private deps, append a hidden `export const __dependencies = [...]`
+    // §22.10 indicator-composition: when any export consumes a producer,
+    // append a hidden `export const __dependencies = [...]`
     // BEFORE handing the source to esbuild so the bundler sees every
     // alias binding referenced from the export graph. Pre-bundle inclusion
     // is load-bearing — appending after `bundleModule` would let esbuild's
@@ -820,9 +898,9 @@ export async function compile(source: string, opts: CompileOptions): Promise<Com
     // (cross-file aliases reduce to a bare reference after the §22.10
     // `withInputs` chain rewrite, which esbuild treats as side-effect-free
     // and DCE-eligible).
-    const defaultDeps = result.manifest.dependencies ?? [];
+    const mounts = result.mounts ?? [];
     const depsAssignment = formatDependenciesAssignment(
-        defaultDeps.map((d) => ({
+        mounts.map((d) => ({
             localId: d.localId,
             bindingExpression: d.localId,
             ...(Object.keys(d.effectiveInputs).length === 0
@@ -1318,19 +1396,6 @@ function buildSyncSnapshotResolver(
         if (manifest === undefined) {
             return null;
         }
-        /* v8 ignore next */
-        const outputs = manifest.outputs ?? [];
-        return Object.freeze({
-            name: manifest.name,
-            outputs: Object.freeze(
-                outputs.map((o) => Object.freeze({ title: o.title, kind: o.kind })),
-            ),
-            inputs: Object.fromEntries(
-                Object.entries(manifest.inputs).map(([key, descriptor]) => [
-                    key,
-                    descriptor as unknown,
-                ]),
-            ),
-        });
+        return snapshotOf(manifest);
     };
 }

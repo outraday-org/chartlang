@@ -151,4 +151,19 @@ describe("bucketizeVolume", () => {
         expect(result.rows[0].volume).toBe(0);
         expect(result.totalVolume).toBeGreaterThan(0);
     });
+
+    it("places a bar in edges of any width and ignores one above or below them", () => {
+        const edges = new Float64Array([0, 1, 2, 3, 100, 200]);
+        const volumes = (low: number, high: number): ReadonlyArray<number> =>
+            bucketizeVolumeDetailed(
+                [bar({ open: low, close: high, low, high, volume: 100 })],
+                edges,
+                "total",
+            ).rows.map((row) => row.volume);
+        expect(volumes(1, 3)).toEqual([0, 50, 50, 0, 0]);
+        expect(volumes(98, 102)).toEqual([0, 0, 0, 50, 50]);
+        expect(volumes(-1, 1)).toEqual([50, 0, 0, 0, 0]);
+        expect(volumes(200, 201)).toEqual([0, 0, 0, 0, 0]);
+        expect(volumes(-2, -1)).toEqual([0, 0, 0, 0, 0]);
+    });
 });

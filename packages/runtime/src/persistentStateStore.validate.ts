@@ -207,7 +207,7 @@ export function validateSnapshot(snap: unknown): snap is StateSnapshot {
         if (snap.dependencies !== undefined && !isRunnerSnapshotMap(snap.dependencies)) {
             return false;
         }
-        return true;
+        return snap.taSlotScope === undefined || snap.taSlotScope === "runner";
     }
 
     return isSlotsRecord(snap.slots);

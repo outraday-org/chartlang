@@ -10,6 +10,7 @@ import { readZoneWarmup } from "./extractMaxLookback.js";
 import { inputLoopBoundsFromDescriptors } from "./loopBounds.js";
 import { collectConstNumberEnv, resolveIndexUpperBound } from "./resolveIndexBound.js";
 import { TA_WARMUP, type TaArgs } from "./taWarmup.js";
+import { unwrap } from "./unwrapExpression.js";
 import { addWarmup, limitWarmup, maxWarmup, scaleWarmup } from "./warmupExpr.js";
 
 const COLD: WarmupDeclaration = Object.freeze({ offset: 0, complete: true });
@@ -637,19 +638,6 @@ function isInteger(
     if (expr.op === "input") return inputs[expr.key]?.kind === "int";
     if (expr.op === "mul") return Number.isInteger(expr.by) && isInteger(expr.arg, inputs);
     return expr.args.every((arg) => isInteger(arg, inputs));
-}
-
-function unwrap(expr: ts.Expression): ts.Expression {
-    let current = expr;
-    while (
-        ts.isParenthesizedExpression(current) ||
-        ts.isAsExpression(current) ||
-        ts.isSatisfiesExpression(current) ||
-        ts.isNonNullExpression(current)
-    ) {
-        current = current.expression;
-    }
-    return current;
 }
 
 /** The initializer of `const <name> = ...`. */

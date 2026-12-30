@@ -42,6 +42,33 @@ describe("Float64RingBuffer.copyFrom", () => {
     });
 });
 
+describe("Float64RingBuffer.latest", () => {
+    it("returns what at(n) returns, oldest first, for every size and wrap", () => {
+        fc.assert(
+            fc.property(
+                fc.integer({ min: 1, max: 7 }),
+                fc.array(fc.double(), { maxLength: 20 }),
+                fc.integer({ min: 0, max: 9 }),
+                (capacity, values, count) => {
+                    const buf = new Float64RingBuffer(capacity);
+                    for (const value of values) buf.append(value);
+                    const size = Math.min(count, buf.length);
+                    const expected = Array.from({ length: size }, (_, i) => buf.at(size - 1 - i));
+                    expect([...buf.latest(count)]).toEqual(expected);
+                },
+            ),
+            { numRuns: 300 },
+        );
+    });
+
+    it("returns a copy", () => {
+        const buf = new Float64RingBuffer(2);
+        buf.append(1);
+        buf.latest(1)[0] = 9;
+        expect(buf.at(0)).toBe(1);
+    });
+});
+
 describe("RingBuffer<T>", () => {
     it("starts empty", () => {
         const buf = new RingBuffer<string>(3);

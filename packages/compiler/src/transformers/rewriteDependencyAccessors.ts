@@ -78,6 +78,10 @@ export function rewriteDependencyAccessors(
     const knownLocalIds = new Set<string>();
     for (const drawn of depGraph.drawn) knownLocalIds.add(drawn.bindingName);
     for (const dep of depGraph.privateDeps) knownLocalIds.add(dep.localId);
+    // An imported producer read without a `withInputs` alias is in neither list.
+    for (const { consumes } of [...depGraph.drawn, ...depGraph.privateDeps]) {
+        for (const { localId } of consumes) knownLocalIds.add(localId);
+    }
     const outputsByDefineCall = collectProducerOutputs(depGraph);
     // `withInputs`-derived aliases (synthetic private deps with no
     // `defineCall` of their own). Every such alias's declaration is

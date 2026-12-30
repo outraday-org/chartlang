@@ -57,7 +57,9 @@ returns plot slot values, so a host can run script chains itself.
   passes the same inputs loads exactly `runner.requiredHistory()` bars. The
   declared part is core's `resolveWarmup`; never re-derive it here. The default
   floor stays 1,000 even for `complete: true`: lowering it would change the
-  results of stored alerts, so that is the caller's choice.
+  results of stored alerts, so that is the caller's choice. Named
+  exports (`manifest.siblings`) count with their default inputs: they run in the
+  same sandbox and their alerts are delivered.
 - **Declared warm-up must not move `capabilitiesHash`.** The default bag
   advertises `max(DEFAULT_ALERT_RUNNER_MAX_LOOKBACK, requiredHistory)`, and
   `resolveWarmup` stops at `MAX_WARMUP_BARS`. Both are 5,000 and

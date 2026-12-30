@@ -90,6 +90,10 @@ export function resolveCoreSymbolForElementAccess(
  * HTF callback resolves to the ambient `ta` / `inputs` namespaces (allowed)
  * versus an outer-scope binding (rejected).
  *
+ * `localSymbol` overrides the symbol looked up at `identifier`, for the one
+ * place where that lookup answers something else: the name in `{ ta }`
+ * resolves to the new object's property, not to the value it reads.
+ *
  * @since 0.7
  * @stable
  * @example
@@ -101,8 +105,8 @@ export function resolveCoreSymbolForElementAccess(
 export function resolveCoreSymbolName(
     checker: ts.TypeChecker,
     identifier: ts.Identifier,
+    localSymbol: ts.Symbol | undefined = checker.getSymbolAtLocation(identifier),
 ): string | null {
-    const localSymbol = checker.getSymbolAtLocation(identifier);
     if (!localSymbol) return null;
     const target =
         localSymbol.flags & ts.SymbolFlags.Alias
@@ -153,9 +157,40 @@ function bindingElementComesFromCoreContext(
 ): boolean {
     const bindingPattern = declaration.parent;
     const bindingOwner = bindingPattern.parent;
-    if (!ts.isObjectBindingPattern(bindingPattern) || !ts.isParameter(bindingOwner)) return false;
+    if (!ts.isObjectBindingPattern(bindingPattern)) return false;
+    if (!ts.isParameter(bindingOwner)) {
+        // `const { state } = ctx`, or a context nested in another pattern.
+        const member = checker.getTypeAtLocation(bindingPattern).getProperty(canonicalName);
+        return member !== undefined && isCoreRootSymbol(member);
+    }
     const parameterType = checker.getTypeAtLocation(bindingOwner);
     const property = parameterType.getProperty(canonicalName);
     const propertyDecls = property?.declarations ?? [];
     return propertyDecls.some((d) => d.getSourceFile().fileName === CORE_MODULE_PATH);
+}
+
+/**
+ * Whether `symbol` is one of the names a script starts from: a value exported
+ * by the core module, or a member of `ComputeContext`. `ta` is one, `ta.sma`
+ * is not.
+ *
+ * @since 1.21
+ * @stable
+ * @example
+ *     // const ta = checker.getTypeAtLocation(ctxNode).getProperty("ta");
+ *     // isCoreRootSymbol(ta) === true
+ *     const fn: typeof isCoreRootSymbol = isCoreRootSymbol;
+ *     void fn;
+ */
+export function isCoreRootSymbol(symbol: ts.Symbol): boolean {
+    /* v8 ignore next */
+    const declarations = symbol.declarations ?? [];
+    return declarations.some((declaration) => {
+        if (declaration.getSourceFile().fileName !== CORE_MODULE_PATH) return false;
+        if (ts.isVariableDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) {
+            return true;
+        }
+        const alias = declaration.parent.parent;
+        return ts.isTypeAliasDeclaration(alias) && alias.name.text === "ComputeContext";
+    });
 }

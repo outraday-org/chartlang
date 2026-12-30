@@ -298,6 +298,29 @@ describe("declared warm-up", () => {
         expect(requiredHistoryFor(manifest, 0)).toBe(300);
     });
 
+    it("covers the named exports of a multi-export file, whose alerts it delivers", async () => {
+        const script = (read: string): string => `defineIndicator({
+    name: "Part",
+    apiVersion: 1,
+    compute({ bar, alert }) {
+        alert("" + ${read});
+    },
+});`;
+        const source = `import { defineIndicator } from "@invinite-org/chartlang-core";
+export const deep = ${script("bar.close[30]")}
+export default ${script("bar.close[2]")}`;
+        const { manifest } = await compiled(source);
+        expect(manifest.maxLookback).toBe(2);
+        expect(requiredHistoryFor(manifest, 0)).toBe(31);
+
+        const r = await runner(source, { minWarmUpBars: 0 });
+        expect(r.requiredHistory()).toBe(31);
+        await r.warmUp(LONG.slice(0, 30));
+        const messages = (await r.onBarClose(LONG[30] as AlertBar)).map((event) => event.message);
+        r.dispose();
+        expect(messages.sort()).toEqual([`${LONG[0]?.close}`, `${LONG[28]?.close}`].sort());
+    });
+
     it("gives a manifest without a declaration the number it had before", async () => {
         const { warmup, ...stored } = (await compiled(smaOf("1500"))).manifest;
         expect(warmup).toBeDefined();

@@ -138,9 +138,15 @@ indicator exists in the file and a `ReadonlyArray<ScriptManifest>` when
 two or more do — the host runs `Array.isArray(manifest)` to branch.
 
 Sibling exports are emitted in declaration order under their
-`export:<exportName>/` prefix. Diagnostics from any source forward to
+`export:<exportName>/` prefix. A named export that other indicators read is
+computed twice per bar, once as their producer and once to render it.
+Diagnostics from any source forward to
 the adapter; only renderable emissions (plots / drawings / alerts /
 logs) from private deps are dropped.
+
+All exports and dependencies read the same bar buffers. The runtime sizes them
+for the script that looks back furthest, so a named export can read
+`bar.close[50]` in a file whose default export never looks back.
 
 ## Cross-file imports
 
@@ -164,7 +170,8 @@ If a dep's `compute` throws (or calls `runtime.error(...)`), the
 runtime:
 
 1. Emits a `dep-error` diagnostic carrying the inner message.
-2. Drops the **primary** script's renderable emissions for that bar.
+2. Drops the **primary** script's renderable emissions for that bar, also when
+   only a named export reads the dep.
 3. Keeps **sibling** export emissions for that bar — siblings are
    independent renders, not data deps of the primary.
 4. Resumes normal execution on the next bar.
@@ -188,6 +195,10 @@ restore every section deterministically. See
   model is the only path.
 - **Cross-package imports.** `import x from "@some/other-pkg/x.chart"`
   is rejected at compile.
+- **An imported producer with producers of its own.** If `./base.chart` itself
+  reads another indicator's `.output(...)`, that inner output is `NaN` in the
+  importing script and `dep-unknown-output` is reported at run time. Move the
+  inner producer into the importing file, or inline its formula.
 - **Opt-in emission forwarding for private deps.** A dep that's not
   exported never renders. To render a sibling alongside a primary,
   add an `export const` binding.

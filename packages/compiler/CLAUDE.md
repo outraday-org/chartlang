@@ -194,6 +194,30 @@
     constant lower bound is emitted.
   - The zone rule calls `readZoneWarmup` and is a constant from the inputs'
     maxima; it does not follow overrides.
+- **Stateful primitives may only be called directly, and `runStatefulAlias`
+  enforces it** (`analysis/statefulAlias.ts`, `stateful-primitive-alias`).
+  Everything that analyses a call (slot injection, lookback, warmup, loops)
+  matches `resolveCalleeName`'s spelling, so any other route to a slot-backed
+  entry has to be an error, never a silent miss. If you teach
+  `resolveCalleeName` a new spelling, the pass follows by itself: it accepts a
+  callee exactly when `resolveCalleeName` returns the same name. The namespaces
+  come from the dotted prefixes of `slot: true` registry entries; `slot: false`
+  entries may be aliased. Contexts are recognised by type
+  (`isCoreRootSymbol`), which also lets `const { state } = ctx` resolve. `any`
+  cannot be followed. A direct `ta["x"](...)` stays with the injector's
+  `stateful-call-element-access`; the pass reports only the forms the injector
+  misses (`state.tick["float"](0)`).
+  Two forms that reach a stateful call stay legal: `{ ta }` handed to a
+  parameter typed from core (`Pick<ComputeContext, "ta">`), and a `const`
+  namespace alias that only reads stateless members.
+- **A manifest's `maxLookback` / `dynamicFallback` cover what runs on its
+  behalf.** `historyFor` in `api.ts` merges the export's own depth with every
+  producer it consumes (`analysis/producerHistory.ts`; same-file ones measured
+  with their own inputs, cross-file ones from the snapshot's `maxLookback` /
+  `seriesCapacities`) and, in multi-export files, with the file-level helpers. A
+  private producer has no manifest at run time, so nothing else can ask for its
+  depth. `sr:` pins are never taken over from another script. The runtime then
+  takes the largest manifest of the bundle.
 - **`extractMaxLookback` ignores the universal `opts.offset`.** `offset`
   is a presentation-only display x-shift (Option A): it rides the plot
   emission as `PlotEmission.xShift` and the adapter renders it; the
@@ -201,6 +225,14 @@
   buffer slot. `offset` (any sign, literal or not) contributes `0` to
   `maxLookback`. This is distinct from the `bar.point(-N, …)` rule below,
   which is a real historical buffer read.
+- **`extractMaxLookback` sizes the buffer for the volume profiles.** They read
+  their window straight from the ring, so without a request a script that never
+  looks back would profile one bar. `ta.visibleRangeVolumeProfile` raises
+  `maxLookback` to 99 (the runtime's 100-bar fallback viewport); the session,
+  anchored and fixed-range ones start at a time, so they get a fixed 1,500 bars
+  (`OPEN_ENDED_PROFILE_BARS`: a day of 1-minute bars, and shallow enough for the
+  alert runner's step budget; measure in QuickJS before raising it). A new
+  primitive that reads `ohlcv` beyond its own slot needs a line here too.
 - **`extractMaxLookback` counts a negative-literal `bar.point(-N, …)` as
   lookback depth.** `bar.point(offset, price)` resolves an integer bar
   offset to a `WorldPoint` at runtime against the time ring buffer; a
@@ -474,6 +506,12 @@
   the PRIMARY `result.manifest` (never the array). The primary manifest JSON
   therefore appears twice in the tail (once in `__manifest`, once inline) — a
   deliberate decoupling, not drift; `__manifest`'s JSON stays byte-identical.
+- **`__dependencies` lists everything the module mounts, in run order**
+  (`listProducerMounts`): what any export reads, plus what those producers read,
+  each after its own producers. `manifest.dependencies` stays the list of direct
+  reads of one export; never build the mounts from it. An imported producer's
+  own producers are NOT mounted: their local ids would need a namespace per
+  producer file.
 - **`__dependencies` is prepended PRE-bundle, not appended.** The
   `export const __dependencies = [...]` line synthesised by
   `formatDependenciesAssignment` lands inside the source `compile()`

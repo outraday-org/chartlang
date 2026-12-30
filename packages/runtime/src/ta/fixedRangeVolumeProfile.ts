@@ -13,13 +13,14 @@ import { pushDiagnostic } from "../emit/index.js";
 import { ACTIVE_RUNTIME_CONTEXT, type RuntimeContext } from "../runtimeContext.js";
 import { makeSeriesView, makeShiftedSeriesView } from "../seriesView.js";
 import {
-    type VolumeProfileBar,
     type VolumeProfileCore,
     type VolumeProfileSnapshot,
+    collectProfileBars,
     commitVolumeProfileSnapshot,
     createVolumeProfileCore,
     emitVolumeProfileHistogram,
     emptyVolumeProfileSnapshot,
+    resolveProfileWindow,
     resolveVolumeProfileSnapshot,
     volumeProfileConfigFromOpts,
 } from "./lib/volume-profile/index.js";
@@ -80,28 +81,6 @@ function resultForOffset(
     return cached;
 }
 
-function collectBars(
-    ctx: RuntimeContext,
-    from: number,
-    to: number,
-): ReadonlyArray<VolumeProfileBar> {
-    const { ohlcv } = ctx.stream;
-    const bars: VolumeProfileBar[] = [];
-    for (let lookback = ohlcv.close.length - 1; lookback >= 0; lookback -= 1) {
-        const time = ohlcv.time.at(lookback);
-        if (time < from || time > to) continue;
-        bars.push({
-            close: ohlcv.close.at(lookback),
-            high: ohlcv.high.at(lookback),
-            low: ohlcv.low.at(lookback),
-            open: ohlcv.open.at(lookback),
-            time,
-            volume: ohlcv.volume.at(lookback),
-        });
-    }
-    return bars;
-}
-
 function diagnoseInvertedRange(ctx: RuntimeContext, slotId: string): void {
     const key = `fixed-range-inverted|${slotId}`;
     if (ctx.diagnosedRequestKeys.has(key)) return;
@@ -133,7 +112,8 @@ function diagnoseInvertedRange(ctx: RuntimeContext, slotId: string): void {
  *           by two `input.time(..., { pickFromChart: true })` inputs.
  * @warmup   NaN before `opts.from`; a degenerate `from === to`
  *           one-bar window can emit on the anchor bar when it has
- *           finite positive volume.
+ *           finite positive volume. Covers the whole range, up to the
+ *           latest 1,500 bars at `opts.to`.
  * @since 0.5
  * @stable
  * @example
@@ -163,11 +143,26 @@ export function fixedRangeVolumeProfile(
     } else if (ctx.stream.bar.time > opts.to && slot.frozen !== null) {
         snapshot = slot.frozen;
     } else {
-        snapshot = resolveVolumeProfileSnapshot({
-            bars: collectBars(ctx, opts.from, opts.to),
-            bucketColor: opts.bucketColor,
-            config: volumeProfileConfigFromOpts(opts),
-        });
+        const { from, to, bucketColor } = opts;
+        const { ohlcv, bar } = ctx.stream;
+        const before = (time: number): boolean => time < from;
+        const config = volumeProfileConfigFromOpts(opts);
+        snapshot =
+            bar.time <= to
+                ? resolveProfileWindow({
+                      core: slot,
+                      ohlcv,
+                      isTick: ctx.isTick,
+                      from,
+                      before,
+                      bucketColor,
+                      config,
+                  })
+                : resolveVolumeProfileSnapshot({
+                      bars: collectProfileBars(ohlcv, before, to),
+                      bucketColor,
+                      config,
+                  });
         if (ctx.stream.bar.time >= opts.to) slot.frozen = snapshot;
     }
 

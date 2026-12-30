@@ -9,6 +9,7 @@ import type { RuntimeContext } from "../../../runtimeContext.js";
 
 import { type VolumeProfileBar, type VolumeProfileResult, computeProfile } from "./index.js";
 import type { ProfileConfig } from "./index.js";
+import type { ProfileTally } from "./profileWindow.js";
 
 /**
  * Histogram bucket shape shared by all four volume-profile primitives.
@@ -66,6 +67,8 @@ export type VolumeProfileCore = {
     readonly valHighBuffer: Float64RingBuffer;
     readonly valLowBuffer: Float64RingBuffer;
     buckets: ReadonlyArray<HistogramBucket>;
+    /** Running sums of {@link resolveProfileWindow}; `null` until it has built them. */
+    tally: ProfileTally | null;
 };
 
 const DEFAULT_ROW_SIZE = 24;
@@ -87,6 +90,7 @@ const HISTOGRAM_SLOT_SUFFIX = "/histogram";
 export function createVolumeProfileCore(capacity: number): VolumeProfileCore {
     return {
         buckets: [],
+        tally: null,
         pocBuffer: new Float64RingBuffer(capacity),
         valHighBuffer: new Float64RingBuffer(capacity),
         valLowBuffer: new Float64RingBuffer(capacity),
@@ -144,6 +148,25 @@ export function degenerateVolumeProfile(
         price = bar.close;
         if (Number.isFinite(bar.volume) && bar.volume > 0) totalVolume += bar.volume;
     }
+    return singlePriceSnapshot(price, totalVolume, bucketColor);
+}
+
+/**
+ * The one-bucket snapshot of `totalVolume` at `price`, or `null` when there is
+ * no finite price or no volume.
+ *
+ * @formula N/A — internal volume-profile slot scaffolding.
+ * @since 1.20
+ * @internal
+ * @stable
+ * @example
+ *     // const snap = singlePriceSnapshot(101.5, 900, undefined);
+ */
+export function singlePriceSnapshot(
+    price: number,
+    totalVolume: number,
+    bucketColor: string | undefined,
+): VolumeProfileSnapshot | null {
     if (!Number.isFinite(price) || totalVolume <= 0) return null;
     const bucket =
         bucketColor === undefined

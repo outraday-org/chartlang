@@ -87,7 +87,9 @@ const COMPILER_PACKAGE_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 // the bundle, it sets `globalThis.__chartlang_depOutput` before evaluation;
 // otherwise the throwing fallback signals a runtime / compiler skew. The
 // shim keeps the §5.2 "zero remaining `import` statements" contract intact.
-const DEP_OUTPUT_SHIM = `const __chartlang_depOutput = globalThis.__chartlang_depOutput ?? (() => { throw new Error("@invinite-org/chartlang-runtime >= 0.7 is required to evaluate this bundle"); });`;
+// The lookup happens per call: a host evaluates the module before the runtime
+// mounts it, and the mount is what installs the global.
+const DEP_OUTPUT_SHIM = `const __chartlang_depOutput = (...args) => { const read = globalThis.__chartlang_depOutput; if (read === undefined) throw new Error("@invinite-org/chartlang-runtime >= 0.7 is required to evaluate this bundle"); return read(...args); };`;
 
 const IN_MEMORY_NAMESPACE = "chartlang-in-memory";
 

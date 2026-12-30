@@ -54,15 +54,17 @@ describe("bundleModule — properties", () => {
                     hash: `p${i.toString(16).padStart(6, "0")}`,
                     rewrittenSource: `const __producer_p${i.toString(16).padStart(6, "0")}__default = ${i};`,
                 }));
+                // esbuild drops the shim when nothing calls it.
+                const consumer = `export default () => __chartlang_depOutput("a:1:1#0", "p", "v");\n`;
                 const a = await bundleModule({
-                    transformedSource: "export default 1;\n",
+                    transformedSource: consumer,
                     sourcePath: "prop.chart.ts",
                     sourcemap: false,
                     minify: false,
                     inlinedProducers: producers,
                 });
                 const b = await bundleModule({
-                    transformedSource: "export default 1;\n",
+                    transformedSource: consumer,
                     sourcePath: "prop.chart.ts",
                     sourcemap: false,
                     minify: false,

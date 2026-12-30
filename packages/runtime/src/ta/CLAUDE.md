@@ -117,6 +117,12 @@ exclusion).
   `defineIndicator(` call) so `pnpm docs:check`'s executor skips
   compilation — the executable examples live in the seed scripts
   (Task 11).
+- **Volume profiles read their window from the bar ring.** The compiler sizes it
+  (`extractMaxLookback`: 100 bars for the visible range, 1,500 for the others).
+  The three open-ended ones go through `resolveProfileWindow`
+  (`lib/volume-profile/profileWindow.ts`), which keeps the bucket sums of all
+  bars but the head and must equal the full pass bit for bit; its property test
+  compares the two after every close, tick, skipped call and window change.
 - **`ta.sessionVolumeProfile` resets at the local session start.**
   `sessionBoundaryFromDescriptor` takes the start of `syminfo.session` on the
   bar's local day in `syminfo.timezone`, or on an earlier day, and converts each

@@ -231,3 +231,178 @@ describe("dep/integration — diamond bundle end-to-end", () => {
         }).toThrow();
     });
 });
+
+describe("dep/integration — shared history", () => {
+    type History = Partial<
+        Pick<CompiledScriptObject["manifest"], "maxLookback" | "seriesCapacities">
+    >;
+
+    /** A script plotting `read()` as `v`, with the history a compiler would declare. */
+    function reader(
+        name: string,
+        read: (ctx: Parameters<CompiledScriptObject["compute"]>[0]) => number,
+        history: History = {},
+    ): CompiledScriptObject {
+        const script = withTitledOutput(
+            "v",
+            defineIndicator({
+                name,
+                apiVersion: 1,
+                compute: (ctx) => ctx.plot(`${name}:1:1#0`, read(ctx), { title: "v" }),
+            }),
+        );
+        return { ...script, manifest: { ...script.manifest, ...history } };
+    }
+
+    const ago = (n: number) =>
+        reader(`ago${n}`, ({ bar }) => bar.close[n] as number, { maxLookback: n });
+
+    async function lastValues(bundle: CompiledScriptBundle): Promise<Record<string, unknown>> {
+        const runner = createScriptRunner({
+            compiled: bundle,
+            capabilities: makeCapabilities(),
+        });
+        await runner.onHistory(Array.from({ length: 16 }, (_, i) => makeBar(i)));
+        const plots = runner.drain().plots.filter((plot) => plot.bar === 15);
+        return Object.fromEntries(plots.map((plot) => [plot.slotId, plot.value]));
+    }
+
+    it("sizes the bar buffers for a sibling that reads further back than the primary", async () => {
+        const values = await lastValues({
+            primary: ago(1),
+            siblings: [{ exportName: "deep", compiled: ago(10) }],
+            dependencies: [],
+        });
+        expect(values).toEqual({
+            "ago1:1:1#0": makeBar(14).close,
+            "export:deep/ago10:1:1#0": makeBar(5).close,
+        });
+    });
+
+    it("sizes them for a dependency, and its output for a dynamic index", async () => {
+        const output = (index: number) =>
+            reader(
+                "main",
+                () => {
+                    const read = (globalThis as Record<string, unknown>).__chartlang_depOutput as (
+                        ...ids: ReadonlyArray<string>
+                    ) => Readonly<Record<number, number>>;
+                    return read("main:0:0#0", "deep", "v")[index] as number;
+                },
+                { seriesCapacities: { dynamicFallback: 5000 } },
+            );
+        const values = await lastValues({
+            primary: output(4),
+            siblings: [],
+            dependencies: [{ localId: "deep", compiled: ago(10) }],
+        });
+        expect(values).toEqual({ "main:1:1#0": makeBar(1).close });
+    });
+
+    it("refuses a snapshot taken with other buffer sizes, leaving the runner untouched", async () => {
+        const bundle = (sibling: CompiledScriptObject): CompiledScriptBundle => ({
+            primary: ago(1),
+            siblings: [{ exportName: "deep", compiled: sibling }],
+            dependencies: [],
+        });
+        const mount = (sibling: CompiledScriptObject) =>
+            createScriptRunner({ compiled: bundle(sibling), capabilities: makeCapabilities() });
+        // What a runtime sized from the primary alone has stored.
+        const old = mount(ago(1));
+        await old.onBarClose(makeBar(0));
+        const snapshot = old.exportSnapshot();
+        if (snapshot === null) throw new Error("expected a snapshot");
+
+        const runner = mount(ago(10));
+        expect(() => runner.importSnapshot(snapshot)).toThrow("state-snapshot-capacity-mismatch");
+        await runner.onHistory([makeBar(0)]);
+        expect(runner.drain().toBar).toBe(0);
+        expect(mount(ago(1)).importSnapshot(snapshot)).toEqual({ barIndex: 0 });
+    });
+});
+
+describe("dep/integration — ta slots per runner", () => {
+    // One callsite, as the compiler emits it, run by several runners.
+    const averaging = (name: string, length: number): CompiledScriptObject =>
+        withTitledOutput(
+            "line",
+            defineIndicator({
+                name,
+                apiVersion: 1,
+                compute: ({ bar, plot, ta }) => {
+                    const sma = ta.sma as unknown as (
+                        slotId: string,
+                        source: unknown,
+                        length: number,
+                    ) => number;
+                    plot("shared:1:1#0", sma("shared:1:2#0", bar.close, length), { title: "line" });
+                },
+            }),
+        );
+    const bundle = (): CompiledScriptBundle => ({
+        primary: averaging("main", 2),
+        siblings: [{ exportName: "slow", compiled: averaging("slow", 3) }],
+        dependencies: [{ localId: "slow", compiled: averaging("slow", 3) }],
+    });
+    const mean = (last: number, length: number): number => {
+        let sum = 0;
+        for (let i = 0; i < length; i += 1) sum += makeBar(last - i).close;
+        return sum / length;
+    };
+    const mount = () =>
+        createScriptRunner({ compiled: bundle(), capabilities: makeCapabilities() });
+    const expectValues = (runner: ReturnType<typeof mount>, bar: number): void => {
+        const plots = runner.drain().plots.filter((plot) => plot.bar === bar);
+        expect(plots.map((plot) => plot.slotId)).toEqual([
+            "export:slow/shared:1:1#0",
+            "shared:1:1#0",
+        ]);
+        expect(plots[0]?.value).toBeCloseTo(mean(bar, 3), 10);
+        expect(plots[1]?.value).toBeCloseTo(mean(bar, 2), 10);
+    };
+
+    it("keeps runners apart that execute the same callsite", async () => {
+        const runner = mount();
+        await runner.onHistory(Array.from({ length: 9 }, (_, i) => makeBar(i)));
+        expectValues(runner, 8);
+    });
+
+    it("restores every runner's slots from a snapshot", async () => {
+        const first = mount();
+        await first.onHistory(Array.from({ length: 9 }, (_, i) => makeBar(i)));
+        const snapshot = first.exportSnapshot();
+        if (snapshot === null) throw new Error("expected a snapshot");
+        expect(
+            Object.keys(snapshot.primary.slots)
+                .filter((key) => key.startsWith("ta:"))
+                .sort(),
+        ).toEqual(["ta:dep:slow/shared:1:2#0", "ta:export:slow/shared:1:2#0", "ta:shared:1:2#0"]);
+        const second = mount();
+        second.importSnapshot(snapshot);
+        await second.onBarClose(makeBar(9));
+        expectValues(second, 9);
+    });
+
+    it("refuses an older snapshot, in which the runners shared their slots", async () => {
+        const first = mount();
+        await first.onHistory(Array.from({ length: 9 }, (_, i) => makeBar(i)));
+        const snapshot = first.exportSnapshot();
+        if (snapshot === null) throw new Error("expected a snapshot");
+        const { taSlotScope, ...unmarked } = snapshot;
+        expect(taSlotScope).toBe("runner");
+        const { "ta:shared:1:2#0": shared } = snapshot.primary.slots;
+        if (shared === undefined) throw new Error("expected the primary's slot");
+        const older = { ...unmarked, primary: { slots: { "ta:shared:1:2#0": shared } } };
+
+        const second = mount();
+        expect(() => second.importSnapshot(older)).toThrow("state-snapshot-shared-ta-slots");
+        // Untouched, so the host can replay on it.
+        await second.onHistory(Array.from({ length: 9 }, (_, i) => makeBar(i)));
+        expectValues(second, 8);
+
+        // Without `ta.*` state there was nothing to share.
+        expect(mount().importSnapshot({ ...unmarked, primary: { slots: {} } })).toEqual({
+            barIndex: 8,
+        });
+    });
+});

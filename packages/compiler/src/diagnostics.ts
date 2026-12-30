@@ -20,7 +20,8 @@ import type ts from "typescript";
  * `state-array-capacity-exceeds-max` for the capacity-literal guard. The
  * multi-symbol feature adds `request-security-symbol-not-literal` for a
  * non-literal `request.security({ symbol })` opt. The inputs-capability gate
- * adds `unsupported-input-kind`.
+ * adds `unsupported-input-kind`. `stateful-primitive-alias` covers a stateful
+ * primitive or its namespace used any other way than a direct call.
  *
  * The two input-kind codes are NOT interchangeable: `unknown-input-kind` means
  * the callee is not an `input.*` builder at all (a typo — always wrong, no
@@ -64,7 +65,8 @@ export type CompileDiagnosticCode =
     | "state-array-capacity-not-literal"
     | "state-array-capacity-exceeds-max"
     | "request-security-symbol-not-literal"
-    | "unsupported-input-kind";
+    | "unsupported-input-kind"
+    | "stateful-primitive-alias";
 
 /**
  * Single diagnostic the compiler emits while transforming or analysing a

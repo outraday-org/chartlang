@@ -308,6 +308,18 @@ function resolveCapacity(manifest: ScriptManifest): number {
     return Math.max(1, ohlcv ?? fallback, dynamicFallback ?? 0);
 }
 
+// Every script of a bundle reads the one main stream (and the one set of
+// secondary streams), so the buffers have to satisfy the deepest reader, not
+// just the default export.
+function resolveBundleCapacity(compiled: CompiledScriptObject | CompiledScriptBundle): number {
+    if (!isCompiledScriptBundle(compiled)) return resolveCapacity(compiled.manifest);
+    const scripts = [
+        compiled.primary,
+        ...[...compiled.siblings, ...compiled.dependencies].map((e) => e.compiled),
+    ];
+    return Math.max(...scripts.map((script) => resolveCapacity(script.manifest)));
+}
+
 // A manifest produced BEFORE the multi-symbol feature has no `requestedFeeds`
 // field but may carry `requestedIntervals`; projecting the interval list to
 // symbol-omitted feeds keeps such a manifest mounting its main-symbol HTF
@@ -457,7 +469,7 @@ function buildPrimaryState(
     // {@link resetStateForHistoryReseed}.
     sizingExternalSeriesFeeds?: ExternalSeriesFeedMap,
 ): RunnerState {
-    const capacity = resolveCapacity(primary.manifest);
+    const capacity = resolveBundleCapacity(args.compiled);
     // The chart symbol is the adapter's `syminfo.ticker` when supplied — the
     // single existing mount-time source (the main stream's `symbol` is `""`
     // until bars flow). A symbol-omitted / explicit-chart-symbol request
@@ -621,7 +633,9 @@ function attachBundle(
         primary.manifest.maxLookback,
         ...bundle.siblings.map((s) => s.compiled.manifest.maxLookback),
     );
-    const storeCapacity = Math.max(1, consumerLookback + 1);
+    // The stream capacity adds what `maxLookback` alone misses: a dynamic index
+    // into a producer's output (`dynamicFallback`).
+    const storeCapacity = Math.max(consumerLookback + 1, primary.mainStream.ohlcv.close.capacity);
     const producers = [
         ...bundle.dependencies.map((d) => ({
             producerId: d.localId,
@@ -656,6 +670,10 @@ function attachBundle(
         createSiblingRunner({
             compiled: entry.compiled,
             exportName: entry.exportName,
+            // A consumed export is mounted twice: as the dependency its
+            // consumers read and as the script the host draws. Only the first
+            // may feed the store, or every bar would count twice.
+            capturesOutputs: bundle.dependencies.every((d) => d.localId !== entry.exportName),
             parentCapabilities: capabilities,
             chartSymbol,
             mainStream: primary.mainStream,
@@ -776,7 +794,8 @@ export function resetStateForHistoryReseed(state: RunnerState): void {
  * `manifest.seriesCapacities.dynamicFallback` (the 5000-slot safety net the
  * compiler emits when a series is read at a non-literal index it cannot size
  * statically), clamped to a minimum of 1 so an empty-history script still has
- * a valid head slot.
+ * a valid head slot. A `CompiledScriptBundle` takes the largest of these over
+ * the primary, its siblings and its dependencies: they share the buffers.
  *
  * @since 0.1 — widened to accept `CompiledScriptBundle` in 0.7.
  * @example

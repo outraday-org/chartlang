@@ -13,7 +13,7 @@ import type {
 import type { RunnerState } from "./createScriptRunner.js";
 import { pushDiagnostic } from "./emit/index.js";
 import { validateSnapshot } from "./persistentStateStore.validate.js";
-import { createStreamState } from "./streamState.js";
+import { type StreamState, createStreamState } from "./streamState.js";
 import { FLAT_ORDER_POSITION, type RuntimeContext } from "./runtimeContext.js";
 import {
     isArraySlotSnapshotKey,
@@ -123,7 +123,7 @@ function captureDependencies(
  * Returns the structured shape carrying `primary.slots`, optional
  * `siblings[exportName].slots`, and optional `dependencies[localId].slots`.
  * TA slots live in `primary.slots` because the bundle's deps and siblings
- * share the primary's `mainStream` (Task-4 invariant). Each section also carries
+ * share the primary's `mainStream`; theirs carry the runner's slot-id prefix. Each section also carries
  * its own nominal `order.*` position, **omitted while flat** so a script that
  * emits no orders captures a byte-identical payload.
  *
@@ -156,6 +156,9 @@ export function captureStateSnapshot(state: RunnerState, savedAt: number): State
         },
         ...(siblings === undefined ? {} : { siblings }),
         ...(dependencies === undefined ? {} : { dependencies }),
+        ...(siblings === undefined && dependencies === undefined
+            ? {}
+            : { taSlotScope: "runner" as const }),
     };
     if (!validateSnapshot(candidate)) return null;
     return candidate;
@@ -303,6 +306,18 @@ function restoreDependencySections(
  */
 export function restoreStateSnapshot(state: RunnerState, snapshot: StateSnapshot): void {
     const primarySlots = primarySlotsOf(snapshot);
+    const subRunners = [...state.depRunners, ...state.siblingRunners];
+    const prefixes = subRunners.map((runner) => runner.slotIdPrefix);
+    // Runtimes before 1.20 let the runners of a bundle share the slot of a common
+    // callsite. Two `withInputs` aliases then had one length and advanced twice
+    // per bar, and a restored slot keeps its length, so such state must be replayed.
+    if (
+        subRunners.length > 0 &&
+        snapshot.taSlotScope === undefined &&
+        Object.keys(primarySlots).some(isTaSlotSnapshotKey)
+    ) {
+        throw new SnapshotError("state-snapshot-shared-ta-slots");
+    }
     const stagedTa = stageTaSlots(primarySlots, state.mainStream.ohlcv.close.capacity);
     for (const slot of stagedTa.values()) {
         if (
@@ -317,7 +332,9 @@ export function restoreStateSnapshot(state: RunnerState, snapshot: StateSnapshot
     // A missing slot is a replay refusal, never silent first-observation initialization.
     if (snapshot.barIndex >= 0)
         for (const key of Object.keys(state.primary?.manifest.seriesCapacities ?? {})) {
-            if (key.startsWith("sr:") && !stagedTa.has(key.slice(3))) {
+            if (!key.startsWith("sr:")) continue;
+            const slotId = key.slice(3);
+            if (!["", ...prefixes].some((prefix) => stagedTa.has(prefix + slotId))) {
                 throw new SnapshotError("support-resistance-snapshot-missing-slot");
             }
         }
@@ -359,8 +376,20 @@ export function restoreStateSnapshot(state: RunnerState, snapshot: StateSnapshot
             throw new SnapshotError("support-resistance-snapshot-stream-invalid");
         }
     }
-    state.barIndex = Math.max(state.barIndex, snapshot.barIndex + 1);
     const stream = resolveMainStreamSnapshot(snapshot, state.mainStream.bar.interval);
+    // Refuse a snapshot whose rings have another size before anything is
+    // written: a runtime that sizes the buffers differently (multi-export files
+    // since 1.20) must lead to a replay, not to a plain error mid-restore.
+    if (stream !== undefined) assertRingSize(stream, state.mainStream);
+    for (const [secondaryKey, secondary] of state.runtimeContext.secondaryStreams) {
+        const secondarySnapshot = snapshot.streams[secondaryKey];
+        if (secondarySnapshot !== undefined) assertRingSize(secondarySnapshot, secondary);
+    }
+    state.barIndex = Math.max(state.barIndex, snapshot.barIndex + 1);
+    // Every runner of a bundle counts the same bars.
+    for (const runner of subRunners) {
+        runner.state.barIndex = state.barIndex;
+    }
     if (stream !== undefined) {
         state.mainStream.restoreFromSnapshot(stream);
     }
@@ -381,6 +410,12 @@ export function restoreStateSnapshot(state: RunnerState, snapshot: StateSnapshot
     }
     if (snapshot.dependencies !== undefined) {
         restoreDependencySections(state, snapshot.dependencies);
+    }
+}
+
+function assertRingSize(snapshot: StreamSnapshot, stream: StreamState): void {
+    if (snapshot.buffers.close.length !== stream.ohlcv.close.capacity) {
+        throw new SnapshotError("state-snapshot-capacity-mismatch");
     }
 }
 

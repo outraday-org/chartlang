@@ -145,6 +145,7 @@ set.
 | `hostile-global` | The script references nondeterministic or host-owned globals, including `Date`, `Math.random`, `fetch`, `setTimeout`, `setInterval`, `queueMicrotask`, `Promise`, `requestAnimationFrame`, `eval`, `Function`, `require`, or dynamic `import(...)`. |
 | `stateful-call-inside-loop` | A stateful primitive call appears inside any loop body. |
 | `stateful-call-element-access` | A stateful namespace is called through element access, such as `ta["ema"](...)`, instead of property access. |
+| `stateful-primitive-alias` | A slot-backed primitive, or a namespace holding one, is used in any way other than a direct call: `const { sma } = ta`, `const s = ta.sma`, `const t = ta`, `helper(ta)`, `ctx.ta.sma(...)`. |
 | `request-security-interval-not-literal` | `request.security({ interval })` is neither a string literal nor a reference to an extracted string-valued `input.enum`. |
 | `dynamic-series-index` | A series is indexed with a non-provably-bounded expression (one the compiler cannot fold to a literal, bounded-loop range, `const` numeric literal, or affine combination of those); this is a warning and requires the dynamic fallback buffer. |
 | `callsite-id-conflict` | Two stateful calls resolve to the same deterministic slot id. |
@@ -181,6 +182,16 @@ runnable bundle so nondeterministic behavior cannot reach the host.
 The loop-state pass rejects every stateful primitive call nested in a loop.
 Every loop iteration would otherwise reuse the same callsite slot, which would
 merge independent state updates into one runtime slot.
+
+### Stateful Aliases
+
+The alias pass rejects every use of a slot-backed primitive that the callsite
+transformer could not recognise as a call: aliasing, destructuring, passing the
+primitive or its namespace (`ta`, `draw`, `state`, `state.tick`, `request`,
+`order`) as a value, and calling it through the context object or a namespace
+import. Such a call would run without a slot id and be missing from
+`maxLookback` and `warmup`. Stateless entries (`ta.nz`, `time.*`,
+`order.position`, ...) MAY be aliased.
 
 ### Callsite-Id Injection
 

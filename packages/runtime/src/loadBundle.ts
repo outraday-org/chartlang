@@ -88,7 +88,9 @@ function isStubManifest(manifest: unknown): boolean {
  * (`requestedIntervals`, `outputs`, `plots`, `maxLookback`, `requestedFeeds`);
  * using `mod.default.manifest` for a bundle that predates the compiler's
  * default-rebind would collapse series capacity to `1` and drop secondary
- * feeds. When `__manifest` is absent AND `mod.default.manifest` is stub-shaped
+ * feeds. Each sibling takes its `maxLookback` and `seriesCapacities` from its
+ * own sidecar entry, so {@link createScriptRunner} can size the shared bar
+ * buffers for every export. When `__manifest` is absent AND `mod.default.manifest` is stub-shaped
  * the input is a raw author-eval `defineIndicator(...)` object rather than a
  * compiled bundle, which this throws on loudly instead of silently producing
  * all-NaN output.
@@ -136,8 +138,18 @@ export function buildBundleFromModule(
         for (let i = 1; i < sidecar.length; i += 1) {
             const exportName = sidecar[i].exportName;
             if (exportName === undefined || exportName === "default") continue;
-            const compiled = mod[exportName];
-            if (!isCompiledScriptObject(compiled)) continue;
+            const authored = mod[exportName];
+            if (!isCompiledScriptObject(authored)) continue;
+            // Only the default export is rebound to its compiled manifest; a
+            // named one still carries the author stub, whose history fields are
+            // zeroed. Take over those two alone: the sidecar's `name` is the
+            // binding name and its `overlay` / `maxDrawings` / ... are the
+            // default export's, so a full merge would move the sibling's pane.
+            const { maxLookback, seriesCapacities } = sidecar[i];
+            const compiled: CompiledScriptObject = Object.freeze({
+                ...authored,
+                manifest: Object.freeze({ ...authored.manifest, maxLookback, seriesCapacities }),
+            });
             siblings.push(Object.freeze({ exportName, compiled }));
         }
     }

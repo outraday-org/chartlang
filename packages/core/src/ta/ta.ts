@@ -531,6 +531,8 @@ export type PmoOpts = Readonly<{
     signalLength?: number;
     offset?: number;
     lineStyle?: PlotLineStyle;
+    /** @deprecated Ignored, as it always was. Use `firstSmoothing` / `secondSmoothing`. */
+    length?: number;
 }>;
 
 /**
@@ -571,6 +573,8 @@ export type SmiOpts = Readonly<{
     dLength?: number;
     offset?: number;
     lineStyle?: PlotLineStyle;
+    /** @deprecated Ignored, as it always was. Use `firstSmoothing` / `secondSmoothing`. */
+    smoothLength?: number;
 }>;
 
 /**
@@ -611,6 +615,10 @@ export type TsiOpts = Readonly<{
     signalLength?: number;
     offset?: number;
     lineStyle?: PlotLineStyle;
+    /** @deprecated Ignored, as it always was. Use `firstSmoothing` / `secondSmoothing`. */
+    shortLength?: number;
+    /** @deprecated Ignored, as it always was. Use `firstSmoothing` / `secondSmoothing`. */
+    longLength?: number;
 }>;
 
 /**

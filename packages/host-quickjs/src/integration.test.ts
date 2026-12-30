@@ -9,6 +9,7 @@ import type {
 } from "@invinite-org/chartlang-adapter-kit";
 import type { Bar, ScriptManifest } from "@invinite-org/chartlang-core";
 import { feedKey } from "@invinite-org/chartlang-core";
+import { compile } from "@invinite-org/chartlang-compiler";
 import { createWorkerBoot, createWorkerHost } from "@invinite-org/chartlang-host-worker";
 import type {
     HostCompiledScript,
@@ -913,6 +914,46 @@ export const __manifest = ${JSON.stringify([primaryManifest, siblingManifest])};
         );
         expect(exportPrefixed.length).toBeGreaterThan(0);
         expect(exportPrefixed[0]?.value).toBe(42);
+    });
+
+    it("loads compiled multi-export and composition modules like the module import does", async () => {
+        const indicator = (title: string, value: string): string => `defineIndicator({
+    name: "${title}",
+    apiVersion: 1,
+    compute({ bar, plot, ta }) {
+        plot(${value}, { title: "${title}" });
+    },
+});
+`;
+        const { moduleSource, manifest: compiledManifest } = await compile(
+            `import { defineIndicator } from "@invinite-org/chartlang-core";
+const base = ${indicator("base", "ta.sma(bar.close, 3)")}
+export const named = ${indicator("named", `base.output("base")[2]`)}
+export default ${indicator("main", `base.output("base")`)}`,
+            { apiVersion: 1, sourcePath: "composition.chart.ts" },
+        );
+        const capabilitiesBag = makeCapabilities();
+        const host = createQuickJsHost({
+            capabilities: capabilitiesBag,
+            limits: { maxStepMs: 5_000 },
+        });
+        await host.load({ moduleSource, manifest: compiledManifest });
+        const url = `data:text/javascript,${encodeURIComponent(moduleSource)}`;
+        const direct = createScriptRunner({
+            compiled: buildBundleFromModule(
+                (await import(/* @vite-ignore */ url)) as CompiledModuleExport,
+            ),
+            capabilities: capabilitiesBag,
+        });
+        for (const bar of bars(12)) {
+            await host.push({ kind: "close", bar });
+            await direct.onBarClose(bar);
+            const { plots } = await host.drain();
+            expect(plots).toEqual(direct.drain().plots);
+            expect(plots.map((plot) => plot.title).sort()).toEqual(["main", "named"]);
+            if (bar === bars(12)[11]) expect(plots.every((p) => p.value !== null)).toBe(true);
+        }
+        host.dispose();
     });
 
     it("carries Bar.closeTime across both host membranes into time.timeClose", async () => {

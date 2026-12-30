@@ -8,6 +8,7 @@ import {
     type ProducerSnapshot,
     type ResolveProducer,
     extractDependencyGraph,
+    listProducerMounts,
 } from "./extractDependencyGraph.js";
 import { runStructuralChecks } from "./structuralChecks.js";
 
@@ -777,5 +778,82 @@ export default defineIndicator({
         );
         const defaultDrawn = graph.drawn.find((d) => d.exportName === "default");
         expect(defaultDrawn?.consumes[0]?.effectiveInputs).toEqual({ length: 20 });
+    });
+});
+
+describe("withInputs on a same-file producer", () => {
+    const source = (override: string): string => `
+import { defineIndicator, input } from "@invinite-org/chartlang-core";
+const base = defineIndicator({
+    name: "Base",
+    apiVersion: 1,
+    inputs: { length: input.int(14) },
+    compute: ({ bar, plot }) => { plot(bar.close, { title: "line" }); },
+});
+const slow = base.withInputs(${override});
+export default defineIndicator({
+    name: "Main",
+    apiVersion: 1,
+    compute: () => { void slow.output("line"); },
+});
+`;
+
+    it("accepts an input the producer declares", () => {
+        const graph = runDep(source("{ length: 50 }"));
+        expect(graph.diagnostics).toEqual([]);
+        expect(graph.drawn[0]?.consumes[0]?.effectiveInputs).toEqual({ length: 50 });
+    });
+
+    it.each([
+        ["{ other: 1 }", "does not declare"],
+        [`{ length: "50" }`, "expects number"],
+    ])("rejects %s", (override, message) => {
+        const [diagnostic] = runDep(source(override)).diagnostics;
+        expect(diagnostic?.code).toBe("dep-invalid-input-override");
+        expect(diagnostic?.message).toContain(message);
+    });
+});
+
+describe("listProducerMounts", () => {
+    const indicator = (reads: string): string => `defineIndicator({
+    name: "x",
+    apiVersion: 1,
+    compute: ({ bar, plot }) => { ${reads} plot(bar.close, { title: "line" }); },
+});`;
+    const mountIds = (source: string, resolve?: ResolveProducer): ReadonlyArray<string> =>
+        listProducerMounts(
+            runDep(
+                `import { defineIndicator } from "@invinite-org/chartlang-core";\n${source}`,
+                resolve,
+            ),
+        ).map(({ localId }) => localId);
+
+    it("lists nothing for a file without composition", () => {
+        expect(mountIds(`export default ${indicator("")}`)).toEqual([]);
+    });
+
+    it("puts a producer after the ones it reads, and covers named exports", () => {
+        expect(
+            mountIds(`
+const base = ${indicator("")}
+const alias = base.withInputs({});
+const mid = ${indicator(`void base.output("line");`)}
+const other = ${indicator("")}
+const unused = ${indicator("")}
+export const named = ${indicator(`void other.output("line"); void late.output("line");`)}
+export const late = ${indicator("")}
+export default ${indicator(`void mid.output("line"); void base.output("line"); void alias.output("line");`)}
+`),
+        ).toEqual(["base", "mid", "alias", "other", "late"]);
+    });
+
+    it("lists an imported producer read without an alias", () => {
+        const snapshot: ProducerSnapshot = {
+            name: "B",
+            outputs: [{ title: "line", kind: "series-number" }],
+            inputs: {},
+        };
+        const source = `import base from "./base.chart";\nexport default ${indicator(`void base.output("line");`)}`;
+        expect(mountIds(source, () => snapshot)).toEqual(["base"]);
     });
 });

@@ -121,7 +121,7 @@ describe("TA_SESSION_VOLUME_PROFILE_SCENARIO", () => {
 describe("session volume profile in New York time", () => {
     // Bars at the same New York clock times in both seasons give the same plot;
     // boundaries fixed in UTC would give two different ones.
-    const SHA256 = "65dfc7eb762b33ff25791de276c3bfcdc0926c1bedf155528deb9194f47a9eff";
+    const SHA256 = "3ad0c41cb7322caf0acee2b13eb3fd5eef7a366c6fdf507f9ac08b1ef0cdbebb";
 
     it.each([
         ["January", Date.UTC(2026, 0, 14, 14, 30)],

@@ -157,6 +157,55 @@ describe("moduleSourceToScript", () => {
         expect(out).toContain("globalThis.__chartlang_compiled_dependencies = [];");
     });
 
+    it("rewrites a clause that lists named exports and dependencies next to the default", () => {
+        const out = moduleSourceToScript(
+            "var a = 1, b = 2;\nexport {\n  __dependencies,\n  deep,\n  a as named,\n  b as default\n};\n",
+        );
+        const named = (key: string): string =>
+            `(globalThis.__chartlang_compiled_named = globalThis.__chartlang_compiled_named || {})["${key}"]`;
+        expect(out).toBe(
+            [
+                "var a = 1, b = 2;",
+                "globalThis.__chartlang_compiled_dependencies = __dependencies;",
+                `${named("deep")} = deep;`,
+                `${named("named")} = a;`,
+                "globalThis.__chartlang_compiled_default = b;",
+                "",
+            ].join("\n"),
+        );
+    });
+
+    it("leaves a line of script text alone that looks like an export clause", async () => {
+        const text = "\nexport { a, b };\n";
+        const { moduleSource } = await compile(
+            `import { defineIndicator } from "@invinite-org/chartlang-core";
+const note = \`${text}\`;
+export default defineIndicator({
+    name: "Note",
+    apiVersion: 1,
+    compute({ plot }) {
+        plot(note.length, { title: note });
+    },
+});`,
+            { apiVersion: 1, sourcePath: "note.chart.ts" },
+        );
+        expect(moduleSource).toContain(text);
+        expect(moduleSourceToScript(moduleSource)).toContain(text);
+    });
+
+    it("reads non-ASCII export names, which esbuild escapes", async () => {
+        const script = `defineIndicator({ name: "x", apiVersion: 1, compute({ plot }) { plot(1); } })`;
+        const { moduleSource } = await compile(
+            `import { defineIndicator } from "@invinite-org/chartlang-core";
+export const größe = ${script};
+export default ${script};`,
+            { apiVersion: 1, sourcePath: "names.chart.ts" },
+        );
+        const globals: Record<string, unknown> = {};
+        new Function("globalThis", moduleSourceToScript(moduleSource))(globals);
+        expect(Object.keys(globals.__chartlang_compiled_named as object)).toEqual(["größe"]);
+    });
+
     it("rewrites real `compile(...)` output (esbuild-bundled, renamed-default form)", async () => {
         // Acceptance criterion §3 of the bundle fix: the host-quickjs adapter
         // must absorb the actual shape produced by the compiler's bundler,

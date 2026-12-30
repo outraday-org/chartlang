@@ -26,7 +26,7 @@ MUST round-trip through `JSON.stringify` and `structuredClone` unchanged.
 | `requestedIntervals` | Yes | string array | Secondary interval ids the runtime must register, sorted and deduplicated from request primitives plus `requiresIntervals`. Empty when no secondary stream is needed. |
 | `userPickableInterval` | Yes | boolean | `true` when the input schema contains one `input.interval(...)`; otherwise `false`. |
 | `seriesCapacities` | Yes | record of non-negative integers | Extra per-series history capacities inferred by the compiler. The v1 dynamic-index fallback key is `dynamicFallback: 5000`, present **only** for a series index the compiler cannot prove bounded (provably-bounded indices fold into `maxLookback` instead). |
-| `maxLookback` | Yes | non-negative integer | Largest **provably-bounded** numeric series lookback the compiler found — a literal, a bounded-loop induction variable, a `const` numeric literal, or an affine combination of those, not only literal lookbacks. Runtime main-series capacity is at least `maxLookback + 1`. |
+| `maxLookback` | Yes | non-negative integer | Largest **provably-bounded** numeric series lookback the compiler found — a literal, a bounded-loop induction variable, a `const` numeric literal, or an affine combination of those, not only literal lookbacks. Runtime main-series capacity is at least `maxLookback + 1`. A volume profile counts with the window it reads: 100 bars for `ta.visibleRangeVolumeProfile`, 1,500 for the session, anchored and fixed-range ones. Includes the producers the script consumes through `.output(...)` and, in a multi-export file, the file-level helpers. |
 | `compilerVersion` | No | string | Version of the compiler that produced this manifest. A conforming compiler MUST stamp its own package version on every manifest it builds. **Absent means unknown, never a version** — a manifest built at script runtime inside the bundle (`defineAlertCondition`) has no compiler to ask, and a pre-1.11 manifest predates the stamp. Consumers keying an artifact cache or a persistent-store `compilerVersion` on it MUST treat the absent case as a cache bypass. `@since 1.11`. |
 | `warmup` | No | warmup declaration | History the script's `ta.*` calls need before their values are warm, as an expression over its inputs. **Absent means unknown, never zero.** See [Warmup](#warmup). `@since 1.20`. |
 | `maxDrawings` | No | drawing-count object | Per-bucket drawing budget requested by `defineIndicator` or `defineDrawing`. Buckets are `lines`, `labels`, `boxes`, `polylines`, and `other`. |
@@ -95,6 +95,9 @@ const need = resolveWarmup(manifest, { length: 252 });
   from `Capabilities.inputs`, so do not pass those.
 - An `input` that is not a declared `int` or `float` with a numeric default
   contributes `0` and makes the result incomplete.
+- It answers for one manifest. For a multi-export file, resolve every
+  `siblings` entry too (without overrides: `inputs` reach the default export
+  only) and take the largest `bars`.
 - The result is `null` when the manifest has no `warmup`, or a malformed one
   (unknown `op`, wrong field type, negative `by`, more than 64 levels of
   nesting). Treat `null` as unknown and keep your own floor. It is not the same

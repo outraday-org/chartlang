@@ -12,8 +12,8 @@ import type {
 import { ACTIVE_RUNTIME_CONTEXT, type RuntimeContext } from "../runtimeContext.js";
 import { makeSeriesView, makeShiftedSeriesView } from "../seriesView.js";
 import {
-    type VolumeProfileBar,
     type VolumeProfileCore,
+    collectProfileBars,
     commitVolumeProfileSnapshot,
     createVolumeProfileCore,
     emitVolumeProfileHistogram,
@@ -75,25 +75,6 @@ function resultForOffset(
     return cached;
 }
 
-function collectBars(ctx: RuntimeContext): ReadonlyArray<VolumeProfileBar> {
-    const { ohlcv } = ctx.stream;
-    const { fromTime, toTime } = ctx.stream.bar.viewport;
-    const bars: VolumeProfileBar[] = [];
-    for (let lookback = ohlcv.close.length - 1; lookback >= 0; lookback -= 1) {
-        const time = ohlcv.time.at(lookback);
-        if (time < fromTime || time > toTime) continue;
-        bars.push({
-            close: ohlcv.close.at(lookback),
-            high: ohlcv.high.at(lookback),
-            low: ohlcv.low.at(lookback),
-            open: ohlcv.open.at(lookback),
-            time,
-            volume: ohlcv.volume.at(lookback),
-        });
-    }
-    return bars;
-}
-
 /**
  * Visible-Range Volume Profile — buckets the current visible range's
  * volume by price, emits a `horizontal-histogram`, and returns cached
@@ -128,8 +109,9 @@ export function visibleRangeVolumeProfile(
         ctx.stream.taSlots.set(slotId, slot);
     }
 
+    const { fromTime, toTime } = ctx.stream.bar.viewport;
     const snapshot = resolveVolumeProfileSnapshot({
-        bars: collectBars(ctx),
+        bars: collectProfileBars(ctx.stream.ohlcv, (time) => time < fromTime, toTime),
         bucketColor: opts?.bucketColor,
         config: volumeProfileConfigFromOpts(opts ?? {}),
     });

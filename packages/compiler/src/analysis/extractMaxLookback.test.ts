@@ -1036,3 +1036,17 @@ export default defineIndicator({
         expect(def.maxLookback).toBe(11);
     });
 });
+
+describe("extractMaxLookback: volume profiles", () => {
+    it("requests the bars a profile reads from the buffer, without a warning", () => {
+        for (const [call, maxLookback, seriesCapacities] of [
+            ["ta.visibleRangeVolumeProfile()", 99, {}],
+            ["ta.sessionVolumeProfile()", 1499, {}],
+            ["ta.anchoredVolumeProfile({ anchor: 0 })", 1499, {}],
+            ["ta.fixedRangeVolumeProfile({ from: 0, to: 1 })", 1499, {}],
+        ] as const) {
+            const result = run(`import { ta } from "@invinite-org/chartlang-core";\n${call};`);
+            expect(result).toEqual({ maxLookback, seriesCapacities, diagnostics: [] });
+        }
+    });
+});

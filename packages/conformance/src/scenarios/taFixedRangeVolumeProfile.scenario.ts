@@ -27,7 +27,7 @@ export default defineIndicator({
 const ASSERTIONS: ReadonlyArray<ScenarioAssertion> = Object.freeze([
     {
         kind: "plot-hash",
-        sha256: "a9f00154e27ea6047976f3c6deadeecd19694713cc705b064863b5c189c073d3",
+        sha256: "4027f811dbb540d4cc71f8601c6ce1ecc5261b385b7751c9a022ffa0c2c35bd9",
     },
     { kind: "diagnostic-code-absent", code: "fixed-range-inverted" },
     { kind: "diagnostic-code-absent", code: "unsupported-plot-kind" },

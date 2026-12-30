@@ -12,12 +12,12 @@ import type {
 import { ACTIVE_RUNTIME_CONTEXT, type RuntimeContext } from "../runtimeContext.js";
 import { makeSeriesView, makeShiftedSeriesView } from "../seriesView.js";
 import {
-    type VolumeProfileBar,
     type VolumeProfileCore,
     commitVolumeProfileSnapshot,
     createVolumeProfileCore,
     emitVolumeProfileHistogram,
-    resolveVolumeProfileSnapshot,
+    emptyVolumeProfileSnapshot,
+    resolveProfileWindow,
     volumeProfileConfigFromOpts,
 } from "./lib/volume-profile/index.js";
 
@@ -75,26 +75,6 @@ function resultForOffset(
     return cached;
 }
 
-function collectBars(ctx: RuntimeContext, anchor: number): ReadonlyArray<VolumeProfileBar> {
-    if (ctx.stream.bar.time <= anchor) return [];
-
-    const { ohlcv } = ctx.stream;
-    const bars: VolumeProfileBar[] = [];
-    for (let lookback = ohlcv.close.length - 1; lookback >= 0; lookback -= 1) {
-        const time = ohlcv.time.at(lookback);
-        if (time < anchor) continue;
-        bars.push({
-            close: ohlcv.close.at(lookback),
-            high: ohlcv.high.at(lookback),
-            low: ohlcv.low.at(lookback),
-            open: ohlcv.open.at(lookback),
-            time,
-            volume: ohlcv.volume.at(lookback),
-        });
-    }
-    return bars;
-}
-
 /**
  * Anchored Volume Profile — reads a user-picked time anchor and
  * bucketizes volume from that anchor forward.
@@ -106,6 +86,7 @@ function collectBars(ctx: RuntimeContext, anchor: number): ReadonlyArray<VolumeP
  * @anchors  `opts.anchor: Time` — supplied by `input.time(..., { pickFromChart: true })`.
  * @warmup   NaN through the bar at `anchor`; first bar after `anchor`
  *           can emit once the anchor→current window has positive volume.
+ *           Covers the whole window, up to the latest 1,500 bars.
  * @since 0.5
  * @stable
  * @example
@@ -125,11 +106,20 @@ export function anchoredVolumeProfile(
         ctx.stream.taSlots.set(slotId, slot);
     }
 
-    const snapshot = resolveVolumeProfileSnapshot({
-        bars: collectBars(ctx, opts.anchor),
-        bucketColor: opts.bucketColor,
-        config: volumeProfileConfigFromOpts(opts),
-    });
+    const { anchor } = opts;
+    const { ohlcv, bar } = ctx.stream;
+    const snapshot =
+        bar.time <= anchor
+            ? emptyVolumeProfileSnapshot()
+            : resolveProfileWindow({
+                  core: slot,
+                  ohlcv,
+                  isTick: ctx.isTick,
+                  from: anchor,
+                  before: (time) => time < anchor,
+                  bucketColor: opts.bucketColor,
+                  config: volumeProfileConfigFromOpts(opts),
+              });
     commitVolumeProfileSnapshot(slot, ctx.isTick, snapshot);
     emitVolumeProfileHistogram(
         ctx,

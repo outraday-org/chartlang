@@ -96,6 +96,9 @@ The compiler records the largest **provably-bounded** series index in the
 manifest's `maxLookback`. The runtime MUST size main numeric ring buffers to at
 least `maxLookback + 1`, unless a larger manifest `seriesCapacities` entry is
 present. A script that never looks back still has capacity for the current bar.
+The default export, the named exports and the dependencies of a file share these
+buffers, so the runtime MUST size them for the largest requirement among their
+manifests.
 
 A series index the compiler **cannot prove bounded at compile time** is a
 diagnostic under the grammar spec. For `apiVersion: 1`, the shipped compiler
@@ -211,6 +214,13 @@ A snapshot contains:
 - `streams`, including main and registered secondary stream ring-buffer state.
 - `slots`, including script state slots and TA state slots.
 - `savedAt`, the host-provided save timestamp.
+- `taSlotScope: "runner"`, only for a file with several exports or with
+  producers: the TA slots of each export and producer are stored apart. Such a
+  snapshot without this field that holds TA slots comes from an earlier runtime
+  and MUST be refused, because two scripts may have shared one slot in it.
+
+The runtime also refuses a snapshot whose ring buffers have another size than
+its own. After a refusal the host replays from history.
 
 On warm start, the runtime MUST load a snapshot, validate its JSON-clean shape,
 reject unsupported snapshot versions, and ignore malformed snapshots. A

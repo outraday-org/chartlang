@@ -247,7 +247,7 @@ describe("formatDependenciesAssignment", () => {
 describe("bundleModule inlinedProducers", () => {
     it("synthesises the __chartlang_depOutput shim when producers are inlined", async () => {
         const result = await bundleModule({
-            transformedSource: "export default 1;\n",
+            transformedSource: `export default () => __chartlang_depOutput("a:1:1#0", "p", "line");\n`,
             sourcePath: "consumer.chart.ts",
             sourcemap: false,
             minify: false,
@@ -260,6 +260,20 @@ describe("bundleModule inlinedProducers", () => {
         });
         expect(result.moduleSource).toContain("__chartlang_depOutput");
         expect(result.moduleSource).toContain("globalThis.__chartlang_depOutput");
+
+        // The runtime installs the global when it mounts the module, so
+        // evaluating it first must work and the lookup must wait for the call.
+        const holder = globalThis as Record<string, unknown>;
+        expect(holder.__chartlang_depOutput).toBeUndefined();
+        const url = `data:text/javascript,${encodeURIComponent(result.moduleSource)}`;
+        const read = ((await import(/* @vite-ignore */ url)) as { default: () => unknown }).default;
+        expect(read).toThrow("chartlang-runtime >= 0.7 is required");
+        holder.__chartlang_depOutput = (...args: ReadonlyArray<string>) => args.join(" ");
+        try {
+            expect(read()).toBe("a:1:1#0 p line");
+        } finally {
+            holder.__chartlang_depOutput = undefined;
+        }
     });
 
     it("tree-shakes unused inlined producers when not referenced from the consumer", async () => {

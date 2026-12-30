@@ -152,7 +152,35 @@ describe("buildBundleFromModule", () => {
         expect(bundle.primary.manifest).toBe(primary);
         expect(bundle.siblings).toHaveLength(1);
         expect(bundle.siblings[0]?.exportName).toBe("sib");
-        expect(bundle.siblings[0]?.compiled).toBe(sib);
+        expect(bundle.siblings[0]?.compiled).toEqual(sib);
+    });
+
+    it("gives a sibling its own history fields and keeps the rest of its manifest", () => {
+        const primary: ScriptManifest = { ...stubManifest(), exportName: "default" };
+        const authored: ScriptManifest = { ...stubManifest(), name: "Deep One", overlay: false };
+        const deep: CompiledScriptObject = { compute, manifest: authored };
+        const bundle = buildBundleFromModule({
+            default: { compute, manifest: primary },
+            __manifest: [
+                primary,
+                {
+                    ...stubManifest(),
+                    name: "deep",
+                    exportName: "deep",
+                    maxLookback: 10,
+                    seriesCapacities: { dynamicFallback: 5000 },
+                },
+            ],
+            deep,
+        }) as CompiledScriptBundle;
+        const compiled = bundle.siblings[0]?.compiled;
+        expect(compiled?.manifest).toEqual({
+            ...authored,
+            maxLookback: 10,
+            seriesCapacities: { dynamicFallback: 5000 },
+        });
+        expect(compiled?.compute).toBe(compute);
+        expect(deep.manifest).toBe(authored);
     });
 
     it("recovers dependencies for a single-script bundle with private deps", () => {

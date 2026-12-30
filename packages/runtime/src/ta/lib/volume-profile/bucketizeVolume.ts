@@ -53,37 +53,82 @@ export function bucketizeVolumeDetailed(
     const upPerBucket = new Float64Array(bucketCount);
     const downPerBucket = new Float64Array(bucketCount);
 
-    for (const bar of bars) {
-        const vol = Number.isFinite(bar.volume) ? bar.volume : 0;
-        if (vol <= 0) continue;
-
-        const low = bar.low;
-        const high = bar.high;
-        // Skip bars whose price fields aren't finite or whose range is
-        // inverted / zero. NaN inputs would otherwise propagate `share = NaN`
-        // into every overlapping bucket and silently corrupt the profile.
-        if (!Number.isFinite(low) || !Number.isFinite(high)) continue;
-        if (!Number.isFinite(bar.open) || !Number.isFinite(bar.close)) continue;
-        if (high <= low) continue;
-
-        const span = high - low;
-        const isUp = bar.close >= bar.open;
-
-        for (let b = 0; b < bucketCount; b += 1) {
-            const edgeLow = bucketEdges[b];
-            const edgeHigh = bucketEdges[b + 1];
-            if (edgeHigh <= low) continue;
-            if (edgeLow >= high) break;
-
-            const overlap = Math.min(edgeHigh, high) - Math.max(edgeLow, low);
-            if (overlap <= 0) continue;
-
-            const share = (vol * overlap) / span;
-            if (isUp) upPerBucket[b] += share;
-            else downPerBucket[b] += share;
-        }
+    for (const { open, high, low, close, volume } of bars) {
+        addBarVolume(open, high, low, close, volume, bucketEdges, upPerBucket, downPerBucket);
     }
+    return summariseBuckets(bucketEdges, upPerBucket, downPerBucket, volumeSplit);
+}
 
+/**
+ * Add one bar's volume to the buckets its high-low range overlaps, in
+ * proportion to the overlap. Bars without a positive volume, with a price that
+ * is not finite, or with an empty or inverted range add nothing: a NaN share
+ * would silently corrupt the profile.
+ *
+ * This is the inner loop of a profile over thousands of bars and QuickJS
+ * interprets it. Hence plain numbers instead of a bar object, comparisons
+ * instead of `Number.isFinite`, and a computed first bucket.
+ *
+ * @formula  bucket += volume * overlap(bucket, bar) / (high - low)
+ * @since 1.20
+ * @internal
+ * @stable
+ * @example
+ *     // addBarVolume(open, high, low, close, volume, edges, upPerBucket, downPerBucket);
+ */
+export function addBarVolume(
+    open: number,
+    high: number,
+    low: number,
+    close: number,
+    volume: number,
+    bucketEdges: ArrayLike<number>,
+    upPerBucket: Float64Array,
+    downPerBucket: Float64Array,
+): void {
+    if (!(volume > 0 && volume < Number.POSITIVE_INFINITY)) return;
+    const span = high - low;
+    if (!(span > 0 && span < Number.POSITIVE_INFINITY)) return;
+    const body = close - open;
+    // `x - x` is 0 for a finite `x` and NaN for every other.
+    if (body - body !== 0) return;
+
+    const target = body >= 0 ? upPerBucket : downPerBucket;
+    const bucketCount = target.length;
+    const first = bucketEdges[0];
+    const guess = Math.floor(((low - first) / (bucketEdges[bucketCount] - first)) * bucketCount);
+    // The guess assumes equal buckets and may be off by rounding; the two loops
+    // settle it on the first bucket that ends above `low` for any edges.
+    let b = guess > 0 ? Math.min(guess, bucketCount - 1) : 0;
+    while (b > 0 && bucketEdges[b] > low) b -= 1;
+    while (b < bucketCount && bucketEdges[b + 1] <= low) b += 1;
+
+    for (; b < bucketCount; b += 1) {
+        const edgeLow = bucketEdges[b];
+        if (edgeLow >= high) return;
+        const edgeHigh = bucketEdges[b + 1];
+        const overlap = (edgeHigh < high ? edgeHigh : high) - (edgeLow > low ? edgeLow : low);
+        if (overlap > 0) target[b] += (volume * overlap) / span;
+    }
+}
+
+/**
+ * Turn per-bucket up / down volume into rows, buckets and the point of control.
+ *
+ * @formula  poc = argmax(volume), the lowest bucket on a tie
+ * @since 1.20
+ * @internal
+ * @stable
+ * @example
+ *     // const { buckets, pocIdx } = summariseBuckets(edges, up, down, "upDown");
+ */
+export function summariseBuckets(
+    bucketEdges: ArrayLike<number>,
+    upPerBucket: Float64Array,
+    downPerBucket: Float64Array,
+    volumeSplit: VolumeSplit,
+): BucketizedVolume {
+    const bucketCount = upPerBucket.length;
     const rows = new Array<VolumeProfileRow>(bucketCount);
     const buckets = new Array<VolumeProfileBucket>(bucketCount);
     let totalVolume = 0;

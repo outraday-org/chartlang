@@ -7,6 +7,7 @@ import ts from "typescript";
 import { type CompileDiagnostic, createDiagnostic } from "../diagnostics.js";
 import { plotKindFromCallsite } from "../transformers/plotKindFromCallsite.js";
 import { resolveCalleeName } from "../transformers/resolveCallee.js";
+import { extractInputs } from "./extractInputs.js";
 import type { StructuralBindingInfo } from "./structuralChecks.js";
 
 /**
@@ -114,6 +115,9 @@ export type ProducerSnapshot = Readonly<{
     readonly name: string;
     readonly outputs: ReadonlyArray<OutputDeclaration>;
     readonly inputs: Readonly<Record<string, unknown>>;
+    /** The producer manifest's history fields; absent counts as none. @since 1.21 */
+    readonly maxLookback?: number;
+    readonly seriesCapacities?: Readonly<Record<string, number>>;
 }>;
 
 /**
@@ -619,7 +623,15 @@ export function extractDependencyGraph(
                     inputs: chain.inputs,
                 });
                 if (root !== null && chain.ok) {
-                    const producerInputs = root.kind === "cross-file" ? root.snapshot.inputs : {};
+                    const producerInputs =
+                        root.kind === "cross-file"
+                            ? root.snapshot.inputs
+                            : extractInputs(
+                                  sourceFile,
+                                  checker,
+                                  sourcePath,
+                                  root.binding.defineCall,
+                              ).inputs;
                     validateInputOverrides(
                         declaration.name.text,
                         chain.inputs,
@@ -966,4 +978,41 @@ function detectCycles(edges: ReadonlyMap<string, ReadonlySet<string>>): string[]
         if (colour.get(key) === WHITE) dfs(key);
     }
     return cycles;
+}
+
+/**
+ * The producers a compiled file has to mount, each after the producers it reads
+ * itself. Covers what any export consumes, directly or through another private
+ * producer, so the list can be longer than the default manifest's
+ * `dependencies`, which names direct reads only.
+ *
+ * @since 1.21
+ * @stable
+ * @example
+ *     // const mounts = listProducerMounts(depGraph);
+ *     // mounts.map((mount) => mount.localId); // ["base", "mid"]
+ *     const fn: typeof listProducerMounts = listProducerMounts;
+ *     void fn;
+ */
+export function listProducerMounts(
+    depGraph: DepGraph,
+): ReadonlyArray<Pick<DepConsumesEntry, "localId" | "effectiveInputs">> {
+    const consumesByBinding = new Map<string, ReadonlyArray<DepConsumesEntry>>();
+    for (const dep of depGraph.privateDeps) consumesByBinding.set(dep.localId, dep.consumes);
+    for (const drawn of depGraph.drawn) consumesByBinding.set(drawn.bindingName, drawn.consumes);
+
+    const mounts = new Map<string, Pick<DepConsumesEntry, "localId" | "effectiveInputs">>();
+    const visit = (consumes: ReadonlyArray<DepConsumesEntry>): void => {
+        for (const { localId, effectiveInputs, producerRef } of consumes) {
+            if (mounts.has(localId)) continue;
+            if (producerRef.kind === "same-file") {
+                visit(consumesByBinding.get(producerRef.bindingName) ?? []);
+            }
+            mounts.set(localId, { localId, effectiveInputs });
+        }
+    };
+    const isDefault = ({ exportName }: DrawnScript): boolean => exportName === "default";
+    for (const drawn of depGraph.drawn.filter(isDefault)) visit(drawn.consumes);
+    for (const drawn of depGraph.drawn) visit(drawn.consumes);
+    return Object.freeze([...mounts.values()]);
 }

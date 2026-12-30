@@ -57,7 +57,7 @@ const ASSERTIONS: ReadonlyArray<ScenarioAssertion> = Object.freeze([
     {
         kind: "plot-hash",
         slotId: CROSS_SLOT_ID,
-        sha256: "3f6fa75547d8e5adc6d076924736be55d83af7ac05a3fefd48c708839832b330",
+        sha256: "af9b6a1700461583e10a713fbff2930e10e17d9db4f1410bbe1b0500648ca790",
     },
     { kind: "alert-count", count: 0 },
     { kind: "diagnostic-code-absent", code: "dep-error" },

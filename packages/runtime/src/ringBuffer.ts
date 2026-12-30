@@ -287,6 +287,31 @@ export class Float64RingBuffer implements RingBufferLike<number> {
     }
 
     /**
+     * The newest `count` values as a plain array, oldest first (fewer when the
+     * ring holds fewer). Two block copies, so walking a deep window this way
+     * costs far less than one `at(n)` call per value, above all in QuickJS.
+     *
+     * @since 1.20
+     * @stable
+     * @example
+     *     const buf = new Float64RingBuffer(2);
+     *     buf.append(1);
+     *     buf.append(2);
+     *     buf.append(3);
+     *     buf.latest(2); // Float64Array [2, 3]
+     */
+    latest(count: number): Float64Array {
+        const size = Math.min(count, this.filled);
+        const end = this.head + 1;
+        const recent = Math.min(size, end);
+        const out = new Float64Array(size);
+        // The part that wrapped around the end of the backing array is older.
+        out.set(this.buf.subarray(this.capacity - (size - recent)), 0);
+        out.set(this.buf.subarray(end - recent, end), size - recent);
+        return out;
+    }
+
+    /**
      * Overwrite this ring's entire state with a copy of `other`'s. A single
      * `Float64Array.prototype.set()` memcpy plus a head/filled copy — `O(capacity)`
      * with a small constant, not an element loop. `state.array`'s two-ring tick

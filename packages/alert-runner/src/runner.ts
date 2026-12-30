@@ -174,7 +174,8 @@ export type RunnerCore = Readonly<{
  * the declared warm-up (`manifest.warmup`, evaluated for `inputs` and limited
  * to core's `MAX_WARMUP_BARS`, 5,000), `maxLookback + 1`, `maxBarsBack`, the
  * dynamic-index fallback capacity (`seriesCapacities.dynamicFallback`, 5,000)
- * and the `minWarmUp` floor.
+ * and the `minWarmUp` floor. In a file with several exports, the named ones
+ * (`manifest.siblings`) count too, with their default inputs.
  *
  * Pass the `inputs` the runner gets to compute the same number as
  * `runner.requiredHistory()`; without them the script's defaults count. The
@@ -202,6 +203,9 @@ export function requiredHistoryFor(
         manifest.maxBarsBack ?? 0,
         manifest.seriesCapacities.dynamicFallback ?? 0,
         minWarmUp,
+        // Named exports run in the same sandbox and deliver their alerts too.
+        // The runner's inputs go to the default export only.
+        ...(manifest.siblings ?? []).map((sibling) => requiredHistoryFor(sibling, 0)),
     );
 }
 

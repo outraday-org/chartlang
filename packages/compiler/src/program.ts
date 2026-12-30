@@ -327,6 +327,7 @@ declare module "@invinite-org/chartlang-core" {
         poc: Series<number>;
         valHigh: Series<number>;
         valLow: Series<number>;
+        buckets: ReadonlyArray<Readonly<{ price: number; volume: number; color?: string }>>;
     }>;
     export type AnchoredVolumeProfileOpts = Readonly<{
         anchor: Time;
@@ -640,6 +641,8 @@ declare module "@invinite-org/chartlang-core" {
         signalLength?: number;
         offset?: number;
         lineStyle?: PlotLineStyle;
+        /** @deprecated Ignored, as it always was. Use \`firstSmoothing\` / \`secondSmoothing\`. */
+        length?: number;
     }>;
     export type PmoResult = Readonly<{
         pmo: Series<number>;
@@ -652,6 +655,8 @@ declare module "@invinite-org/chartlang-core" {
         dLength?: number;
         offset?: number;
         lineStyle?: PlotLineStyle;
+        /** @deprecated Ignored, as it always was. Use \`firstSmoothing\` / \`secondSmoothing\`. */
+        smoothLength?: number;
     }>;
     export type SmiResult = Readonly<{
         smi: Series<number>;
@@ -663,6 +668,10 @@ declare module "@invinite-org/chartlang-core" {
         signalLength?: number;
         offset?: number;
         lineStyle?: PlotLineStyle;
+        /** @deprecated Ignored, as it always was. Use \`firstSmoothing\` / \`secondSmoothing\`. */
+        shortLength?: number;
+        /** @deprecated Ignored, as it always was. Use \`firstSmoothing\` / \`secondSmoothing\`. */
+        longLength?: number;
     }>;
     export type TsiResult = Readonly<{
         tsi: Series<number>;
@@ -1109,6 +1118,7 @@ declare module "@invinite-org/chartlang-core" {
         primary: RunnerSnapshot;
         siblings?: Readonly<Record<string, RunnerSnapshot>>;
         dependencies?: Readonly<Record<string, RunnerSnapshot>>;
+        taSlotScope?: "runner";
     }>;
     export type StateStoreKey = Readonly<{
         scriptHash: string;

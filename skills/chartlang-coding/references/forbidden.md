@@ -129,6 +129,7 @@ plot(bar.close + 2, { title: "c+2" });
 |---|---|---|
 | Stateful call inside any loop body | `stateful-call-inside-loop` | Move the call to module / `compute`-top level; unroll if you need N copies. |
 | `ta["ema"](...)` (element access) | `stateful-call-element-access` | `ta.ema(...)` — the compiler needs the property name in the AST to inject the slot id. |
+| `const { sma } = ta`, `const s = ta.sma`, `const t = ta`, `helper(ta)`, `ctx.ta.sma(...)` — any slot-backed primitive or its namespace (`ta`, `draw`, `state`, `state.tick`, `request`, `order`, and bare `plot` / `hline` / `alert` / ...) used other than in a direct call | `stateful-primitive-alias` | Spell the call out: `ta.sma(...)`. A helper takes the whole context: `const avg = ({ bar, ta }: ComputeContext) => ta.sma(bar.close, 20)`, called as `avg(ctx)`. Never call the imported `ta` from a helper: it compiles and throws at run time. Stateless members (`ta.nz`, `time.*`, `order.position`) may be aliased. |
 
 ## No recursion
 

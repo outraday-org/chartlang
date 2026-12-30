@@ -607,11 +607,8 @@ plot hashes, alert counts, and diagnostic codes.
   drained ones. The harness lives in `src/__fixtures__/alertRunnerHarness.ts`
   (excluded from build and coverage). The runner imports the BUILT
   `alert-runner` `dist`, so rebuild it after changing its source.
-- **`QUICKJS_UNLOADABLE` pins the scenarios the QuickJS host cannot load**
-  (private-`const` dependency bundles: `export { x as default, … }` is not
-  recognised by `moduleSourceToScript`); the pass tolerates exactly these, and
-  a separate case asserts they still fail. A host fix makes that case fail —
-  shrink the list then.
+- **Every eligible scenario must load in QuickJS**, composed and multi-export
+  bundles included; a load failure fails the pass.
 - **Frequency scenarios** (`src/__fixtures__/alertRunnerFrequencyScenarios.ts`)
   pin delivered counts per phase for each frequency, with and without a
   pre-close evaluation before every close; re-pin from the failure message

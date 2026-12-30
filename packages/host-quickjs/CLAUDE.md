@@ -166,6 +166,14 @@ server-side and untrusted-script execution. It mirrors `host-worker`'s public
   diverge from host-worker emission semantics. If QuickJS needs a host-specific
   sandbox rule, surface it as an error path rather than a different emission
   shape.
+- **`moduleSourceToScript` reads esbuild's whole export clause.** Real compiler
+  output hoists every export into one `export { __dependencies, deep, x as
+  default };`, so named exports and `__dependencies` arrive there, not as
+  `export const`. Only the last clause is rewritten: an earlier line that looks
+  like one is script text in a template literal. Hand-written fixtures use the `export const` form; a loader
+  change needs a test on `compile(...)` output. Minified modules
+  (`compile({ minify: true })`) are not supported: their clause does not start
+  a line.
 - **Module load delegates to the shared runtime loader
   `buildBundleFromModule`.** QuickJS has no ESM importer, so
   `dispatcherCore.loadCompiled` captures `default` / `__manifest` /

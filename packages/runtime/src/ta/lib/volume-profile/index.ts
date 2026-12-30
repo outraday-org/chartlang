@@ -13,6 +13,11 @@ export {
     VOLUME_PROFILE_HEAVY_THRESHOLD,
     VOLUME_PROFILE_MAX_BUCKETS,
 } from "./tooHeavy.js";
+export {
+    collectProfileBars,
+    resolveProfileWindow,
+    type ProfileTally,
+} from "./profileWindow.js";
 export { DEFAULT_TICK_SIZE } from "./types.js";
 export type {
     BucketizedVolume,

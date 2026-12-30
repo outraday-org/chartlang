@@ -152,6 +152,29 @@ var Float64RingBuffer = class {
     this.filled = 0;
   }
   /**
+   * The newest `count` values as a plain array, oldest first (fewer when the
+   * ring holds fewer). Two block copies, so walking a deep window this way
+   * costs far less than one `at(n)` call per value, above all in QuickJS.
+   *
+   * @since 1.20
+   * @stable
+   * @example
+   *     const buf = new Float64RingBuffer(2);
+   *     buf.append(1);
+   *     buf.append(2);
+   *     buf.append(3);
+   *     buf.latest(2); // Float64Array [2, 3]
+   */
+  latest(count) {
+    const size = Math.min(count, this.filled);
+    const end = this.head + 1;
+    const recent = Math.min(size, end);
+    const out = new Float64Array(size);
+    out.set(this.buf.subarray(this.capacity - (size - recent)), 0);
+    out.set(this.buf.subarray(end - recent, end), size - recent);
+    return out;
+  }
+  /**
    * Overwrite this ring's entire state with a copy of `other`'s. A single
    * `Float64Array.prototype.set()` memcpy plus a head/filled copy — `O(capacity)`
    * with a small constant, not an element loop. `state.array`'s two-ring tick
@@ -8071,13 +8094,13 @@ function retireBreaksAndExpiry(state2, bar, index, options) {
   })).filter((candidate) => candidate.evidence.length > 0);
   return { active, candidates, events };
 }
-function applyPivotTouches(working, barAt, index, options) {
-  const anchor = barAt(options.rightBars);
+function applyPivotTouches(working, barAt2, index, options) {
+  const anchor = barAt2(options.rightBars);
   if (anchor === void 0)
     throw new Error("support-resistance-pivot-history-missing");
   const pending = [];
   for (const pivotSide of ["high", "low"]) {
-    const price2 = confirmedPivot((age) => barAt(age)?.[pivotSide] ?? Number.NaN, options.leftBars, options.rightBars, pivotSide);
+    const price2 = confirmedPivot((age) => barAt2(age)?.[pivotSide] ?? Number.NaN, options.leftBars, options.rightBars, pivotSide);
     if (!Number.isFinite(price2))
       continue;
     const side = pivotSide === "low" ? "support" : "resistance";
@@ -8172,7 +8195,7 @@ function advance(state2, bar, options, ownedBars) {
     ownedBars.append(bar);
   }
   const retainedLength = ownedBars?.length ?? bars.length;
-  const barAt = (age) => ownedBars === void 0 ? bars[bars.length - 1 - age] : ownedBars.at(age);
+  const barAt2 = (age) => ownedBars === void 0 ? bars[bars.length - 1 - age] : ownedBars.at(age);
   const startTime = state2.startTime ?? bar.time;
   const retired = retireBreaksAndExpiry(state2, bar, index, options);
   const working = {
@@ -8182,7 +8205,7 @@ function advance(state2, bar, options, ownedBars) {
     candidateSerial: state2.candidateSerial
   };
   if (retainedLength >= options.leftBars + options.rightBars + 1) {
-    const pending = applyPivotTouches(working, barAt, index, options);
+    const pending = applyPivotTouches(working, barAt2, index, options);
     if (atr2 !== null && atr2 > 0)
       for (const entry of pending)
         acceptCandidate(working, entry, bar, index, atr2, startTime, options);
@@ -9319,37 +9342,41 @@ function bucketizeVolumeDetailed(bars, bucketEdges, volumeSplit) {
     return { buckets: [], pocIdx: -1, rows: [], totalVolume: 0 };
   const upPerBucket = new Float64Array(bucketCount);
   const downPerBucket = new Float64Array(bucketCount);
-  for (const bar of bars) {
-    const vol2 = Number.isFinite(bar.volume) ? bar.volume : 0;
-    if (vol2 <= 0)
-      continue;
-    const low = bar.low;
-    const high = bar.high;
-    if (!Number.isFinite(low) || !Number.isFinite(high))
-      continue;
-    if (!Number.isFinite(bar.open) || !Number.isFinite(bar.close))
-      continue;
-    if (high <= low)
-      continue;
-    const span = high - low;
-    const isUp = bar.close >= bar.open;
-    for (let b = 0; b < bucketCount; b += 1) {
-      const edgeLow = bucketEdges[b];
-      const edgeHigh = bucketEdges[b + 1];
-      if (edgeHigh <= low)
-        continue;
-      if (edgeLow >= high)
-        break;
-      const overlap = Math.min(edgeHigh, high) - Math.max(edgeLow, low);
-      if (overlap <= 0)
-        continue;
-      const share = vol2 * overlap / span;
-      if (isUp)
-        upPerBucket[b] += share;
-      else
-        downPerBucket[b] += share;
-    }
+  for (const { open, high, low, close: close2, volume } of bars) {
+    addBarVolume(open, high, low, close2, volume, bucketEdges, upPerBucket, downPerBucket);
   }
+  return summariseBuckets(bucketEdges, upPerBucket, downPerBucket, volumeSplit);
+}
+function addBarVolume(open, high, low, close2, volume, bucketEdges, upPerBucket, downPerBucket) {
+  if (!(volume > 0 && volume < Number.POSITIVE_INFINITY))
+    return;
+  const span = high - low;
+  if (!(span > 0 && span < Number.POSITIVE_INFINITY))
+    return;
+  const body = close2 - open;
+  if (body - body !== 0)
+    return;
+  const target = body >= 0 ? upPerBucket : downPerBucket;
+  const bucketCount = target.length;
+  const first = bucketEdges[0];
+  const guess = Math.floor((low - first) / (bucketEdges[bucketCount] - first) * bucketCount);
+  let b = guess > 0 ? Math.min(guess, bucketCount - 1) : 0;
+  while (b > 0 && bucketEdges[b] > low)
+    b -= 1;
+  while (b < bucketCount && bucketEdges[b + 1] <= low)
+    b += 1;
+  for (; b < bucketCount; b += 1) {
+    const edgeLow = bucketEdges[b];
+    if (edgeLow >= high)
+      return;
+    const edgeHigh = bucketEdges[b + 1];
+    const overlap = (edgeHigh < high ? edgeHigh : high) - (edgeLow > low ? edgeLow : low);
+    if (overlap > 0)
+      target[b] += volume * overlap / span;
+  }
+}
+function summariseBuckets(bucketEdges, upPerBucket, downPerBucket, volumeSplit) {
+  const bucketCount = upPerBucket.length;
   const rows = new Array(bucketCount);
   const buckets = new Array(bucketCount);
   let totalVolume = 0;
@@ -9581,6 +9608,273 @@ function estimateBucketCount(args) {
   };
 }
 
+// ../runtime/dist/ta/lib/volume-profile/scaffold.js
+var DEFAULT_ROW_SIZE = 24;
+var DEFAULT_VALUE_AREA_PCT = 0.7;
+var HISTOGRAM_SLOT_SUFFIX = "/histogram";
+function createVolumeProfileCore(capacity) {
+  return {
+    buckets: [],
+    tally: null,
+    pocBuffer: new Float64RingBuffer(capacity),
+    valHighBuffer: new Float64RingBuffer(capacity),
+    valLowBuffer: new Float64RingBuffer(capacity)
+  };
+}
+function volumeProfileConfigFromOpts(opts) {
+  const rowSize = opts.rowSize;
+  const valueAreaPct = opts.valueAreaPct ?? DEFAULT_VALUE_AREA_PCT;
+  return {
+    rowSize: rowSize === void 0 || rowSize <= 0 ? DEFAULT_ROW_SIZE : rowSize,
+    valueAreaPct: valueAreaPct <= 1 ? valueAreaPct * 100 : valueAreaPct
+  };
+}
+function degenerateVolumeProfile(bars, bucketColor) {
+  let totalVolume = 0;
+  let price2 = Number.NaN;
+  for (const bar of bars) {
+    if (!Number.isFinite(bar.close))
+      continue;
+    price2 = bar.close;
+    if (Number.isFinite(bar.volume) && bar.volume > 0)
+      totalVolume += bar.volume;
+  }
+  return singlePriceSnapshot(price2, totalVolume, bucketColor);
+}
+function singlePriceSnapshot(price2, totalVolume, bucketColor) {
+  if (!Number.isFinite(price2) || totalVolume <= 0)
+    return null;
+  const bucket = bucketColor === void 0 ? { price: price2, volume: totalVolume } : { price: price2, volume: totalVolume, color: bucketColor };
+  return {
+    buckets: [bucket],
+    poc: price2,
+    valHigh: price2,
+    valLow: price2
+  };
+}
+function emptyVolumeProfileSnapshot() {
+  return {
+    buckets: [],
+    poc: Number.NaN,
+    valHigh: Number.NaN,
+    valLow: Number.NaN
+  };
+}
+function resolveVolumeProfileSnapshot(args) {
+  const { bars, config, bucketColor } = args;
+  const profile = bars.length === 0 ? null : computeProfile({
+    config,
+    laneBars: bars,
+    windowFromIdx: 0,
+    windowToIdx: bars.length - 1
+  });
+  if (profile !== null && profile.buckets.length > 0) {
+    return {
+      buckets: profile.buckets.map((bucket) => bucketColor === void 0 ? bucket : { ...bucket, color: bucketColor }),
+      poc: profile.poc,
+      valHigh: profile.valHigh,
+      valLow: profile.valLow
+    };
+  }
+  return degenerateVolumeProfile(bars, bucketColor) ?? emptyVolumeProfileSnapshot();
+}
+function commitVolumeProfileSnapshot(core, isTick, snapshot6) {
+  core.buckets = snapshot6.buckets;
+  if (isTick) {
+    core.pocBuffer.replaceHead(snapshot6.poc);
+    core.valHighBuffer.replaceHead(snapshot6.valHigh);
+    core.valLowBuffer.replaceHead(snapshot6.valLow);
+  } else {
+    core.pocBuffer.append(snapshot6.poc);
+    core.valHighBuffer.append(snapshot6.valHigh);
+    core.valLowBuffer.append(snapshot6.valLow);
+  }
+}
+function emitVolumeProfileHistogram(ctx, slotId, title, value, buckets) {
+  if (!ctx.capabilities.plots.has("horizontal-histogram")) {
+    const key = `unsupported-plot-kind|${slotId}`;
+    if (ctx.diagnosedRequestKeys.has(key))
+      return;
+    ctx.diagnosedRequestKeys.add(key);
+    pushDiagnostic(ctx.emissions, {
+      kind: "diagnostic",
+      severity: "warning",
+      code: "unsupported-plot-kind",
+      message: 'Adapter cannot render plot kind "horizontal-histogram".',
+      slotId,
+      bar: ctx.barIndex()
+    });
+    return;
+  }
+  const emission = {
+    bar: ctx.barIndex(),
+    color: null,
+    kind: "plot",
+    meta: {},
+    pane: "overlay",
+    slotId: `${slotId}${HISTOGRAM_SLOT_SUFFIX}`,
+    style: { kind: "horizontal-histogram", buckets },
+    time: ctx.stream.bar.time,
+    title,
+    value: Number.isFinite(value) ? value : null
+  };
+  pushPlot(ctx.emissions, emission);
+}
+
+// ../runtime/dist/ta/lib/volume-profile/profileWindow.js
+function barAt(ohlcv, lookback) {
+  return {
+    close: ohlcv.close.at(lookback),
+    high: ohlcv.high.at(lookback),
+    low: ohlcv.low.at(lookback),
+    open: ohlcv.open.at(lookback),
+    time: ohlcv.time.at(lookback),
+    volume: ohlcv.volume.at(lookback)
+  };
+}
+function collectProfileBars(ohlcv, before, to) {
+  const bars = [];
+  for (let lookback = 0; lookback < ohlcv.close.length; lookback += 1) {
+    const time3 = ohlcv.time.at(lookback);
+    if (before(time3))
+      break;
+    if (time3 <= to)
+      bars.push(barAt(ohlcv, lookback));
+  }
+  return bars.reverse();
+}
+function windowLength(ohlcv, before) {
+  let inside = 0;
+  let outside = ohlcv.time.length;
+  while (inside < outside) {
+    const lookback = inside + outside >>> 1;
+    if (before(ohlcv.time.at(lookback)))
+      outside = lookback;
+    else
+      inside = lookback + 1;
+  }
+  return inside;
+}
+function addToBase(tally, open, high, low, close2, volume) {
+  const span = high - low;
+  if (span - span === 0) {
+    if (low < tally.baseMin)
+      tally.baseMin = low;
+    if (high > tally.baseMax)
+      tally.baseMax = high;
+  }
+  if (close2 - close2 === 0) {
+    tally.baseClose = close2;
+    if (volume > 0 && volume < Number.POSITIVE_INFINITY)
+      tally.baseVolume += volume;
+  }
+  addBarVolume(open, high, low, close2, volume, tally.edges, tally.up, tally.down);
+}
+function advanceTally(tally, ohlcv, isTick) {
+  if (isTick)
+    return tally.headTime === ohlcv.time.at(0);
+  if (tally.headTime !== ohlcv.time.at(1))
+    return false;
+  if (tally.count > 0 && tally.lastTime !== ohlcv.time.at(2))
+    return false;
+  if (tally.count + 2 > ohlcv.close.capacity)
+    return false;
+  addToBase(tally, ohlcv.open.at(1), ohlcv.high.at(1), ohlcv.low.at(1), ohlcv.close.at(1), ohlcv.volume.at(1));
+  tally.count += 1;
+  tally.lastTime = tally.headTime;
+  tally.headTime = ohlcv.time.at(0);
+  return true;
+}
+function edgesHold(tally, ohlcv) {
+  const range = rangeWithHead(tally.baseMin, tally.baseMax, ohlcv.high.at(0), ohlcv.low.at(0));
+  return range.priceMin === tally.priceMin && range.priceMax === tally.priceMax;
+}
+function rangeWithHead(baseMin, baseMax, high, low) {
+  if (!Number.isFinite(low) || !Number.isFinite(high)) {
+    return { priceMin: baseMin, priceMax: baseMax };
+  }
+  return { priceMin: Math.min(baseMin, low), priceMax: Math.max(baseMax, high) };
+}
+function buildTally(ohlcv, length, from, rowSize) {
+  if (rowSize > VOLUME_PROFILE_MAX_BUCKETS)
+    return null;
+  const highs = ohlcv.high.latest(length);
+  const lows = ohlcv.low.latest(length);
+  const count = length - 1;
+  let baseMin = Number.POSITIVE_INFINITY;
+  let baseMax = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < count; i += 1) {
+    const high = highs[i];
+    const low = lows[i];
+    const span = high - low;
+    if (span - span !== 0)
+      continue;
+    if (low < baseMin)
+      baseMin = low;
+    if (high > baseMax)
+      baseMax = high;
+  }
+  const { priceMin, priceMax } = rangeWithHead(baseMin, baseMax, highs[count], lows[count]);
+  if (priceMax <= priceMin)
+    return null;
+  const edges = buildBucketEdges(priceMin, priceMax, "numberOfRows", rowSize, DEFAULT_TICK_SIZE);
+  const tally = {
+    from,
+    rowSize,
+    priceMin,
+    priceMax,
+    edges,
+    up: new Float64Array(edges.length - 1),
+    down: new Float64Array(edges.length - 1),
+    baseMin,
+    baseMax,
+    baseClose: Number.NaN,
+    baseVolume: 0,
+    count,
+    lastTime: ohlcv.time.at(1),
+    headTime: ohlcv.time.at(0)
+  };
+  const opens = ohlcv.open.latest(length);
+  const closes = ohlcv.close.latest(length);
+  const volumes = ohlcv.volume.latest(length);
+  for (let i = 0; i < count; i += 1) {
+    addToBase(tally, opens[i], highs[i], lows[i], closes[i], volumes[i]);
+  }
+  return tally;
+}
+function profileOf(tally, ohlcv, valueAreaPct, bucketColor) {
+  const close2 = ohlcv.close.at(0);
+  const volume = ohlcv.volume.at(0);
+  const up = tally.up.slice();
+  const down = tally.down.slice();
+  addBarVolume(ohlcv.open.at(0), ohlcv.high.at(0), ohlcv.low.at(0), close2, volume, tally.edges, up, down);
+  const { buckets, pocIdx, rows, totalVolume } = summariseBuckets(tally.edges, up, down, "upDown");
+  if (totalVolume <= 0) {
+    const hasClose = Number.isFinite(close2);
+    const added = hasClose && Number.isFinite(volume) && volume > 0 ? volume : 0;
+    return singlePriceSnapshot(hasClose ? close2 : tally.baseClose, tally.baseVolume + added, bucketColor) ?? emptyVolumeProfileSnapshot();
+  }
+  const { poc, valHigh, valLow } = computeValueArea(rows, valueAreaPct, pocIdx);
+  return {
+    buckets: bucketColor === void 0 ? buckets : buckets.map((bucket) => ({ ...bucket, color: bucketColor })),
+    poc,
+    valHigh,
+    valLow
+  };
+}
+function resolveProfileWindow(args) {
+  const { core, ohlcv, isTick, from, before, config, bucketColor } = args;
+  const current = core.tally;
+  const follows = current !== null && current.from === from && current.rowSize === config.rowSize && advanceTally(current, ohlcv, isTick) && edgesHold(current, ohlcv);
+  if (!follows)
+    core.tally = buildTally(ohlcv, windowLength(ohlcv, before), from, config.rowSize);
+  if (core.tally !== null) {
+    return profileOf(core.tally, ohlcv, config.valueAreaPct, bucketColor);
+  }
+  const bars = collectProfileBars(ohlcv, before, ohlcv.time.at(0));
+  return resolveVolumeProfileSnapshot({ bars, bucketColor, config });
+}
+
 // ../runtime/dist/ta/lib/volume-profile/volumeProfileShared.js
 function computeProfile(args) {
   const { laneBars, config } = args;
@@ -9683,115 +9977,6 @@ function upperBoundTime(bars, target) {
   return lo;
 }
 
-// ../runtime/dist/ta/lib/volume-profile/scaffold.js
-var DEFAULT_ROW_SIZE = 24;
-var DEFAULT_VALUE_AREA_PCT = 0.7;
-var HISTOGRAM_SLOT_SUFFIX = "/histogram";
-function createVolumeProfileCore(capacity) {
-  return {
-    buckets: [],
-    pocBuffer: new Float64RingBuffer(capacity),
-    valHighBuffer: new Float64RingBuffer(capacity),
-    valLowBuffer: new Float64RingBuffer(capacity)
-  };
-}
-function volumeProfileConfigFromOpts(opts) {
-  const rowSize = opts.rowSize;
-  const valueAreaPct = opts.valueAreaPct ?? DEFAULT_VALUE_AREA_PCT;
-  return {
-    rowSize: rowSize === void 0 || rowSize <= 0 ? DEFAULT_ROW_SIZE : rowSize,
-    valueAreaPct: valueAreaPct <= 1 ? valueAreaPct * 100 : valueAreaPct
-  };
-}
-function degenerateVolumeProfile(bars, bucketColor) {
-  let totalVolume = 0;
-  let price2 = Number.NaN;
-  for (const bar of bars) {
-    if (!Number.isFinite(bar.close))
-      continue;
-    price2 = bar.close;
-    if (Number.isFinite(bar.volume) && bar.volume > 0)
-      totalVolume += bar.volume;
-  }
-  if (!Number.isFinite(price2) || totalVolume <= 0)
-    return null;
-  const bucket = bucketColor === void 0 ? { price: price2, volume: totalVolume } : { price: price2, volume: totalVolume, color: bucketColor };
-  return {
-    buckets: [bucket],
-    poc: price2,
-    valHigh: price2,
-    valLow: price2
-  };
-}
-function emptyVolumeProfileSnapshot() {
-  return {
-    buckets: [],
-    poc: Number.NaN,
-    valHigh: Number.NaN,
-    valLow: Number.NaN
-  };
-}
-function resolveVolumeProfileSnapshot(args) {
-  const { bars, config, bucketColor } = args;
-  const profile = bars.length === 0 ? null : computeProfile({
-    config,
-    laneBars: bars,
-    windowFromIdx: 0,
-    windowToIdx: bars.length - 1
-  });
-  if (profile !== null && profile.buckets.length > 0) {
-    return {
-      buckets: profile.buckets.map((bucket) => bucketColor === void 0 ? bucket : { ...bucket, color: bucketColor }),
-      poc: profile.poc,
-      valHigh: profile.valHigh,
-      valLow: profile.valLow
-    };
-  }
-  return degenerateVolumeProfile(bars, bucketColor) ?? emptyVolumeProfileSnapshot();
-}
-function commitVolumeProfileSnapshot(core, isTick, snapshot6) {
-  core.buckets = snapshot6.buckets;
-  if (isTick) {
-    core.pocBuffer.replaceHead(snapshot6.poc);
-    core.valHighBuffer.replaceHead(snapshot6.valHigh);
-    core.valLowBuffer.replaceHead(snapshot6.valLow);
-  } else {
-    core.pocBuffer.append(snapshot6.poc);
-    core.valHighBuffer.append(snapshot6.valHigh);
-    core.valLowBuffer.append(snapshot6.valLow);
-  }
-}
-function emitVolumeProfileHistogram(ctx, slotId, title, value, buckets) {
-  if (!ctx.capabilities.plots.has("horizontal-histogram")) {
-    const key = `unsupported-plot-kind|${slotId}`;
-    if (ctx.diagnosedRequestKeys.has(key))
-      return;
-    ctx.diagnosedRequestKeys.add(key);
-    pushDiagnostic(ctx.emissions, {
-      kind: "diagnostic",
-      severity: "warning",
-      code: "unsupported-plot-kind",
-      message: 'Adapter cannot render plot kind "horizontal-histogram".',
-      slotId,
-      bar: ctx.barIndex()
-    });
-    return;
-  }
-  const emission = {
-    bar: ctx.barIndex(),
-    color: null,
-    kind: "plot",
-    meta: {},
-    pane: "overlay",
-    slotId: `${slotId}${HISTOGRAM_SLOT_SUFFIX}`,
-    style: { kind: "horizontal-histogram", buckets },
-    time: ctx.stream.bar.time,
-    title,
-    value: Number.isFinite(value) ? value : null
-  };
-  pushPlot(ctx.emissions, emission);
-}
-
 // ../runtime/dist/ta/anchoredVolumeProfile.js
 function getCtx7() {
   const ctx = ACTIVE_RUNTIME_CONTEXT.current;
@@ -9833,26 +10018,6 @@ function resultForOffset(slot, offset) {
   }
   return cached;
 }
-function collectBars(ctx, anchor) {
-  if (ctx.stream.bar.time <= anchor)
-    return [];
-  const { ohlcv } = ctx.stream;
-  const bars = [];
-  for (let lookback = ohlcv.close.length - 1; lookback >= 0; lookback -= 1) {
-    const time3 = ohlcv.time.at(lookback);
-    if (time3 < anchor)
-      continue;
-    bars.push({
-      close: ohlcv.close.at(lookback),
-      high: ohlcv.high.at(lookback),
-      low: ohlcv.low.at(lookback),
-      open: ohlcv.open.at(lookback),
-      time: time3,
-      volume: ohlcv.volume.at(lookback)
-    });
-  }
-  return bars;
-}
 function anchoredVolumeProfile(slotId, opts) {
   const ctx = getCtx7();
   let slot = ctx.stream.taSlots.get(slotId);
@@ -9860,8 +10025,14 @@ function anchoredVolumeProfile(slotId, opts) {
     slot = initSlot5(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
-  const snapshot6 = resolveVolumeProfileSnapshot({
-    bars: collectBars(ctx, opts.anchor),
+  const { anchor } = opts;
+  const { ohlcv, bar } = ctx.stream;
+  const snapshot6 = bar.time <= anchor ? emptyVolumeProfileSnapshot() : resolveProfileWindow({
+    core: slot,
+    ohlcv,
+    isTick: ctx.isTick,
+    from: anchor,
+    before: (time3) => time3 < anchor,
     bucketColor: opts.bucketColor,
     config: volumeProfileConfigFromOpts(opts)
   });
@@ -12823,24 +12994,6 @@ function resultForOffset4(slot, offset) {
   }
   return cached;
 }
-function collectBars2(ctx, from, to) {
-  const { ohlcv } = ctx.stream;
-  const bars = [];
-  for (let lookback = ohlcv.close.length - 1; lookback >= 0; lookback -= 1) {
-    const time3 = ohlcv.time.at(lookback);
-    if (time3 < from || time3 > to)
-      continue;
-    bars.push({
-      close: ohlcv.close.at(lookback),
-      high: ohlcv.high.at(lookback),
-      low: ohlcv.low.at(lookback),
-      open: ohlcv.open.at(lookback),
-      time: time3,
-      volume: ohlcv.volume.at(lookback)
-    });
-  }
-  return bars;
-}
 function diagnoseInvertedRange(ctx, slotId) {
   const key = `fixed-range-inverted|${slotId}`;
   if (ctx.diagnosedRequestKeys.has(key))
@@ -12871,10 +13024,22 @@ function fixedRangeVolumeProfile(slotId, opts) {
   } else if (ctx.stream.bar.time > opts.to && slot.frozen !== null) {
     snapshot6 = slot.frozen;
   } else {
-    snapshot6 = resolveVolumeProfileSnapshot({
-      bars: collectBars2(ctx, opts.from, opts.to),
-      bucketColor: opts.bucketColor,
-      config: volumeProfileConfigFromOpts(opts)
+    const { from, to, bucketColor } = opts;
+    const { ohlcv, bar } = ctx.stream;
+    const before = (time3) => time3 < from;
+    const config = volumeProfileConfigFromOpts(opts);
+    snapshot6 = bar.time <= to ? resolveProfileWindow({
+      core: slot,
+      ohlcv,
+      isTick: ctx.isTick,
+      from,
+      before,
+      bucketColor,
+      config
+    }) : resolveVolumeProfileSnapshot({
+      bars: collectProfileBars(ohlcv, before, to),
+      bucketColor,
+      config
     });
     if (ctx.stream.bar.time >= opts.to)
       slot.frozen = snapshot6;
@@ -16239,24 +16404,6 @@ function resolveSessionStart(ctx, slotId, opts) {
   }
   return boundary;
 }
-function collectBars3(ctx, sessionStart) {
-  const { ohlcv } = ctx.stream;
-  const bars = [];
-  for (let lookback = ohlcv.close.length - 1; lookback >= 0; lookback -= 1) {
-    const time3 = ohlcv.time.at(lookback);
-    if (time3 <= sessionStart)
-      continue;
-    bars.push({
-      close: ohlcv.close.at(lookback),
-      high: ohlcv.high.at(lookback),
-      low: ohlcv.low.at(lookback),
-      open: ohlcv.open.at(lookback),
-      time: time3,
-      volume: ohlcv.volume.at(lookback)
-    });
-  }
-  return bars;
-}
 function sessionVolumeProfile(slotId, opts) {
   const ctx = getCtx81();
   let slot = ctx.stream.taSlots.get(slotId);
@@ -16265,9 +16412,13 @@ function sessionVolumeProfile(slotId, opts) {
     ctx.stream.taSlots.set(slotId, slot);
   }
   const sessionStart = resolveSessionStart(ctx, slotId, opts);
-  const bars = ctx.stream.bar.time <= sessionStart ? [] : collectBars3(ctx, sessionStart);
-  const snapshot6 = resolveVolumeProfileSnapshot({
-    bars,
+  const { ohlcv, bar } = ctx.stream;
+  const snapshot6 = bar.time <= sessionStart ? emptyVolumeProfileSnapshot() : resolveProfileWindow({
+    core: slot,
+    ohlcv,
+    isTick: ctx.isTick,
+    from: sessionStart,
+    before: (time3) => time3 <= sessionStart,
     bucketColor: opts?.bucketColor,
     config: volumeProfileConfigFromOpts(opts ?? {})
   });
@@ -17177,25 +17328,6 @@ function resultForOffset14(slot, offset) {
   }
   return cached;
 }
-function collectBars4(ctx) {
-  const { ohlcv } = ctx.stream;
-  const { fromTime, toTime } = ctx.stream.bar.viewport;
-  const bars = [];
-  for (let lookback = ohlcv.close.length - 1; lookback >= 0; lookback -= 1) {
-    const time3 = ohlcv.time.at(lookback);
-    if (time3 < fromTime || time3 > toTime)
-      continue;
-    bars.push({
-      close: ohlcv.close.at(lookback),
-      high: ohlcv.high.at(lookback),
-      low: ohlcv.low.at(lookback),
-      open: ohlcv.open.at(lookback),
-      time: time3,
-      volume: ohlcv.volume.at(lookback)
-    });
-  }
-  return bars;
-}
 function visibleRangeVolumeProfile(slotId, opts) {
   const ctx = getCtx93();
   let slot = ctx.stream.taSlots.get(slotId);
@@ -17203,8 +17335,9 @@ function visibleRangeVolumeProfile(slotId, opts) {
     slot = initSlot82(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
+  const { fromTime, toTime } = ctx.stream.bar.viewport;
   const snapshot6 = resolveVolumeProfileSnapshot({
-    bars: collectBars4(ctx),
+    bars: collectProfileBars(ctx.stream.ohlcv, (time3) => time3 < fromTime, toTime),
     bucketColor: opts?.bucketColor,
     config: volumeProfileConfigFromOpts(opts ?? {})
   });
@@ -18591,7 +18724,29 @@ function externalSeriesFeedsFromInputOverrides(manifest, overrides) {
   }
   return replaceExternalSeriesFeedMap(feeds);
 }
+var ScopedTaSlots = class extends Map {
+  constructor(shared, prefix) {
+    super();
+    __publicField(this, "shared");
+    __publicField(this, "prefix");
+    this.shared = shared;
+    this.prefix = prefix;
+  }
+  get(slotId) {
+    return this.shared.get(this.prefix + slotId);
+  }
+  set(slotId, slot) {
+    this.shared.set(this.prefix + slotId, slot);
+    return this;
+  }
+};
+function scopedStream(stream, prefix) {
+  return Object.create(stream, {
+    taSlots: { value: new ScopedTaSlots(stream.taSlots, prefix), enumerable: true }
+  });
+}
 function buildSubRunnerState(args, slotIdPrefix, isDep) {
+  const mainStream = scopedStream(args.mainStream, slotIdPrefix);
   const stateStore = inMemoryStateStore();
   const emissions = freshEmissions(0);
   const alertConditions = new Map((args.compiled.manifest.alertConditions ?? []).map((c) => [c.id, c]));
@@ -18603,9 +18758,9 @@ function buildSubRunnerState(args, slotIdPrefix, isDep) {
     stateStore,
     persistenceIntervalMs: Number.POSITIVE_INFINITY,
     now: args.now,
-    mainStream: args.mainStream,
+    mainStream,
     runtimeContext: {
-      stream: args.mainStream,
+      stream: mainStream,
       stateStore,
       lastPersistTime: 0,
       capabilities: args.parentCapabilities,
@@ -18687,7 +18842,7 @@ function createSiblingRunner(args) {
     kind: "sibling",
     exportName: args.exportName,
     slotIdPrefix,
-    declaredOutputs: declaredOutputTitles(args.compiled),
+    declaredOutputs: args.capturesOutputs === false ? [] : declaredOutputTitles(args.compiled),
     state: buildSubRunnerState(args, slotIdPrefix, false)
   });
 }
@@ -19116,7 +19271,7 @@ function validateSnapshot(snap) {
     if (snap.dependencies !== void 0 && !isRunnerSnapshotMap(snap.dependencies)) {
       return false;
     }
-    return true;
+    return snap.taSlotScope === void 0 || snap.taSlotScope === "runner";
   }
   return isSlotsRecord(snap.slots);
 }
@@ -19601,7 +19756,8 @@ function captureStateSnapshot(state2, savedAt) {
       ...orderPositionSection(state2.runtimeContext)
     },
     ...siblings === void 0 ? {} : { siblings },
-    ...dependencies === void 0 ? {} : { dependencies }
+    ...dependencies === void 0 ? {} : { dependencies },
+    ...siblings === void 0 && dependencies === void 0 ? {} : { taSlotScope: "runner" }
   };
   if (!validateSnapshot(candidate))
     return null;
@@ -19666,6 +19822,11 @@ function restoreDependencySections(state2, dependencies) {
 }
 function restoreStateSnapshot(state2, snapshot6) {
   const primarySlots = primarySlotsOf(snapshot6);
+  const subRunners = [...state2.depRunners, ...state2.siblingRunners];
+  const prefixes = subRunners.map((runner) => runner.slotIdPrefix);
+  if (subRunners.length > 0 && snapshot6.taSlotScope === void 0 && Object.keys(primarySlots).some(isTaSlotSnapshotKey)) {
+    throw new SnapshotError("state-snapshot-shared-ta-slots");
+  }
   const stagedTa = stageTaSlots(primarySlots, state2.mainStream.ohlcv.close.capacity);
   for (const slot of stagedTa.values()) {
     if (slot.kind === "ta.supportResistanceZones" && slot.lastTime !== snapshot6.lastBarTime && !(snapshot6.barIndex < 0 && slot.lastTime === null)) {
@@ -19674,7 +19835,10 @@ function restoreStateSnapshot(state2, snapshot6) {
   }
   if (snapshot6.barIndex >= 0)
     for (const key of Object.keys(state2.primary?.manifest.seriesCapacities ?? {})) {
-      if (key.startsWith("sr:") && !stagedTa.has(key.slice(3))) {
+      if (!key.startsWith("sr:"))
+        continue;
+      const slotId = key.slice(3);
+      if (!["", ...prefixes].some((prefix) => stagedTa.has(prefix + slotId))) {
         throw new SnapshotError("support-resistance-snapshot-missing-slot");
       }
     }
@@ -19712,8 +19876,18 @@ function restoreStateSnapshot(state2, snapshot6) {
       throw new SnapshotError("support-resistance-snapshot-stream-invalid");
     }
   }
-  state2.barIndex = Math.max(state2.barIndex, snapshot6.barIndex + 1);
   const stream = resolveMainStreamSnapshot(snapshot6, state2.mainStream.bar.interval);
+  if (stream !== void 0)
+    assertRingSize(stream, state2.mainStream);
+  for (const [secondaryKey, secondary] of state2.runtimeContext.secondaryStreams) {
+    const secondarySnapshot = snapshot6.streams[secondaryKey];
+    if (secondarySnapshot !== void 0)
+      assertRingSize(secondarySnapshot, secondary);
+  }
+  state2.barIndex = Math.max(state2.barIndex, snapshot6.barIndex + 1);
+  for (const runner of subRunners) {
+    runner.state.barIndex = state2.barIndex;
+  }
   if (stream !== void 0) {
     state2.mainStream.restoreFromSnapshot(stream);
   }
@@ -19733,6 +19907,11 @@ function restoreStateSnapshot(state2, snapshot6) {
   }
   if (snapshot6.dependencies !== void 0) {
     restoreDependencySections(state2, snapshot6.dependencies);
+  }
+}
+function assertRingSize(snapshot6, stream) {
+  if (snapshot6.buffers.close.length !== stream.ohlcv.close.capacity) {
+    throw new SnapshotError("state-snapshot-capacity-mismatch");
   }
 }
 var EMPTY_SLOTS = Object.freeze({});
@@ -19793,6 +19972,15 @@ function resolveCapacity(manifest) {
   const { ohlcv, dynamicFallback } = manifest.seriesCapacities;
   const fallback2 = manifest.maxLookback + 1;
   return Math.max(1, ohlcv ?? fallback2, dynamicFallback ?? 0);
+}
+function resolveBundleCapacity(compiled) {
+  if (!isCompiledScriptBundle(compiled))
+    return resolveCapacity(compiled.manifest);
+  const scripts = [
+    compiled.primary,
+    ...[...compiled.siblings, ...compiled.dependencies].map((e) => e.compiled)
+  ];
+  return Math.max(...scripts.map((script) => resolveCapacity(script.manifest)));
 }
 function legacyFeedsFromIntervals(manifest) {
   return manifest.requestedIntervals.map((interval) => ({ interval }));
@@ -19900,7 +20088,7 @@ function maxExternalFeedLength(feeds) {
   return max;
 }
 function buildPrimaryState(args, primary, sizingExternalSeriesFeeds) {
-  const capacity = resolveCapacity(primary.manifest);
+  const capacity = resolveBundleCapacity(args.compiled);
   const chartSymbol = args.symInfo?.ticker ?? "";
   const mainStream = createStreamState({ interval: "", capacity, symbol: "" });
   const secondaryStreams = createSecondaryStreams(primary.manifest, capacity, chartSymbol);
@@ -20003,7 +20191,7 @@ function buildPrimaryState(args, primary, sizingExternalSeriesFeeds) {
 }
 function attachBundle(primary, bundle, capabilities2, now) {
   const consumerLookback = Math.max(primary.manifest.maxLookback, ...bundle.siblings.map((s) => s.compiled.manifest.maxLookback));
-  const storeCapacity = Math.max(1, consumerLookback + 1);
+  const storeCapacity = Math.max(consumerLookback + 1, primary.mainStream.ohlcv.close.capacity);
   const producers = [
     ...bundle.dependencies.map((d) => ({
       producerId: d.localId,
@@ -20035,6 +20223,10 @@ function attachBundle(primary, bundle, capabilities2, now) {
   const siblingRunners = bundle.siblings.map((entry) => createSiblingRunner({
     compiled: entry.compiled,
     exportName: entry.exportName,
+    // A consumed export is mounted twice: as the dependency its
+    // consumers read and as the script the host draws. Only the first
+    // may feed the store, or every bar would count twice.
+    capturesOutputs: bundle.dependencies.every((d) => d.localId !== entry.exportName),
     parentCapabilities: capabilities2,
     chartSymbol,
     mainStream: primary.mainStream,
@@ -20223,9 +20415,14 @@ function buildBundleFromModule(mod2) {
       const exportName = sidecar[i].exportName;
       if (exportName === void 0 || exportName === "default")
         continue;
-      const compiled = mod2[exportName];
-      if (!isCompiledScriptObject(compiled))
+      const authored = mod2[exportName];
+      if (!isCompiledScriptObject(authored))
         continue;
+      const { maxLookback, seriesCapacities } = sidecar[i];
+      const compiled = Object.freeze({
+        ...authored,
+        manifest: Object.freeze({ ...authored.manifest, maxLookback, seriesCapacities })
+      });
       siblings.push(Object.freeze({ exportName, compiled }));
     }
   }
@@ -20243,14 +20440,30 @@ function buildBundleFromModule(mod2) {
 // src/moduleSourceToScript.ts
 var EXPORT_DEFAULT_RE = /^\s*export\s+default\s+/m;
 var EXPORT_DEFAULT_GLOBAL_RE = /^\s*export\s+default\s+/gm;
-var EXPORT_RENAMED_DEFAULT_RE = /^\s*export\s*\{\s*([A-Za-z_$][\w$]*)\s+as\s+default\s*,?\s*\}\s*;?/m;
-var EXPORT_RENAMED_DEFAULT_GLOBAL_RE = /^\s*export\s*\{\s*([A-Za-z_$][\w$]*)\s+as\s+default\s*,?\s*\}\s*;?/gm;
+var NAME = "(?:[\\w$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})+";
+var SPECIFIER = `${NAME}(?:\\s+as\\s+${NAME})?`;
+var EXPORT_CLAUSE_GLOBAL_RE = new RegExp(
+  `^\\s*export\\s*\\{\\s*(${SPECIFIER}(?:\\s*,\\s*${SPECIFIER})*)\\s*,?\\s*\\}\\s*;?`,
+  "gm"
+);
 var EXPORT_MANIFEST_RE = /^\s*export\s+const\s+__manifest\s*=/m;
 var EXPORT_DEPENDENCIES_RE = /^\s*export\s+const\s+__dependencies\s*=/m;
 var EXPORT_NAMED_CONST_GLOBAL_RE = /^(\s*)export\s+const\s+([A-Za-z_$][\w$]*)\s*=/gm;
+function specifiersOf(list) {
+  return list.split(",").map((specifier) => {
+    const names = specifier.trim().split(/\s+as\s+/);
+    return { local: names[0], exported: names[names.length - 1] };
+  });
+}
+function exportTarget(name) {
+  if (name === "default") return "globalThis.__chartlang_compiled_default";
+  if (name === "__dependencies") return "globalThis.__chartlang_compiled_dependencies";
+  return `(globalThis.__chartlang_compiled_named = globalThis.__chartlang_compiled_named || {})["${name}"]`;
+}
 function moduleSourceToScript(source) {
   const literalCount = (source.match(EXPORT_DEFAULT_GLOBAL_RE) ?? []).length;
-  const renamedCount = (source.match(EXPORT_RENAMED_DEFAULT_GLOBAL_RE) ?? []).length;
+  const clauses = [...source.matchAll(EXPORT_CLAUSE_GLOBAL_RE)];
+  const renamedCount = clauses.flatMap((match) => specifiersOf(match[1])).filter(({ exported }) => exported === "default").length;
   const total = literalCount + renamedCount;
   if (total === 0) {
     throw new Error("compiled module did not declare an export default");
@@ -20259,20 +20472,18 @@ function moduleSourceToScript(source) {
     throw new Error("compiled module declared multiple export default statements");
   }
   let out = source;
-  if (literalCount === 1) {
-    out = out.replace(EXPORT_DEFAULT_RE, "globalThis.__chartlang_compiled_default = ");
-  } else {
-    out = out.replace(
-      EXPORT_RENAMED_DEFAULT_RE,
-      (_match, ident) => `globalThis.__chartlang_compiled_default = ${ident};`
-    );
+  const clause = clauses.at(-1);
+  if (clause !== void 0) {
+    const assignments = specifiersOf(clause[1]).map(({ local, exported }) => `${exportTarget(exported)} = ${local};`).join("\n");
+    out = `${out.slice(0, clause.index)}${assignments}${out.slice(clause.index + clause[0].length)}`;
   }
+  out = out.replace(EXPORT_DEFAULT_RE, "globalThis.__chartlang_compiled_default = ");
   out = out.replace(EXPORT_MANIFEST_RE, "globalThis.__chartlang_compiled_manifest =");
   out = out.replace(EXPORT_DEPENDENCIES_RE, "globalThis.__chartlang_compiled_dependencies =");
-  out = out.replace(EXPORT_NAMED_CONST_GLOBAL_RE, (_match, leading, name) => {
-    const key = JSON.stringify(name);
-    return `${leading}(globalThis.__chartlang_compiled_named = globalThis.__chartlang_compiled_named || {})[${key}] =`;
-  });
+  out = out.replace(
+    EXPORT_NAMED_CONST_GLOBAL_RE,
+    (_match, leading, name) => `${leading}${exportTarget(name)} =`
+  );
   return out;
 }
 

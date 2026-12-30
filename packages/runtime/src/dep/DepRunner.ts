@@ -156,11 +156,44 @@ function externalSeriesFeedsFromInputOverrides(
     return replaceExternalSeriesFeedMap(feeds);
 }
 
+/** A runner's own corner of the shared `ta.*` slot map. */
+class ScopedTaSlots extends Map<string, unknown> {
+    constructor(
+        private readonly shared: Map<string, unknown>,
+        private readonly prefix: string,
+    ) {
+        super();
+    }
+
+    override get(slotId: string): unknown {
+        return this.shared.get(this.prefix + slotId);
+    }
+
+    override set(slotId: string, slot: unknown): this {
+        this.shared.set(this.prefix + slotId, slot);
+        return this;
+    }
+}
+
+/**
+ * The shared stream with `ta.*` slots scoped to one runner. Two runners can
+ * execute the same callsite (two `withInputs` aliases of one producer, a named
+ * export that is also a dependency, a shared helper), and one slot fed by both
+ * would advance twice per bar. The slots stay in the shared map, so snapshots
+ * and `dispose` keep covering them.
+ */
+function scopedStream(stream: StreamState, prefix: string): StreamState {
+    return Object.create(stream, {
+        taSlots: { value: new ScopedTaSlots(stream.taSlots, prefix), enumerable: true },
+    }) as StreamState;
+}
+
 function buildSubRunnerState(
     args: CreateDepRunnerArgs,
     slotIdPrefix: string,
     isDep: boolean,
 ): RunnerState {
+    const mainStream = scopedStream(args.mainStream, slotIdPrefix);
     const stateStore = inMemoryStateStore();
     const emissions = freshEmissions(0);
     const alertConditions = new Map(
@@ -177,9 +210,9 @@ function buildSubRunnerState(
         stateStore,
         persistenceIntervalMs: Number.POSITIVE_INFINITY,
         now: args.now,
-        mainStream: args.mainStream,
+        mainStream,
         runtimeContext: {
-            stream: args.mainStream,
+            stream: mainStream,
             stateStore,
             lastPersistTime: 0,
             capabilities: args.parentCapabilities,
@@ -296,14 +329,18 @@ export function createDepRunner(
  *     void x;
  */
 export function createSiblingRunner(
-    args: CreateDepRunnerArgs & { readonly exportName: string },
+    args: CreateDepRunnerArgs & {
+        readonly exportName: string;
+        /** `false` when a dependency mount already feeds this export's outputs. */
+        readonly capturesOutputs?: boolean;
+    },
 ): SiblingRunner {
     const slotIdPrefix = `export:${args.exportName}/`;
     return Object.freeze({
         kind: "sibling" as const,
         exportName: args.exportName,
         slotIdPrefix,
-        declaredOutputs: declaredOutputTitles(args.compiled),
+        declaredOutputs: args.capturesOutputs === false ? [] : declaredOutputTitles(args.compiled),
         state: buildSubRunnerState(args, slotIdPrefix, false),
     });
 }

@@ -130,21 +130,27 @@ export default defineIndicator({
         expect(manifest.warmup).toEqual({ offset: 15, complete: true });
     });
 
+    // The shim before 1.20 offered these names. The runtime never read them, so
+    // they stay accepted and change nothing, the declared warmup included.
     it.each([
-        "ta.pmo(bar.close, { length: 5 });",
-        "ta.smi({ smoothLength: 5 });",
-        "ta.tsi(bar.close, { shortLength: 5 });",
-        "ta.tsi(bar.close, { longLength: 5 });",
-    ])("rejects the option core does not have in %s", async (call) => {
-        await expect(
-            compile(
-                `
+        ["length", "ta.pmo(bar.close, { length: 500 })", "ta.pmo(bar.close)"],
+        ["smoothLength", "ta.smi({ smoothLength: 500 })", "ta.smi()"],
+        ["shortLength", "ta.tsi(bar.close, { shortLength: 500 })", "ta.tsi(bar.close)"],
+        ["longLength", "ta.tsi(bar.close, { longLength: 500 })", "ta.tsi(bar.close)"],
+    ])("accepts and ignores the deprecated option %s", async (_name, call, plain) => {
+        const manifestOf = async (body: string) =>
+            (
+                await compile(
+                    `
 import { defineIndicator } from "@invinite-org/chartlang-core";
-export default defineIndicator({ name: "o", apiVersion: 1, compute({ bar, ta }) { ${call} void bar; } });
+export default defineIndicator({ name: "o", apiVersion: 1, compute({ bar, ta }) { ${body}; void bar; } });
 `,
-                { apiVersion: 1, sourcePath: "options.chart.ts" },
-            ),
-        ).rejects.toThrow("TS2353");
+                    { apiVersion: 1, sourcePath: "options.chart.ts" },
+                )
+            ).manifest;
+        const manifest = await manifestOf(call);
+        expect(manifest).toEqual(await manifestOf(plain));
+        expect(manifest.warmup?.complete).toBe(true);
     });
 
     it("embeds the warmup declaration in both manifests of the module, byte-stably", async () => {

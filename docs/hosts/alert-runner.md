@@ -106,9 +106,12 @@ on its own.
 - the history the script declares in
   [`manifest.warmup`](../spec/manifest.md#warmup), evaluated for the runner's
   `inputs` and limited to 5,000 bars: `ta.sma(bar.close, 1500)` needs 1,500;
-- `manifest.maxLookback + 1` and `manifest.maxBarsBack`;
+- `manifest.maxLookback + 1` (1,500 for a script with a session, anchored or
+  fixed-range volume profile) and `manifest.maxBarsBack`;
 - `manifest.seriesCapacities.dynamicFallback` (5,000 when the script indexes a
   series by a value the compiler cannot bound);
+- the same three for each named export of a multi-export file, with its default
+  inputs, because the runner delivers their alerts too;
 - `minWarmUpBars` (default `DEFAULT_MIN_WARM_UP_BARS`, 1,000).
 
 A host that loads bars before it builds the runner gets the same number from

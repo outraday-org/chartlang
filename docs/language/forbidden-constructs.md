@@ -75,6 +75,45 @@ to element-access calls on stateful namespaces (`ta["ema"](...)` is
 rejected with `stateful-call-element-access`), because the compiler
 needs the property name at the AST level to inject the slot id.
 
+### No aliases for stateful primitives
+
+For the same reason, write every stateful call out where it happens:
+`ta.sma(...)`, `plot(...)`, `state.float(...)`. Destructuring a namespace,
+storing a primitive in a variable, or passing `ta` to a helper hides the call
+from the compiler, so it is rejected with `stateful-primitive-alias`:
+
+```ts no-gate
+const { sma } = ta;          // rejected
+const avg = ta.sma;          // rejected
+const t = ta;                // rejected
+crossed(ta, bar);            // rejected: passes the namespace
+ctx.ta.sma(ctx.bar.close, 9); // rejected: destructure the context instead
+```
+
+A helper that needs `ta` takes the whole context and destructures it itself:
+
+```ts no-gate
+const average = ({ bar, ta }: ComputeContext, length: number) =>
+    ta.sma(bar.close, length);
+
+// in the script
+compute(ctx) {
+    const { plot } = ctx;
+    plot(average(ctx, 20));
+}
+```
+
+A helper typed with only what it needs, `({ ta }: Pick<ComputeContext, "ta">)`,
+may be called with `{ ta }`. A `const t = ta` that only reads stateless members
+(`t.nz(x)`) is also accepted.
+
+The `ta` you import from core is a placeholder for types: calling it from a
+helper compiles, but throws at run time.
+
+Stateless helpers own no slot, so `const { nz } = ta` and
+`const { hour } = time` are fine. The compiler cannot follow a value typed
+`any`; do not route `ta` through one.
+
 ## No recursion
 
 A function that calls itself is rejected with `recursion-not-allowed`.

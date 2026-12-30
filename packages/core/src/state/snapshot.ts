@@ -83,7 +83,11 @@ export type RunnerSnapshot = Readonly<{
  * `slotIdPrefix` prepended (Task 5). Primary-runner TA
  * slots live in `primary.slots` alongside `state.*` slots (the bundle's
  * deps + siblings share the primary's mainStream, so TA slots have no
- * per-runner section).
+ * per-runner section; theirs carry the runner's `slotIdPrefix`).
+ * `taSlotScope: "runner"` says so. It is written for scripts with deps or
+ * siblings only, and such a snapshot without it comes from a runtime whose
+ * runners shared the slots of a common callsite: the runtime refuses it and
+ * the host replays.
  *
  * `barIndex` is the absolute index of the last bar folded into the
  * snapshot, counted from the runner's first bar — so a host resumes by
@@ -100,7 +104,8 @@ export type RunnerSnapshot = Readonly<{
  * forward). {@link RunnerSnapshot.orderPosition} is additive the same way and
  * keeps the version at `2`: an absent field restores the flat position.
  *
- * @since 0.5 — widened to per-runner sections in 0.7, `barIndex` added in 1.11
+ * @since 0.5 — widened to per-runner sections in 0.7, `barIndex` added in 1.11,
+ *     `taSlotScope` in 1.21
  * @stable
  * @example
  *     const s: StateSnapshot = {
@@ -122,6 +127,7 @@ export type StateSnapshot = Readonly<{
     primary: RunnerSnapshot;
     siblings?: Readonly<Record<string, RunnerSnapshot>>;
     dependencies?: Readonly<Record<string, RunnerSnapshot>>;
+    taSlotScope?: "runner";
 }>;
 
 /**

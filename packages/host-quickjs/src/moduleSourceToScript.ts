@@ -5,15 +5,17 @@
 const EXPORT_DEFAULT_RE = /^\s*export\s+default\s+/m;
 const EXPORT_DEFAULT_GLOBAL_RE = /^\s*export\s+default\s+/gm;
 
-// `export { <ident> as default };` — esbuild's bundled form. The compiler
-// emits this whenever the source body declares an inner `var x = ...; export
-// { x as default };` (which is what every `esbuild.build` ESM bundle does).
-// Both single-line `export { foo as default };` and multi-line
-// `export {\n  foo as default\n};` are handled.
-const EXPORT_RENAMED_DEFAULT_RE =
-    /^\s*export\s*\{\s*([A-Za-z_$][\w$]*)\s+as\s+default\s*,?\s*\}\s*;?/m;
-const EXPORT_RENAMED_DEFAULT_GLOBAL_RE =
-    /^\s*export\s*\{\s*([A-Za-z_$][\w$]*)\s+as\s+default\s*,?\s*\}\s*;?/gm;
+// `export { <ident> as default, <ident>, ... };` — esbuild's bundled form, on
+// one line or several. esbuild hoists every export of the module into this one
+// clause, so a multi-export file lists its named exports here and a composition
+// lists `__dependencies`. Only a clause made of plain specifiers matches. esbuild
+// escapes non-ASCII names (`größe` is `gr\\u00F6\\u00DFe`).
+const NAME = "(?:[\\w$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})+";
+const SPECIFIER = `${NAME}(?:\\s+as\\s+${NAME})?`;
+const EXPORT_CLAUSE_GLOBAL_RE = new RegExp(
+    `^\\s*export\\s*\\{\\s*(${SPECIFIER}(?:\\s*,\\s*${SPECIFIER})*)\\s*,?\\s*\\}\\s*;?`,
+    "gm",
+);
 
 const EXPORT_MANIFEST_RE = /^\s*export\s+const\s+__manifest\s*=/m;
 
@@ -31,6 +33,26 @@ const EXPORT_DEPENDENCIES_RE = /^\s*export\s+const\s+__dependencies\s*=/m;
 // generic named-export rewrite never sees them in practice.
 const EXPORT_NAMED_CONST_GLOBAL_RE = /^(\s*)export\s+const\s+([A-Za-z_$][\w$]*)\s*=/gm;
 
+type Specifier = Readonly<{ local: string; exported: string }>;
+
+function specifiersOf(list: string): ReadonlyArray<Specifier> {
+    return list.split(",").map((specifier) => {
+        const names = specifier.trim().split(/\s+as\s+/);
+        return { local: names[0], exported: names[names.length - 1] };
+    });
+}
+
+/**
+ * The left-hand side that hands one export to the dispatcher. `name` is an
+ * identifier as the module spells it, so it is a valid string literal between
+ * quotes, escapes included.
+ */
+function exportTarget(name: string): string {
+    if (name === "default") return "globalThis.__chartlang_compiled_default";
+    if (name === "__dependencies") return "globalThis.__chartlang_compiled_dependencies";
+    return `(globalThis.__chartlang_compiled_named = globalThis.__chartlang_compiled_named || {})["${name}"]`;
+}
+
 /**
  * Rewrites a compiled ESM module source so the QuickJS dispatcher can capture
  * the default export and optional `__manifest` const into known globals. The
@@ -41,7 +63,8 @@ const EXPORT_NAMED_CONST_GLOBAL_RE = /^(\s*)export\s+const\s+([A-Za-z_$][\w$]*)\
  * `export default <expr>;` produced by hand-written sources and test
  * fixtures, and the renamed form `export { <ident> as default };` produced
  * by `esbuild`'s `bundle: true` output (and emitted by the chartlang
- * compiler's `bundle.ts`). Bundled output is the production path; the
+ * compiler's `bundle.ts`). The clause may list named exports and
+ * `__dependencies` next to the default. Bundled output is the production path; the
  * literal form keeps unit-test fixtures readable.
  *
  * Throws if the module declares zero or more than one default-export
@@ -58,7 +81,10 @@ const EXPORT_NAMED_CONST_GLOBAL_RE = /^(\s*)export\s+const\s+([A-Za-z_$][\w$]*)\
  */
 export function moduleSourceToScript(source: string): string {
     const literalCount = (source.match(EXPORT_DEFAULT_GLOBAL_RE) ?? []).length;
-    const renamedCount = (source.match(EXPORT_RENAMED_DEFAULT_GLOBAL_RE) ?? []).length;
+    const clauses = [...source.matchAll(EXPORT_CLAUSE_GLOBAL_RE)];
+    const renamedCount = clauses
+        .flatMap((match) => specifiersOf(match[1]))
+        .filter(({ exported }) => exported === "default").length;
     const total = literalCount + renamedCount;
     if (total === 0) {
         throw new Error("compiled module did not declare an export default");
@@ -68,14 +94,16 @@ export function moduleSourceToScript(source: string): string {
     }
 
     let out = source;
-    if (literalCount === 1) {
-        out = out.replace(EXPORT_DEFAULT_RE, "globalThis.__chartlang_compiled_default = ");
-    } else {
-        out = out.replace(
-            EXPORT_RENAMED_DEFAULT_RE,
-            (_match, ident: string) => `globalThis.__chartlang_compiled_default = ${ident};`,
-        );
+    // esbuild's clause is the last one. A line that looks like a clause before
+    // it is text of the script, in a template literal, and stays as it is.
+    const clause = clauses.at(-1);
+    if (clause !== undefined) {
+        const assignments = specifiersOf(clause[1])
+            .map(({ local, exported }) => `${exportTarget(exported)} = ${local};`)
+            .join("\n");
+        out = `${out.slice(0, clause.index)}${assignments}${out.slice(clause.index + clause[0].length)}`;
     }
+    out = out.replace(EXPORT_DEFAULT_RE, "globalThis.__chartlang_compiled_default = ");
     out = out.replace(EXPORT_MANIFEST_RE, "globalThis.__chartlang_compiled_manifest =");
     out = out.replace(EXPORT_DEPENDENCIES_RE, "globalThis.__chartlang_compiled_dependencies =");
     // §22.10 indicator-composition: every remaining `export const X = …;`
@@ -85,9 +113,9 @@ export function moduleSourceToScript(source: string): string {
     // `CompiledScriptBundle`. The expression after `=` survives intact,
     // so any trailing semicolon and the value-side reach the global slot
     // unchanged.
-    out = out.replace(EXPORT_NAMED_CONST_GLOBAL_RE, (_match, leading: string, name: string) => {
-        const key = JSON.stringify(name);
-        return `${leading}(globalThis.__chartlang_compiled_named = globalThis.__chartlang_compiled_named || {})[${key}] =`;
-    });
+    out = out.replace(
+        EXPORT_NAMED_CONST_GLOBAL_RE,
+        (_match, leading: string, name: string) => `${leading}${exportTarget(name)} =`,
+    );
     return out;
 }

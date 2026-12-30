@@ -317,6 +317,12 @@ you will trip most often:
   them inside a loop body silently merges per-iteration state.
   Diagnostic: `stateful-call-inside-loop`. Move the call to module-
   or `compute`-top level.
+- **No aliases for stateful primitives.** Always write `ta.sma(...)`,
+  `plot(...)`, `state.float(...)` in full. `const { sma } = ta`,
+  `const s = ta.sma`, passing bare `ta` to a helper and `ctx.ta.sma(...)` fail
+  with `stateful-primitive-alias`. Destructure `ta`, `plot`, ... from the
+  `compute` argument, never further. A helper that needs `ta` takes
+  `({ ta }: Pick<ComputeContext, "ta">)` and is called with `{ ta }`.
 - **No recursion.** A function that calls itself fails compile with
   `recursion-not-allowed`.
 

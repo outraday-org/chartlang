@@ -20,12 +20,12 @@ import {
     parseSessionWindowMinutes,
 } from "../time-accessors/index.js";
 import {
-    type VolumeProfileBar,
     type VolumeProfileCore,
     commitVolumeProfileSnapshot,
     createVolumeProfileCore,
     emitVolumeProfileHistogram,
-    resolveVolumeProfileSnapshot,
+    emptyVolumeProfileSnapshot,
+    resolveProfileWindow,
     volumeProfileConfigFromOpts,
 } from "./lib/volume-profile/index.js";
 
@@ -164,24 +164,6 @@ function resolveSessionStart(
     return boundary;
 }
 
-function collectBars(ctx: RuntimeContext, sessionStart: number): ReadonlyArray<VolumeProfileBar> {
-    const { ohlcv } = ctx.stream;
-    const bars: VolumeProfileBar[] = [];
-    for (let lookback = ohlcv.close.length - 1; lookback >= 0; lookback -= 1) {
-        const time = ohlcv.time.at(lookback);
-        if (time <= sessionStart) continue;
-        bars.push({
-            close: ohlcv.close.at(lookback),
-            high: ohlcv.high.at(lookback),
-            low: ohlcv.low.at(lookback),
-            open: ohlcv.open.at(lookback),
-            time,
-            volume: ohlcv.volume.at(lookback),
-        });
-    }
-    return bars;
-}
-
 /**
  * Session Volume Profile — bucketizes the current session's volume
  * by price, resetting when `bar.time` crosses the active session
@@ -197,7 +179,8 @@ function collectBars(ctx: RuntimeContext, sessionStart: number): ReadonlyArray<V
  * @warmup   NaN until a session window has positive volume. The bar
  *           stamped exactly at the session start is not counted.
  *           Without a usable `syminfo.session` the profile resets each
- *           UTC day, whatever `syminfo.timezone` says.
+ *           UTC day, whatever `syminfo.timezone` says. Covers the whole
+ *           session, up to the latest 1,500 bars.
  * @since 0.5
  * @stable
  * @example
@@ -217,12 +200,19 @@ export function sessionVolumeProfile(
     }
 
     const sessionStart = resolveSessionStart(ctx, slotId, opts);
-    const bars = ctx.stream.bar.time <= sessionStart ? [] : collectBars(ctx, sessionStart);
-    const snapshot = resolveVolumeProfileSnapshot({
-        bars,
-        bucketColor: opts?.bucketColor,
-        config: volumeProfileConfigFromOpts(opts ?? {}),
-    });
+    const { ohlcv, bar } = ctx.stream;
+    const snapshot =
+        bar.time <= sessionStart
+            ? emptyVolumeProfileSnapshot()
+            : resolveProfileWindow({
+                  core: slot,
+                  ohlcv,
+                  isTick: ctx.isTick,
+                  from: sessionStart,
+                  before: (time) => time <= sessionStart,
+                  bucketColor: opts?.bucketColor,
+                  config: volumeProfileConfigFromOpts(opts ?? {}),
+              });
     commitVolumeProfileSnapshot(slot, ctx.isTick, snapshot);
     emitVolumeProfileHistogram(
         ctx,
