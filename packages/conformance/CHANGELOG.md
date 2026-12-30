@@ -1,5 +1,40 @@
 # @invinite-org/chartlang-conformance
 
+## 1.8.1
+
+### Patch Changes
+
+- 2b0c02a: Indicator composition works in more shapes and **computes correct values where it silently did not**:
+
+  - `ta.*` state is kept per mounted script. Two `withInputs` aliases of one producer shared their state, and so did a named export that another indicator reads: averages advanced twice per bar and both lines were wrong. This also corrects stored modules.
+  - Reading a consumed named export's history (`slow.output("line")[2]`) counts bars; it counted every bar twice.
+  - A producer that only a named export reads, or that another private producer reads, is mounted. It returned `NaN`. Producers run before their readers whatever the order of the reads. Needs a recompile.
+  - `.output(...)` directly on an imported indicator works without a `withInputs` alias. It threw at run time. Needs a recompile.
+  - A module that imports a producer can be the first one a realm evaluates. It threw "runtime >= 0.7 is required". Needs a recompile.
+  - `withInputs({ key: value })` accepts the declared inputs of a producer in the same file. It rejected every key.
+  - After a snapshot restore, named exports continue at the right bar index.
+
+  Files with several exports or with producers load in QuickJS, and so in the alert runner, which delivers the alerts of named exports. `requiredHistoryFor(manifest, ...)` and `runner.requiredHistory()` count `manifest.siblings`.
+
+  A state snapshot of a composed script or multi-export file that holds `ta.*` state from an earlier runtime is refused once with a `SnapshotError` (`state-snapshot-shared-ta-slots`; `warmStart` reports `state-snapshot-malformed`), and the host replays: two aliases may have shared one state in it. New snapshots of such files carry `taSlotScope: "runner"`. Snapshots of single scripts do not change.
+
+- 2b0c02a: **`ta.sessionVolumeProfile`, `ta.anchoredVolumeProfile`, `ta.fixedRangeVolumeProfile` and `ta.visibleRangeVolumeProfile` return different, correct results once a script is recompiled.** They read their window from the bar buffer, which was sized for the script's own lookback, so a script that never looks back profiled a single bar. The compiler now adds the window to `maxLookback`: 100 bars for the visible range, 1,500 for the others (a full day of 1-minute bars). Longer windows cover the latest 1,500 bars.
+
+  What this costs: the bar buffers and series of such a script hold up to 1,500 values (12 KB each), and the alert runner asks for 1,500 bars of warm-up. The runtime adds a new bar to the existing profile instead of recomputing the window, unless the price range changes or the window is longer than the buffer. In QuickJS, a bar that recomputes 1,500 bars takes a few milliseconds and exceeds the host's default `maxStepMs` of 1 ms; set a larger one, as the alert runner does (250 ms).
+
+  `Float64RingBuffer.latest(count)` is new: the newest values as an array, oldest first.
+
+  The compiler also knows `buckets` on the result of `ta.visibleRangeVolumeProfile`; it was documented but rejected.
+
+- Updated dependencies [2b0c02a]
+- Updated dependencies [2b0c02a]
+- Updated dependencies [2b0c02a]
+- Updated dependencies [2b0c02a]
+- Updated dependencies [2b0c02a]
+  - @invinite-org/chartlang-compiler@1.21.0
+  - @invinite-org/chartlang-runtime@1.20.0
+  - @invinite-org/chartlang-core@1.21.0
+
 ## 1.8.0
 
 ### Minor Changes
