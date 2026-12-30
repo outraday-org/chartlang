@@ -28,6 +28,7 @@ MUST round-trip through `JSON.stringify` and `structuredClone` unchanged.
 | `seriesCapacities` | Yes | record of non-negative integers | Extra per-series history capacities inferred by the compiler. The v1 dynamic-index fallback key is `dynamicFallback: 5000`, present **only** for a series index the compiler cannot prove bounded (provably-bounded indices fold into `maxLookback` instead). |
 | `maxLookback` | Yes | non-negative integer | Largest **provably-bounded** numeric series lookback the compiler found — a literal, a bounded-loop induction variable, a `const` numeric literal, or an affine combination of those, not only literal lookbacks. Runtime main-series capacity is at least `maxLookback + 1`. |
 | `compilerVersion` | No | string | Version of the compiler that produced this manifest. A conforming compiler MUST stamp its own package version on every manifest it builds. **Absent means unknown, never a version** — a manifest built at script runtime inside the bundle (`defineAlertCondition`) has no compiler to ask, and a pre-1.11 manifest predates the stamp. Consumers keying an artifact cache or a persistent-store `compilerVersion` on it MUST treat the absent case as a cache bypass. `@since 1.11`. |
+| `warmup` | No | warmup declaration | History the script's `ta.*` calls need before their values are warm, as an expression over its inputs. **Absent means unknown, never zero.** See [Warmup](#warmup). `@since 1.20`. |
 | `maxDrawings` | No | drawing-count object | Per-bucket drawing budget requested by `defineIndicator` or `defineDrawing`. Buckets are `lines`, `labels`, `boxes`, `polylines`, and `other`. |
 | `maxBarsBack` | No | non-negative integer | Author-declared historical lookback override. Alerts and indicators may declare it; drawing scripts do not use it. |
 | `format` | No | `"price"` \| `"volume"` \| `"percent"` \| `"compact"` | Value-formatting hint for axis labels, legends, and cursors. Alert scripts do not use it. |
@@ -45,10 +46,97 @@ MUST round-trip through `JSON.stringify` and `structuredClone` unchanged.
 | `isDrawn` | No | boolean | `true` when the binding is part of the module's exported surface (default or named) and the host should mount + render it. `false` for private `const` deps acting only as data feeds. `@since 0.7`. |
 
 `maxDrawings` is part of the public `ScriptManifest` type and of manifests
-returned by the script constructors. The current compiler sidecar builder does
-not yet carry it through compiled output; a conforming v1 sidecar SHOULD emit
-it when present in source so runtime drawing budgets can be applied before any
-drawing reaches an adapter.
+returned by the script constructors. The compiler sidecar builder carries it
+through compiled output, so runtime drawing budgets apply before any drawing
+reaches an adapter.
+
+### Warmup
+
+`warmup` states how many bars must precede the current one before every `ta.*`
+read in the script is warm:
+
+| Field | Required | Type | Meaning |
+| --- | --- | --- | --- |
+| `offset` | Yes | warmup expression | Bars **before** the current one. |
+| `complete` | Yes | boolean | `true`: `offset` is enough. `false`: the compiler met something it could not bound, so `offset` is only a lower bound. |
+
+A warmup expression is a finite number or one of these objects:
+
+| `op` | Fields | Value |
+| --- | --- | --- |
+| `"input"` | `key` | The effective value of the `int` or `float` input `key`. |
+| `"add"` | `args` | Sum of the argument expressions; `0` when empty. |
+| `"max"` | `args` | Largest argument expression; `0` when empty. |
+| `"mul"` | `by`, `arg` | `arg` times the finite constant `by`, which MUST be `>= 0`. |
+
+There is no subtraction, so `ta.sma(bar.close, inputs.length)` is declared as:
+
+```json
+{
+    "offset": { "op": "add", "args": [{ "op": "input", "key": "length" }, -1] },
+    "complete": true
+}
+```
+
+Hosts turn the declaration into a bar count with `resolveWarmup` from
+`@invinite-org/chartlang-core`:
+
+```ts
+const need = resolveWarmup(manifest, { length: 252 });
+// { bars: 252, complete: true, capped: false }
+```
+
+- `bars` includes the current bar. It is the largest of `offset + 1`,
+  `maxLookback + 1`, and `maxBarsBack`, rounded up and limited to
+  `MAX_WARMUP_BARS`; `capped` says that the limit applied.
+- Input values resolve as in the runtime: an override of the right type is used
+  as given, even outside `min` / `max`, and any other override falls back to
+  `defaultValue`. The runtime also ignores overrides for input kinds missing
+  from `Capabilities.inputs`, so do not pass those.
+- An `input` that is not a declared `int` or `float` with a numeric default
+  contributes `0` and makes the result incomplete.
+- The result is `null` when the manifest has no `warmup`, or a malformed one
+  (unknown `op`, wrong field type, negative `by`, more than 64 levels of
+  nesting). Treat `null` as unknown and keep your own floor. It is not the same
+  as `{ "offset": 0, "complete": true }`, which declares that no history is
+  needed.
+
+The compiler writes `warmup` into every manifest it builds, `offset: 0`
+included. The field is missing only on manifests of compilers before 1.20 and on
+those built at script runtime. How it counts:
+
+- **"Warm" means that every stage has a full window**, which can be later than
+  the first finite value. `ta.ema(bar.close, 200)` emits from bar 0 and declares
+  its nominal length minus one, `199`. `ta.stochRsi` and `ta.connorsRsi` also
+  emit from partial windows. The `@warmup` line on a primitive's page states the
+  first value.
+- **Sources add up.** `ta.sma(ta.rsi(bar.close, 14), 9)` declares `14 + 8`, and
+  `ta.sma(bar.close, 20)[5]` declares `19 + 5`. The script's `offset` is the
+  largest over all its calls, unused ones included.
+- **Lengths** may be constants, `int` / `float` inputs, sums of them, products
+  with a constant, and `Math.max` / `round` / `ceil` / `floor` of those.
+- `ta.supportResistanceZones` counts an input-bound option with the input's
+  `max`. That number does not follow overrides.
+- Running totals (`ta.obv`, `ta.cum`, ...) and `ta.vwap` declare `0`. Their
+  level still depends on where the history, or the session, starts.
+
+`complete` is `false` when the script
+
+- uses a `state.*` slot other than `state.array`, another script's
+  `.output(...)`, or a `request.security` callback;
+- calls a primitive that waits for an event, an anchor or a session (`ta.valuewhen`,
+  `ta.barssince`, `ta.zigZag`, `ta.anchoredVwap`, the pivots, `ta.adr`,
+  `ta.williamsFractal`, the volume profiles);
+- calls a `ta.*` primitive on some bars only, behind a condition that changes
+  with the data, or from a helper function; or
+- uses a length, history index or source the compiler cannot follow (a `let`, a
+  parameter, an external series, a numeric `input.enum`, ...).
+
+`warmup` and `maxLookback` answer different questions. `maxLookback` sizes ring
+buffers from explicit history reads such as `bar.close[20]`; `warmup` sizes the
+history a host loads. A script that calls `ta.sma(bar.close, 200)` and never
+indexes a series has `maxLookback: 0` and still needs 200 bars. Neither value
+may be derived from the other.
 
 ### Script Kinds
 
@@ -247,9 +335,7 @@ The compatibility policy is defined in [apiVersion contract](./versioning.md).
 This page was checked against the current exported manifest and compiler
 builder inventories by extracting the `ScriptManifest` field names and the
 compiler sidecar builder's returned keys, then comparing both sets to the
-schema table above. The only recorded drift is `maxDrawings`: it exists in the
-public `ScriptManifest` type and script-constructor manifests, but is not yet
-emitted by the compiler sidecar builder.
+schema table above. No drift is recorded.
 
 Input descriptor kind membership was checked against the v1 input descriptor
 union: `int`, `float`, `bool`, `string`, `enum`, `color`, `source`, `time`,

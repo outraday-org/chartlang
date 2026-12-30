@@ -158,14 +158,33 @@
   re-exported there). The `tz-dst-unsupported` diagnostic is deduped
   on `ctx.diagnosedTzKeys` via the SINGLE shared reporter
   `buildTzDstReporter(ctx)` (`time-accessors/tzDiagnostic.ts`), so a
-  script using BOTH `time.*` and `session.isOpen` on one DST zone warns
-  once total. The `"HH:MM-HH:MM"` session-window grammar has ONE source
+  script using BOTH `time.*` and `session.isOpen` on one unlisted zone
+  warns once total. The `"HH:MM-HH:MM"` session-window grammar has ONE source
   of truth — `time-accessors/sessionWindow.ts:parseSessionWindowMinutes`
   — consumed by both `session.isOpen` AND `ta/sessionVolumeProfile.ts`
   (never fork the regex). `session.isOpen` membership is half-open
   `[start, end)`, wrap-aware (`end <= start` ⇒ `[start, 1440) ∪ [0, end)`);
   unlike `ta.sessionVolumeProfile` it takes `spec` explicitly and never
   reads `syminfo.session`.
+- **Exchange timezones come from a committed table, never `Intl` or `Date`.**
+  `time-accessors/tzOffset.ts` holds the decoder and the two lookups,
+  `offsetMinutesAt(tz, utcMs)` and `localToUtcMs(tz, localMs)`;
+  `time-accessors/tzTable.generated.ts` holds constants only and is written by
+  `pnpm tz:generate` (pinned tzdata, see `scripts/CLAUDE.md`). Both are exported
+  from the internal `time-accessors/index.ts` barrel, not from the package
+  entry. The table covers 1970-2050; outside it the first or last offset
+  applies, so there are no DST changes after 2050. `localToUtcMs` moves a
+  skipped local time forward and takes the first pass of a repeated one.
+  Unlisted names keep `resolveOffsetMinutes`' answer (UTC + `dstUnsupported`).
+  `docs/language/time-and-sessions.md` lists the zones for authors; update it when
+  the list changes.
+  `time.*` and `session.isOpen` resolve every zone through these lookups, at the
+  instant they are asked about; `ta.sessionVolumeProfile` derives its session
+  start from them (see `src/ta/CLAUDE.md`).
+- **When an unlisted zone is reported differs by accessor, and tests pin it.**
+  `time.*` reports before looking at `t` or the `timestamp` fields, so invalid
+  input still warns; `session.isOpen` reports only for a finite `t` and a valid
+  window.
 - **`session.isOpen`'s exchange-calendar day key comes from `splitEpoch`,
   NEVER from `core/time`'s `nyDayKey`.** `CreateScriptRunnerArgs.sessionCalendar`
   takes ROWS (both hosts carry them on the existing `load` frame — a `lookup()`

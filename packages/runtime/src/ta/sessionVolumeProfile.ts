@@ -12,7 +12,13 @@ import type {
 import { pushDiagnostic } from "../emit/index.js";
 import { ACTIVE_RUNTIME_CONTEXT, type RuntimeContext } from "../runtimeContext.js";
 import { makeSeriesView, makeShiftedSeriesView } from "../seriesView.js";
-import { parseSessionWindowMinutes } from "../time-accessors/sessionWindow.js";
+import {
+    buildTzDstReporter,
+    floorDiv,
+    localToUtcMs,
+    offsetMinutesAt,
+    parseSessionWindowMinutes,
+} from "../time-accessors/index.js";
 import {
     type VolumeProfileBar,
     type VolumeProfileCore,
@@ -24,6 +30,7 @@ import {
 } from "./lib/volume-profile/index.js";
 
 const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
 
 type SessionVolumeProfileSlot = VolumeProfileCore & {
     readonly result: SessionVolumeProfileResult;
@@ -83,12 +90,40 @@ function utcDayStart(time: number): number {
     return Math.floor(time / DAY_MS) * DAY_MS;
 }
 
-function sessionBoundaryFromDescriptor(time: number, session: string): number | null {
+/**
+ * The latest session start at or before `time`, as a UTC instant: the start of
+ * `session` on the local calendar day of `time` in `tz`, or on an earlier day.
+ * Each day converts to UTC on its own, because the day of a clock change is 23
+ * or 25 hours long. An empty or unlisted `tz` counts as UTC. `null` when
+ * `session` does not parse.
+ *
+ * @formula  max{ start(day) : start(day) <= time } over local days
+ * @warmup   none
+ * @since 1.19
+ * @stable
+ * @internal
+ * @example
+ *     // 09:00 on Monday 2026-03-09 in New York belongs to Sunday's session.
+ *     // sessionBoundaryFromDescriptor(1_773_061_200_000, "0930-1600", "America/New_York");
+ *     // → 1_772_976_600_000 (2026-03-08 13:30 UTC)
+ */
+export function sessionBoundaryFromDescriptor(
+    time: number,
+    session: string,
+    tz: string,
+): number | null {
     const parsed = parseSessionWindowMinutes(session);
     if (parsed === null) return null;
-    const dayStart = utcDayStart(time);
-    const boundary = dayStart + parsed.startMinutes * 60_000;
-    return time >= boundary ? boundary : boundary - DAY_MS;
+    const startOn = (localDay: number): number =>
+        localToUtcMs(tz, localDay * DAY_MS + parsed.startMinutes * MINUTE_MS).utcMs;
+    let localDay = floorDiv(time + offsetMinutesAt(tz, time).offsetMin * MINUTE_MS, DAY_MS);
+    let boundary = startOn(localDay);
+    // At most twice: a start skipped by a change at 23:00 moves past midnight.
+    while (boundary > time) {
+        localDay -= 1;
+        boundary = startOn(localDay);
+    }
+    return boundary;
 }
 
 function diagnoseMissingSession(ctx: RuntimeContext, slotId: string): void {
@@ -117,10 +152,14 @@ function resolveSessionStart(
         diagnoseMissingSession(ctx, slotId);
         return utcDayStart(ctx.stream.bar.time);
     }
-    const boundary = sessionBoundaryFromDescriptor(ctx.stream.bar.time, session);
+    const { timezone } = ctx.views.syminfo;
+    const boundary = sessionBoundaryFromDescriptor(ctx.stream.bar.time, session, timezone);
     if (boundary === null) {
         diagnoseMissingSession(ctx, slotId);
         return utcDayStart(ctx.stream.bar.time);
+    }
+    if (offsetMinutesAt(timezone, ctx.stream.bar.time).dstUnsupported) {
+        buildTzDstReporter(ctx)(timezone);
     }
     return boundary;
 }
@@ -152,10 +191,13 @@ function collectBars(ctx: RuntimeContext, sessionStart: number): ReadonlyArray<V
  *           window, bucket volume by price, then derive POC / value-
  *           area high / value-area low via the shared volume-profile
  *           pipeline.
- * @anchors  `syminfo.session` descriptor, or `opts.sessionStart`
- *           override when provided.
- * @warmup   NaN until a session window has positive volume; missing
- *           `syminfo.session` falls back to UTC-day boundaries.
+ * @anchors  Start of the `syminfo.session` window in `syminfo.timezone`
+ *           (UTC when that is empty or not a listed zone), daylight
+ *           saving included, or `opts.sessionStart` when provided.
+ * @warmup   NaN until a session window has positive volume. The bar
+ *           stamped exactly at the session start is not counted.
+ *           Without a usable `syminfo.session` the profile resets each
+ *           UTC day, whatever `syminfo.timezone` says.
  * @since 0.5
  * @stable
  * @example

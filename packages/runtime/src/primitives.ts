@@ -37,8 +37,9 @@ export {
     plotbar,
     plotcandle,
 } from "./emit/index.js";
-// `time` and `session` are the real UTC/fixed-offset calendar namespaces, built
-// per-mount by `buildComputeContext.ts` via `buildTimeNamespace(ctx, state.now)` /
+// `time` and `session` are the real calendar namespaces (fixed offsets +
+// bundled exchange zones), built per-mount by `buildComputeContext.ts` via
+// `buildTimeNamespace(ctx, state.now)` /
 // `buildSessionNamespace(ctx)` — neither can be a module-level constant like
 // `ta` because both close over the mount's `ctx` (default tz from
 // `syminfo.timezone` + the shared `tz-dst-unsupported` dedup), and `time.now`

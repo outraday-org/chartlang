@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { Bar } from "@invinite-org/chartlang-core";
 import { describe, expect, it } from "vitest";
 
+import { makeSymInfoView } from "../views/index.js";
 import { harness } from "./__fixtures__/runPrimitive.js";
 import { mulberry32 } from "./__fixtures__/syntheticBars.js";
 import { sessionVolumeProfile } from "./sessionVolumeProfile.js";
@@ -91,6 +92,26 @@ describe("ta.sessionVolumeProfile goldens", () => {
         const sessionStart = 1_700_000_000_000 + 17 * 60 * 60_000;
         expect(actualFor(syntheticBars(192, 903, sessionStart, 15 * 60_000), sessionStart)).toEqual(
             readExpected("fx-2d-15m"),
+        );
+    });
+
+    // Pinned on the code before `syminfo.timezone` was read: a host that sends
+    // only a session must keep getting UTC boundaries, bar for bar.
+    it("matches the UTC boundaries of a session without a timezone", () => {
+        const input = syntheticBars(288, 904, 1_700_000_000_000, 15 * 60_000);
+        const out = harness(input, input.length + 1, (_bar, ctx) => {
+            ctx.capabilities.symInfoFields.add("session");
+            ctx.views.syminfo = makeSymInfoView({ session: "0930-1600" }, new Set(["session"]));
+            const result = sessionVolumeProfile("slot", { rowSize: 24 });
+            return [
+                result.poc.current,
+                result.valHigh.current,
+                result.valLow.current,
+                hashBuckets(result.buckets),
+            ];
+        });
+        expect(createHash("sha256").update(JSON.stringify(out)).digest("hex")).toBe(
+            "9e2becfe40bbade82d584008abab3d8e9279593ce14a843f9ca92850cdcbdd32",
         );
     });
 });

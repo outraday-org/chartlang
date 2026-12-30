@@ -8,6 +8,7 @@ import { createProgramForSource } from "../program.js";
 import {
     boundedLoopVarId,
     COMPARISON_OPS,
+    inputLoopBoundsFromDescriptors,
     parseBoundedForLoop,
     unwrapParens,
 } from "./loopBounds.js";
@@ -227,5 +228,21 @@ describe("unwrapParens", () => {
         const inner = unwrapParens(paren);
         expect(ts.isNumericLiteral(inner)).toBe(true);
         expect(inner.getText()).toBe("7");
+    });
+});
+
+describe("inputLoopBoundsFromDescriptors", () => {
+    it("reads the max of int inputs only", () => {
+        const bounds = inputLoopBoundsFromDescriptors({
+            bounded: { kind: "int", max: 20 },
+            open: { kind: "int" },
+            broken: { kind: "int", max: Number.POSITIVE_INFINITY },
+            ratio: { kind: "float", max: 3 },
+        });
+        expect([...bounds]).toEqual([
+            ["bounded", 20],
+            ["open", null],
+            ["broken", null],
+        ]);
     });
 });

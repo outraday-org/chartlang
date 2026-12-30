@@ -19,6 +19,11 @@
     "userPickableInterval": false,
     "seriesCapacities": {},
     "maxLookback": 0,
+    "compilerVersion": "1.19.1",
+    "warmup": {
+        "offset": 0,
+        "complete": true
+    },
     "overlay": true,
     "outputs": [
         {

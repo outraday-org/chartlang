@@ -113,6 +113,23 @@
   bypass, so a defaulted `"unknown"` string on the producing side would poison
   them. The compiler's `program.ts` shim mirrors the field in lockstep.
 
+- **`maxLookback` sizes ring buffers, `ScriptManifest.warmup?` sizes history;
+  never derive one from the other.** `maxLookback` counts explicit history
+  reads; `warmup` is a JSON-safe expression over the inputs for what `ta.*`
+  calls need before the current bar. Like `compilerVersion`, it is optional and
+  **absent means unknown, never zero** (`{ offset: 0, complete: true }` is the
+  zero). `resolveWarmup` (`src/warmup.ts`) is the ONE evaluator; do not
+  hand-roll another. It must stay in step with the `int` / `float` arms of
+  `runtime/src/inputs/resolveInputs.ts` (no clamping to `min`/`max`, no
+  rounding, wrong type falls back to `defaultValue`), otherwise a host sizes
+  history for a value the script does not run with. It reads manifests from
+  storage, so a malformed `warmup` answers `null` and nothing throws. `mul.by`
+  is `>= 0` to keep the result monotonic in every input. The compiler's
+  `program.ts` shim mirrors `WarmupExpr`, `WarmupDeclaration` and the field in
+  lockstep; the resolver is host-side and not in the shim. Compiled scripts and
+  the QuickJS dispatcher bundle core, so `warmup.ts` must stay fully
+  tree-shakable: no top-level calls, not even `Object.freeze`.
+
 - **`stateStoreKeyId` is the ONE canonical serialisation of a
   `StateStoreKey`** (`src/state/snapshot.ts`) — fixed field order, joined
   `requestedIntervals`, so structurally equal keys written in any literal

@@ -103,7 +103,7 @@ function fold(
  * snapshot of the prior-close `(cumNetVol, prevClose)` tuple.
  *
  * @formula  netVolume[t] = netVolume[t − 1] + sign(close[t] − close[t − 1]) · volume[t]
- * @warmup   1 (needs a prior close to compute the delta; bar 0 emits 0)
+ * @warmup   0 (bar 0 has no prior close and emits 0)
  * @since 0.2
  * @stable
  *

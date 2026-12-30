@@ -94,7 +94,7 @@ function compute(
  *
  * @formula  long  = highest(bar.high, length) − multiplier · atr(length) ;
  *           short = lowest(bar.low,   length) + multiplier · atr(length)
- * @warmup   length
+ * @warmup   length − 1
  * @anchors  length, multiplier
  * @since 0.2
  * @stable

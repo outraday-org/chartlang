@@ -108,6 +108,67 @@ export default defineIndicator({
         });
     });
 
+    it("type-checks core's ta.* option names through the ambient shim", async () => {
+        // Each of these options was missing from the shim, so a script using the
+        // documented name failed with TS2353.
+        const { manifest } = await compile(
+            `
+import { defineIndicator } from "@invinite-org/chartlang-core";
+export default defineIndicator({
+    name: "options", apiVersion: 1,
+    compute({ bar, ta }) {
+        ta.adx(7, { smoothing: 5 });
+        ta.pmo(bar.close, { firstSmoothing: 6, secondSmoothing: 4, signalLength: 3, lineStyle: "dashed" });
+        ta.smi({ kLength: 6, firstSmoothing: 4, secondSmoothing: 7, dLength: 2, lineStyle: "dashed" });
+        ta.tsi(bar.close, { firstSmoothing: 6, secondSmoothing: 4, signalLength: 3, lineStyle: "dashed" });
+        ta.vortex(7, { outputs: { plus: { lineStyle: "dashed" }, minus: {} } });
+    },
+});
+`,
+            { apiVersion: 1, sourcePath: "options.chart.ts" },
+        );
+        expect(manifest.warmup).toEqual({ offset: 15, complete: true });
+    });
+
+    it.each([
+        "ta.pmo(bar.close, { length: 5 });",
+        "ta.smi({ smoothLength: 5 });",
+        "ta.tsi(bar.close, { shortLength: 5 });",
+        "ta.tsi(bar.close, { longLength: 5 });",
+    ])("rejects the option core does not have in %s", async (call) => {
+        await expect(
+            compile(
+                `
+import { defineIndicator } from "@invinite-org/chartlang-core";
+export default defineIndicator({ name: "o", apiVersion: 1, compute({ bar, ta }) { ${call} void bar; } });
+`,
+                { apiVersion: 1, sourcePath: "options.chart.ts" },
+            ),
+        ).rejects.toThrow("TS2353");
+    });
+
+    it("embeds the warmup declaration in both manifests of the module, byte-stably", async () => {
+        const source = `
+import { defineIndicator, input } from "@invinite-org/chartlang-core";
+export default defineIndicator({
+    name: "warm", apiVersion: 1, inputs: { slow: input.int(50), fast: input.int(9) },
+    compute({ bar, ta, plot, inputs }) {
+        plot(ta.sma(bar.close, inputs.slow));
+        plot(ta.hma(ta.rsi(bar.close, 14), inputs.fast));
+    },
+});
+`;
+        const opts = { apiVersion: 1, sourcePath: "warm.chart.ts" } as const;
+        const first = await compile(source, opts);
+        const second = await compile(source, opts);
+        expect(first.moduleSource).toBe(second.moduleSource);
+        const json = JSON.stringify({ warmup: first.manifest.warmup }).slice(1, -1);
+        expect(json).toBe(
+            '"warmup":{"offset":{"op":"max","args":[{"op":"add","args":[{"op":"input","key":"slow"},-1]},{"op":"add","args":[{"op":"mul","by":2,"arg":{"op":"input","key":"fast"}},14]}]},"complete":true}',
+        );
+        expect(first.moduleSource.split(json)).toHaveLength(3);
+    });
+
     it("type-checks the request.security expression overload through the ambient shim", async () => {
         // Regression for the ambient-shim overload-collapse bug: the shim's
         // `RequestNamespace` was a `Readonly<{ security(opts): SecurityBar;

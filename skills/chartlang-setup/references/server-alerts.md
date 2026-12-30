@@ -136,7 +136,14 @@ keys snapshots on every spec identity field, applies the `once` /
 a budget abort, and runs in `node:worker_threads`. For script chains it feeds
 `input.externalSeries` inputs (`externalSeries: { names }`, one value per bar
 by manifest entry key) and `createSeriesRunner({ ..., plotSlots })` returns a
-producer's plot values per bar. See
+producer's plot values per bar.
+
+Load `runner.requiredHistory()` bars for `warmUp`, or
+`requiredHistoryFor(manifest, floor, inputs)` when the bars are loaded before the
+runner exists; the same floor and inputs give the same number. It covers the
+history the script declares in `manifest.warmup` for those inputs (up to 5,000
+bars) and never drops below the floor (`minWarmUpBars`, default 1,000).
+Recompiling a script changes its snapshot key, so it warms up once more. See
 [`docs/hosts/alert-runner.md`](https://github.com/outraday-org/chartlang/blob/main/docs/hosts/alert-runner.md).
 
 ## Holidays and half days

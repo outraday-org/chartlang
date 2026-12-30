@@ -1,6 +1,6 @@
 # Alert runner uses declared warmup
 
-> **Status: TODO**
+> **Status: DONE**
 
 ## Goal
 
@@ -116,7 +116,7 @@ history sizing.
 
 ## Acceptance Criteria
 
-- [ ] Scripts needing more than 1,000 bars receive them.
-- [ ] Caller and runner compute the same number.
-- [ ] `capabilitiesHash` is unchanged, stored modules restore their snapshots,
+- [x] Scripts needing more than 1,000 bars receive them.
+- [x] Caller and runner compute the same number.
+- [x] `capabilitiesHash` is unchanged, stored modules restore their snapshots,
       and the re-warm of recompiled scripts is documented.

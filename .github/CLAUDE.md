@@ -22,6 +22,10 @@ GitHub-specific configuration: CI workflow and pull-request template.
   `docs/primitives/**` page has no example credit. It is **fully enforcing**
   (`target ⊆ covered`, no allowlist — the catalogue covers every primitive)
   (repo tooling);
+  (4c) the timezone task set adds a `pnpm tz:gate` step after
+  `pnpm skills:gate`: it proves on every Node leg that the runtime's timezone
+  table is untampered (`compiler:version:gate`, its local neighbour, is not a
+  CI step) (repo tooling);
   (5) the landing-site task set adds
   `pnpm --filter chartlang-site typecheck` + `… build` steps (after the
   conformance block, before `pnpm bench:ci`) so a broken marketing site

@@ -5,10 +5,22 @@ import type { Bar } from "@invinite-org/chartlang-core";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
+import { offsetMinutesAt } from "../time-accessors/index.js";
+import { TZ_ALIASES, TZ_TABLES } from "../time-accessors/tzTable.generated.js";
 import { harness } from "./__fixtures__/runPrimitive.js";
-import { sessionVolumeProfile } from "./sessionVolumeProfile.js";
+import { sessionBoundaryFromDescriptor, sessionVolumeProfile } from "./sessionVolumeProfile.js";
 
 const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+const arbTime = fc.integer({ min: 2 * DAY_MS, max: Date.UTC(2060, 0, 1) });
+const arbStartMinutes = fc.integer({ min: 0, max: 1439 });
+
+function sessionFrom(startMinutes: number): string {
+    const hours = String(Math.floor(startMinutes / 60)).padStart(2, "0");
+    return `${hours}${String(startMinutes % 60).padStart(2, "0")}-1600`;
+}
 
 const arbProfileBar: fc.Arbitrary<Bar> = fc
     .tuple(
@@ -111,5 +123,49 @@ describe("ta.sessionVolumeProfile — property invariants", () => {
         for (let i = 1; i < out.length; i += 1) {
             expect(out[i]).toBeGreaterThanOrEqual(out[i - 1]);
         }
+    });
+});
+
+describe("sessionBoundaryFromDescriptor", () => {
+    it("is at the local start, not after the bar and less than 25 hours before it", () => {
+        fc.assert(
+            fc.property(
+                fc.constantFrom(...Object.keys(TZ_TABLES), ...Object.keys(TZ_ALIASES)),
+                arbTime,
+                arbStartMinutes,
+                (tz, time, startMinutes) => {
+                    const boundary =
+                        sessionBoundaryFromDescriptor(time, sessionFrom(startMinutes), tz) ??
+                        Number.NaN;
+                    expect(boundary).toBeLessThanOrEqual(time);
+                    expect(time - boundary).toBeLessThan(25 * HOUR_MS);
+                    const local = boundary + offsetMinutesAt(tz, boundary).offsetMin * MINUTE_MS;
+                    // A start the clocks skip moves forward by at most an hour.
+                    const late = (((local - startMinutes * MINUTE_MS) % DAY_MS) + DAY_MS) % DAY_MS;
+                    expect(late).toBeLessThanOrEqual(HOUR_MS);
+                },
+            ),
+            { numRuns: 5_000 },
+        );
+    });
+
+    it("goes back a second day when yesterday's start was skipped past midnight", () => {
+        // Madrid went from 23:00 to 00:00 on 1974-04-13, so that day's 23:30
+        // start moves to 00:30 on the 14th, after this bar at 00:15.
+        const time = Date.UTC(1974, 3, 13, 22, 15);
+        expect(sessionBoundaryFromDescriptor(time, "2330-1600", "Europe/Madrid")).toBe(
+            Date.UTC(1974, 3, 12, 22, 30),
+        );
+    });
+
+    it("equals the UTC-day formula without a timezone", () => {
+        fc.assert(
+            fc.property(arbTime, arbStartMinutes, (time, startMinutes) => {
+                const today = Math.floor(time / DAY_MS) * DAY_MS + startMinutes * MINUTE_MS;
+                expect(sessionBoundaryFromDescriptor(time, sessionFrom(startMinutes), "")).toBe(
+                    time >= today ? today : today - DAY_MS,
+                );
+            }),
+        );
     });
 });

@@ -119,6 +119,11 @@ runtime falls back to `bar.time + interval` — and a value that is not
 finite or not strictly after `bar.time` is ignored the same way. A `tick`
 may revise the in-progress bar's `closeTime`.
 
+A `Bar` may also carry an optional `vwap`, the feed's own volume-weighted
+average price of that bar. `ta.vwap()` and `ta.anchoredVwap(anchor)` without a
+`source` use it instead of `hlc3`; a missing, `null`, non-finite or
+non-positive value falls back to `hlc3` for that bar.
+
 Multi-timeframe events carry the requested `streamKey`:
 
 ```ts

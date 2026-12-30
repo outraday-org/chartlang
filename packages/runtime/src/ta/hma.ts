@@ -43,7 +43,7 @@ function getCtx(): RuntimeContext {
  *           full   = WMA(source, length) ;
  *           diff   = 2 · half − full ;
  *           out    = WMA(diff, sqrtLen)
- * @warmup   length + ceil(sqrt(length)) − 2
+ * @warmup   length + round(sqrt(length)) − 2
  * @since 0.2
  * @stable
  *

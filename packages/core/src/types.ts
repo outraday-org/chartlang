@@ -113,7 +113,7 @@ export type Bar = {
      * When finite and strictly positive (`> 0`), `ta.vwap()` and
      * `ta.anchoredVwap()` with omitted `source` accumulate this value instead
      * of falling back to `hlc3`. Absent, `null`, non-finite, or `<= 0` values
-     * are treated as missing and fall back to `hlc3`.
+     * are treated as missing and fall back to `hlc3`. @since 1.20
      */
     readonly vwap?: Price | null | undefined;
     /** Visible-range fallback used by viewport-aware primitives. @since 0.5 */
@@ -632,6 +632,49 @@ export type PlotOverride = {
 };
 
 /**
+ * Bars BEFORE the current one, as an expression over the script's inputs. A
+ * plain number is a constant; `input` reads the effective value of an
+ * `input.int` / `input.float`. There is no subtraction: `length - 1` is an
+ * `add` with the constant `-1`. `mul.by` is finite and `>= 0`, so an expression
+ * never shrinks when an input grows. Evaluate it with `resolveWarmup`.
+ *
+ * JSON-safe by construction, because manifests cross the worker and QuickJS
+ * boundaries and are stored by consumers.
+ *
+ * @since 1.20
+ * @stable
+ * @example
+ *     // ta.sma(bar.close, inputs.length)
+ *     const e: WarmupExpr = { op: "add", args: [{ op: "input", key: "length" }, -1] };
+ *     void e;
+ */
+export type WarmupExpr =
+    | number
+    | Readonly<{ op: "input"; key: string }>
+    | Readonly<{ op: "add" | "max"; args: ReadonlyArray<WarmupExpr> }>
+    | Readonly<{ op: "mul"; by: number; arg: WarmupExpr }>;
+
+/**
+ * The history a script's `ta.*` calls need, declared in
+ * `ScriptManifest.warmup`.
+ *
+ * @since 1.20
+ * @stable
+ * @example
+ *     const d: WarmupDeclaration = { offset: 19, complete: true };
+ *     void d;
+ */
+export type WarmupDeclaration = Readonly<{
+    /** Bars before the current one until every `ta.*` read is warm. */
+    offset: WarmupExpr;
+    /**
+     * `false`: the compiler met something it could not bound; treat `offset`
+     * as a lower bound.
+     */
+    complete: boolean;
+}>;
+
+/**
  * The metadata sidecar the compiler emits next to a compiled script. The
  * runtime reads this to size ring buffers, gate against adapter capabilities,
  * and pick secondary candle streams.
@@ -681,6 +724,26 @@ export type ScriptManifest = {
      *     void v;
      */
     readonly compilerVersion?: string;
+    /**
+     * History the script's `ta.*` calls need before their values are warm, as
+     * an expression over its inputs. Turn it into a bar count with
+     * `resolveWarmup(manifest, inputs)`.
+     *
+     * **Absent means unknown, never zero.** A manifest from an older compiler,
+     * or one built at script runtime inside the bundle
+     * (`defineAlertCondition`), declares nothing; keep your own floor for it. A
+     * script that needs no history says `{ offset: 0, complete: true }`.
+     *
+     * Separate from {@link ScriptManifest.maxLookback}, which sizes ring
+     * buffers from explicit history reads.
+     *
+     * @since 1.20
+     * @stable
+     * @example
+     *     const v: ScriptManifest["warmup"] = { offset: 19, complete: true };
+     *     void v;
+     */
+    readonly warmup?: WarmupDeclaration;
     /**
      * `overlay: false` on `defineIndicator(...)` is persisted here as the
      * script-level default pane signal. Absent / `true` means the script

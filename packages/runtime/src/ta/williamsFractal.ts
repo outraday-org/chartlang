@@ -156,7 +156,7 @@ function scanDownFractal(lowWindow: Float64RingBuffer, headLow: number, length: 
  *           down     = bar.low(centre)  when strict argmin over [c−L, c+L] excluding c, NaN otherwise ;
  *           lastUp   = forward-filled latest confirmed up-fractal price ;
  *           lastDown = forward-filled latest confirmed down-fractal price
- * @warmup   2 · length
+ * @warmup   at least 2 · length; NaN until a fractal occurs
  * @anchors  length
  * @since 0.2
  * @stable

@@ -321,7 +321,7 @@ debugging.
 | `malformed-log-meta` | `runtime.log.*` metadata is not JSON-compatible. |
 | `runtime-error-thrown` | Script code calls the runtime error primitive or throws through runtime execution. |
 | `session-info-missing` | Session metadata needed by a runtime feature is missing. |
-| `tz-dst-unsupported` | A time or session call names a DST timezone; v1 resolves UTC and fixed offsets only and falls back to UTC. |
+| `tz-dst-unsupported` | A time or session call, or `ta.sessionVolumeProfile` through `syminfo.timezone`, names a timezone that is neither a fixed offset nor in the runtime's bundled table; it uses UTC. Fires once per name per mount. |
 | `fixed-range-inverted` | A fixed visible range or anchored range has invalid ordering. |
 | `support-resistance-bar-skipped` | `ta.supportResistanceZones` refused a close (invalid, forming, out-of-order or history limit); zones and selector histories keep the previous close. Fires once per slot and outcome kind per mount. |
 | `support-resistance-reset` | `ta.supportResistanceZones` received changed values at an already committed time (correction or reset required); the slot restarts from that close. Fires once per slot and outcome kind per mount. |

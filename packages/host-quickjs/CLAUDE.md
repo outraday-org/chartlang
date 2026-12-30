@@ -133,7 +133,9 @@ server-side and untrusted-script execution. It mirrors `host-worker`'s public
   aborts, the host poisons, and the next `drain()` throws — a red build that
   says nothing about the ratio the test asserts. `perBarCompute.bench{,.test}.ts`
   and `roundTrip.bench{,.test}.ts` therefore pass
-  `limits: { maxStepMs: BENCH_STEP_BUDGET_MS }`; `sandbox.test.ts` is where the
+  `limits: { maxStepMs: BENCH_STEP_BUDGET_MS }`, and the `FIXTURES` parity runs
+  in `integration.test.ts` arm `PARITY_STEP_BUDGET_MS`, because one budget covers
+  a whole history push; `sandbox.test.ts` is where the
   1 ms default is exercised, against a deliberate infinite loop.
 - **Emission validation happens on `drain()`.** Keep this aligned with
   host-worker's trust boundary: plots, alerts, alert-conditions, logs and

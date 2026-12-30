@@ -241,10 +241,13 @@ for `apiVersion: 1`. See
 ## Warmup
 
 The number of bars a `ta.*` primitive must consume before its output is
-defined. `ta.ema(_, n)` warms over `n - 1` bars, then emits a real
-value at bar `n - 1`. During warmup, numeric outputs are `NaN` and
-plots render as gaps. Each primitive page surfaces its warmup window
-via the `@warmup` JSDoc tag.
+defined. Windowed primitives are `NaN` until then, and plots render as
+gaps: `ta.sma(_, n)` has its first value at bar `n - 1`. Recursive
+averages such as `ta.ema(_, n)` emit from the first bar, but the number
+is no `n`-bar average yet; they count as warm after `n - 1` bars, their
+nominal length. Each primitive page states the bar of the first value in
+its `@warmup` line. The compiler adds up what a script needs in
+[`manifest.warmup`](../spec/manifest.md#warmup).
 
 ## Wire schema
 

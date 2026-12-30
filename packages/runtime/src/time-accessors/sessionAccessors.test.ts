@@ -81,20 +81,77 @@ describe("createSessionNamespace — tz resolution", () => {
         expect(emptyDefault.isOpen(at(8, 0), "0930-1600")).toBe(false); // empty → UTC
     });
 
-    it("a DST zone falls back to UTC and flags onDstUnsupported", () => {
+    it("an unlisted zone falls back to UTC and flags onDstUnsupported", () => {
         const onDst = vi.fn();
         const session = createSessionNamespace(() => "UTC", onDst);
-        // America/New_York can't resolve → UTC fallback; 10:00Z is in window.
-        expect(session.isOpen(at(10, 0), "0930-1600", "America/New_York")).toBe(true);
-        expect(onDst).toHaveBeenCalledWith("America/New_York");
+        // Antarctica/Troll can't resolve → UTC fallback; 10:00Z is in window.
+        expect(session.isOpen(at(10, 0), "0930-1600", "Antarctica/Troll")).toBe(true);
+        expect(onDst).toHaveBeenCalledWith("Antarctica/Troll");
     });
 
-    it("does not flag a DST zone when t is non-finite or the spec is malformed", () => {
+    it("does not flag an unlisted zone when t is non-finite or the spec is malformed", () => {
         const onDst = vi.fn();
         const session = createSessionNamespace(() => "UTC", onDst);
-        expect(session.isOpen(Number.NaN, "0930-1600", "America/New_York")).toBe(false);
-        expect(session.isOpen(at(10, 0), "garbage", "America/New_York")).toBe(false);
+        expect(session.isOpen(Number.NaN, "0930-1600", "Antarctica/Troll")).toBe(false);
+        expect(session.isOpen(at(10, 0), "garbage", "Antarctica/Troll")).toBe(false);
         expect(onDst).not.toHaveBeenCalled();
+    });
+});
+
+describe("createSessionNamespace — New York time", () => {
+    const NY = "America/New_York";
+    const CASH = "0930-1600";
+    const onDst = vi.fn();
+    const session = createSessionNamespace(() => "UTC", onDst);
+
+    // Written as UTC so the test does not reuse the conversion under test.
+    it.each([
+        ["January (EST)", Date.UTC(2026, 0, 15), 5],
+        ["July (EDT)", Date.UTC(2026, 6, 15), 4],
+        ["the spring transition day", Date.UTC(2026, 2, 8), 4],
+        ["the autumn transition day", Date.UTC(2026, 10, 1), 5],
+    ])("opens at 09:30 and closes at 16:00 on %s", (_label, dayStart, hoursBehind) => {
+        const local = (hh: number, mm: number) =>
+            dayStart + ((hh + hoursBehind) * 60 + mm) * 60_000;
+        expect(session.isOpen(local(9, 29), CASH, NY)).toBe(false);
+        expect(session.isOpen(local(9, 30), CASH, NY)).toBe(true);
+        expect(session.isOpen(local(15, 59), CASH, NY)).toBe(true);
+        expect(session.isOpen(local(16, 0), CASH, NY)).toBe(false);
+        expect(onDst).not.toHaveBeenCalled();
+    });
+
+    it("follows an overnight window across both transitions", () => {
+        const futures = "1800-1700";
+        // Sat 2026-03-07 is EST: 17:00-18:00 is 22:00-23:00Z.
+        expect(session.isOpen(Date.UTC(2026, 2, 7, 21, 59), futures, NY)).toBe(true);
+        expect(session.isOpen(Date.UTC(2026, 2, 7, 22, 0), futures, NY)).toBe(false);
+        expect(session.isOpen(Date.UTC(2026, 2, 7, 23, 0), futures, NY)).toBe(true);
+        // Open on both sides of the 07:00Z change; Sunday's pause is an hour earlier.
+        expect(session.isOpen(Date.UTC(2026, 2, 8, 6, 59), futures, NY)).toBe(true);
+        expect(session.isOpen(Date.UTC(2026, 2, 8, 7, 0), futures, NY)).toBe(true);
+        expect(session.isOpen(Date.UTC(2026, 2, 8, 21, 0), futures, NY)).toBe(false);
+        expect(session.isOpen(Date.UTC(2026, 2, 8, 22, 0), futures, NY)).toBe(true);
+        // Sat 2026-10-31 (EDT) pauses at 21:00Z, Sun 2026-11-01 (EST) at 22:00Z.
+        expect(session.isOpen(Date.UTC(2026, 9, 31, 21, 0), futures, NY)).toBe(false);
+        expect(session.isOpen(Date.UTC(2026, 10, 1, 21, 0), futures, NY)).toBe(true);
+        expect(session.isOpen(Date.UTC(2026, 10, 1, 22, 0), futures, NY)).toBe(false);
+    });
+
+    it("applies half days and holidays in exchange time", () => {
+        const withCalendar = createSessionNamespace(
+            () => NY,
+            onDst,
+            createSessionCalendar([
+                { dayKey: "2026-11-27", kind: "halfDay", closeMinutes: 780 },
+                { dayKey: "2026-12-25", kind: "closed" },
+            ]),
+        );
+        expect(withCalendar.isOpen(Date.UTC(2026, 10, 27, 17, 59), CASH)).toBe(true); // 12:59
+        expect(withCalendar.isOpen(Date.UTC(2026, 10, 27, 18, 0), CASH)).toBe(false); // 13:00
+        expect(withCalendar.isOpen(Date.UTC(2026, 11, 25, 15, 0), CASH)).toBe(false);
+        // 2026-12-26T01:00Z is still the evening of the 25th in New York.
+        expect(withCalendar.isOpen(Date.UTC(2026, 11, 26, 1, 0), "1800-2300")).toBe(false);
+        expect(withCalendar.isOpen(Date.UTC(2026, 11, 24, 15, 0), CASH)).toBe(true);
     });
 });
 
@@ -193,18 +250,35 @@ describe("buildSessionNamespace — install + shared dedup", () => {
         expect(out[0]).toBe(true);
     });
 
+    it("defaults to a bundled syminfo.timezone, and an explicit tz wins", () => {
+        const t = Date.UTC(2026, 6, 15, 13, 30); // 09:30 in New York, 14:30 in London
+        const out = harness([oneBar(t)], 8, (_bar, ctx) => {
+            ctx.views.syminfo = makeSymInfoView(
+                { timezone: "America/New_York" },
+                new Set(["timezone"]),
+            );
+            const session = buildSessionNamespace(ctx);
+            return [
+                session.isOpen(t, "0930-1000"),
+                session.isOpen(t, "0930-1000", "Europe/London"),
+                session.isOpen(t, "1430-1500", "Europe/London"),
+            ];
+        });
+        expect(out[0]).toEqual([true, false, true]);
+    });
+
     it("shares the tz-dst-unsupported dedup with time.* (once per tz total)", () => {
         const diagnostics = harness([oneBar(at(10, 0))], 8, (_bar, ctx) => {
             const time = buildTimeNamespace(ctx, () => 0);
             const session = buildSessionNamespace(ctx);
-            // A DST read on the time path AND the session path for the SAME tz
+            // An unlisted zone on the time path AND the session path for the SAME tz
             // must warn exactly once total (shared ctx.diagnosedTzKeys).
-            time.year(at(10, 0), "America/New_York");
-            session.isOpen(at(10, 0), "0930-1600", "America/New_York");
+            time.year(at(10, 0), "Antarctica/Troll");
+            session.isOpen(at(10, 0), "0930-1600", "Antarctica/Troll");
             return ctx.emissions.diagnostics;
         });
         const codes = diagnostics[0].filter((d) => d.code === "tz-dst-unsupported");
         expect(codes).toHaveLength(1);
-        expect(codes[0].message).toContain("America/New_York");
+        expect(codes[0].message).toContain("Antarctica/Troll");
     });
 });

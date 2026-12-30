@@ -747,8 +747,9 @@ var session = Object.freeze({
    * `"0930-1600"`. The window is interpreted in `tz` (default
    * `syminfo.timezone`, fallback `"UTC"`).
    *
-   * v1 resolves UTC and fixed-offset zones only; a DST zone resolves to UTC
-   * plus a one-time diagnostic (see the determinism note in the docs).
+   * Fixed offsets and the bundled exchange zones (e.g. `"America/New_York"`)
+   * resolve with daylight saving; any other name counts as UTC plus a
+   * one-time diagnostic.
    *
    * @since 1.5
    * @stable
@@ -855,7 +856,8 @@ var time = Object.freeze({
    * Build a `Time` (UTC ms epoch) from calendar fields. `month` is `1..12`
    * and `day` is `1..31`; `hour`/`minute`/`second` default to `0`. The
    * fields are interpreted in `tz` (default `syminfo.timezone`, fallback
-   * `"UTC"`).
+   * `"UTC"`). A local time skipped by a clock change moves forward by the
+   * skipped amount; a repeated one resolves to its first occurrence.
    *
    * @since 1.5
    * @stable
@@ -15779,6 +15781,50 @@ function rvi(slotId, source, length, opts) {
   return viewForOffset21(slot, opts?.offset ?? 0);
 }
 
+// ../runtime/dist/time-accessors/civil.js
+var DAY_MS = 864e5;
+function floorDiv(a, b) {
+  return Math.floor(a / b);
+}
+function mod(a, b) {
+  return a - floorDiv(a, b) * b;
+}
+function civilFromDays(z) {
+  const shifted = z + 719468;
+  const era = floorDiv(shifted >= 0 ? shifted : shifted - 146096, 146097);
+  const doe = shifted - era * 146097;
+  const yoe = floorDiv(doe - floorDiv(doe, 1460) + floorDiv(doe, 36524) - floorDiv(doe, 146096), 365);
+  const y = yoe + era * 400;
+  const doy = doe - (365 * yoe + floorDiv(yoe, 4) - floorDiv(yoe, 100));
+  const mp = floorDiv(5 * doy + 2, 153);
+  const d = doy - floorDiv(153 * mp + 2, 5) + 1;
+  const m = mp < 10 ? mp + 3 : mp - 9;
+  return { y: m <= 2 ? y + 1 : y, m, d };
+}
+function daysFromCivil(y, m, d) {
+  const yy = m <= 2 ? y - 1 : y;
+  const era = floorDiv(yy >= 0 ? yy : yy - 399, 400);
+  const yoe = yy - era * 400;
+  const doy = floorDiv(153 * (m > 2 ? m - 3 : m + 9) + 2, 5) + d - 1;
+  const doe = yoe * 365 + floorDiv(yoe, 4) - floorDiv(yoe, 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+function splitEpoch(ms, offsetMin) {
+  const local = Math.floor(ms) + offsetMin * 6e4;
+  const z = floorDiv(local, DAY_MS);
+  const secondsOfDay = floorDiv(mod(local, DAY_MS), 1e3);
+  const { y, m, d } = civilFromDays(z);
+  return {
+    y,
+    m,
+    d,
+    hh: floorDiv(secondsOfDay, 3600),
+    mm: floorDiv(mod(secondsOfDay, 3600), 60),
+    ss: mod(secondsOfDay, 60),
+    dow: mod(z + 4, 7)
+  };
+}
+
 // ../runtime/dist/time-accessors/sessionWindow.js
 var SESSION_WINDOW = /^(\d{1,2})(?::?(\d{2}))?\s*-\s*(\d{1,2})(?::?(\d{2}))?$/;
 function parseSessionWindowMinutes(spec) {
@@ -15799,8 +15845,311 @@ function parseSessionWindowMinutes(spec) {
   };
 }
 
+// ../runtime/dist/time-accessors/tzDiagnostic.js
+function buildTzDstReporter(ctx) {
+  return (tz) => {
+    const key = `tz-dst-unsupported|${tz}`;
+    if (ctx.diagnosedTzKeys.has(key))
+      return;
+    ctx.diagnosedTzKeys.add(key);
+    pushDiagnostic(ctx.emissions, {
+      kind: "diagnostic",
+      severity: "warning",
+      code: "tz-dst-unsupported",
+      message: `Timezone \`${tz}\` is not in this build's timezone table; calendar fields used UTC.`,
+      slotId: null,
+      bar: ctx.barIndex()
+    });
+  };
+}
+
+// ../runtime/dist/time-accessors/tzTable.generated.js
+var TZ_GAPS = "3k3o 5m6c 5m9o 5tyc 25to 92mc 3o9o 7k6c 5eho 4yxo 69ic 6hac 4r5o 43to 7cec 3w1o 3k5c 3k70 3k8o 3k20 8839c 5u1o 4jac 4yit0 43qc 6wxo 3gec 7t5o 38mc 7s1o 7zto 3o6c 7k9o 30uc 3vyc 7cho 75to 4i6c 821o 3e6c 74po 19rx0 4kg1o 2wec 4bic 4n09o 2dic 6p5o 2ot0 61to 4r2c 6hdo 69lo 4yuc 5eec 56mc 38po 7ryc 74mc j0ec 2t5o 8fac 6p2c 4jdo 6zrkc 8o6c 50dkc 2ryc 8hlo v1to 16bdo kmbc 4bk0 6ww0 4jc0 6p40 6hc0 4r40 4yw0 23xc0 5m80 5u00 5eg0 b8g0 cbc0 1yb40 5u3c 29rdo 37oho 3ip5o 37oec 5md0 1c9oo 4mmc 3o80 7cg0 3w00 7k80 3ip40 29rc0 2w89o 5mbc 1nh0o 71c0 48bc 5fk0 5sw0 5ua0 5kqo 5pic 5jyc 5meo 12jqc 4aho 6xyc 4blo 6wuc 61qc 56po 1o26c 1xyc c81o 58w0 5nc0 4jfc 4kg0 6o00 4s80 6g80 3isb0 5nac 5ndo b8ho 3gg0 25qc 14eec 3bsi sy9o 545q0 3r9mo 5flwc 1buyo 1695o 2u6c a3p3o 1rqho 4pyc 53do 666c 29kao 5hqc 3ypto 24mc 1pdmo r7tc 1ev0o 1jixo 1ao0 151s0 74o0 6sho 4nqc 6f5o 4tac 4lic 6mxo 5zlo 5qpo 5gmc 5rto 58uc 6f90 5eco 5plo 5xac 5b5o 5wbc 5w6c 5c9o 5oec 5k1o 67do 6jic 4oxo 6rac 4h5o kluo 43s0 1iivc 69k0 56o0 61s0 3pac 4q1o 6kmc 95yc 23lo 8ric 2i1o 4kho 6g4o 36ec xdo nac 14u1o 1amc 12xo 1q6c 2osho";
+var TZ_TABLES = {
+  "AMERICA/NEW_YORK": "-8c -6o|01|00010203020102010405060702030803020102010201020102030803020102010201090a090b0c0b0c0b090a090a090b0c0b0c0b090a090a090a090b0c0b0c0b090a090a090b0c0b0c0b0d0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e",
+  "AMERICA/CHICAGO": "-a0 -8c|01|0g010203020102010405060702030803020102010201020102030803020102010201090a090b0c0b0c0b090a090a090b0c0b0c0b090a090a090a090b0c0b0c0b090a090a090b0c0b0c0b0d0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e",
+  "AMERICA/DENVER": "-bo -a0|01|0h010203020102010405060702030803020102010201020102030803020102010201090a090b0c0b0c0b090a090a090b0c0b0c0b090a090a090a090b0c0b0c0b090a090a090b0c0b0c0b0d0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e",
+  "AMERICA/LOS_ANGELES": "-dc -bo|01|0i010203020102010405060702030803020102010201020102030803020102010201090a090b0c0b0c0b090a090a090b0c0b0c0b090a090a090a090b0c0b0c0b090a090a090b0c0b0c0b0d0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e",
+  "AMERICA/TORONTO": "-8c -6o|01|00010203020102010201020102030803020102010201020102030803020102010201090a090b0c0b0c0b090a090a090b0c0b0c0b090a090a090a090b0c0b0c0b090a090a090b0c0b0c0b0d0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e",
+  "AMERICA/VANCOUVER": "-dc -bo|01|0i010203020102010201020102030803020102010201020102030803020102010201090a090b0c0b0c0b090a090a090b0c0b0c0b090a090a090a090b0c0b0c0b090a090a090b0c0b0c0b0d0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f",
+  "AMERICA/HALIFAX": "-6o -50|01|0j010203020102010201020102030803020102010201020102030803020102010201090a090b0c0b0c0b090a090a090b0c0b0c0b090a090a090a090b0c0b0c0b090a090a090b0c0b0c0b0d0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0f0e0d0e0f0e0f0e0f0e0f0e0d0e0f0e",
+  "AMERICA/MEXICO_CITY": "-a0 -8c|01|0k0a090a090a090b0c0b0l0m0l0a090a090b0c0b0c0b0c0b090a090a090b0c0b0c0b090a090a090a090b0c0b0c0b090a090a090b0c0b",
+  "AMERICA/SAO_PAULO": "-50 -3c|01|0n0o0p0q0r0s0t0s0u0v0t0v0w0q0u0x0u0y0z0y0z0v0z0o10110p0o0p0m0p0o0z0y0u0s0w0v12130z0y0u0q140y0w0v0w0y0z0y0z0o0z0v0w0v0w0y0z0y0z0y0z0y0u0s",
+  "AMERICA/ARGENTINA/BUENOS_AIRES": "-50 -3c|01|150x16170p18140o140o1418191a1b0m",
+  "AMERICA/SANTIAGO": "-50 -6o|01|1c1d1e1f1e1b0m1g1h1b0m1b1e1f1e1f1e1b0m1b0m1b1e1f1e1f1e1f1e1b0m1b0m1b01021e1f1e1b0m0l1i1b1e1f1e1f1e1f1e1b0m1b1j1d1e1d030l1e1b0m1b0m1b0m1b1e1f1e1f1e1b0m1b1j1d1e1f1i0l0b1k1l0f0e0d1m0d1n1o1p1o1p1o0e0c0b0c0b0c0b090a0c1q0c0b0c0b0c0b0c0b0c1q1r1q0c0b0c0b0c0b0c0b0c1q1r1q0c0b0c0b0c0b0c1q1r1q0c0b0c0b0c0b0c0b0c1q1r1q0c0b0c0b0c0b0c",
+  "AMERICA/BOGOTA": "-8c -6o|01|1s1t",
+  "AMERICA/LIMA": "-8c -6o|01|1u1v1w1v1x1v1y1v",
+  "EUROPE/LONDON": "1o 0|01|1z2021202120212021222322232221202120211e24252425242523252425242524252425232223252425242524252425242624252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/LISBON": "1o 0 3c|0101010101010101010101010101010102020201|2728280l282828292a01282828282828292828022828282828282828292828282b28282828282c252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/PARIS": "1o 3c|01|2d012e2a29282828292a2828282828282829282828282828282828282829282828282828282828282924252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/BRUSSELS": "1o 3c|01|2f2a29282828292a2828282828282829282828282828282828282829282828282828282828282924252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/BERLIN": "1o 3c|01|2g2a2828282828282829282828282828282828282829282828282828282828282924252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/ZURICH": "1o 3c|01|2h28282828282829282828282828282828282829282828282828282828282924252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/VIENNA": "1o 3c|01|2i1i2j28282828282829282828282828282828282829282828282828282828282924252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/MADRID": "1o 3c|01|2k0803081i0203082e282828292a2828282828282829282828282828282828282829282828282828282828282924252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/ROME": "1o 3c|01|2l2m2n2o2p2o2p2m2n2o2p2m2p2m2n2o2p2o2n2o2e2a2828282828282829282828282828282828282829282828282828282828282924252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/HELSINKI": "3c 50|01|2q28282802282829282828282828282828282829282828282828282828282924252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/WARSAW": "1o 3c|01|2r2a29282828292a2828282828282829282828282828022828282829282828282828282828282924252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/PRAGUE": "1o 3c|01|2s28292a2828282828282829282828282828282828282829282828282828282828282924252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/BUDAPEST": "1o 3c|01|2i2a2828282828282t29282828282828282828282829282828282828282828282924252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/ATHENS": "3c 50|01|2u2v2w282a2x2y082z3031323328282828282829282828282828282828282829282828282828282828282924252425242523222322232524252425232223222322232524252425232223222325242524252425232223222325242524252322232223252425242524252322232223252425242523222322232223252425242523222322232524252425242523222322232524252425232223",
+  "EUROPE/ISTANBUL": "3c 50 6o|010101010101210|34251r1q353637380c393a3b3c3d3e263f2828282828282828292828282828282a292828292425242524252322232223252425242523222322233g232524252425233h3i222325243j3k252120",
+  "EUROPE/MOSCOW": "50 6o 3c|010101010101010101010201|3l3m023m023m3n2t2828282828282828282828293o3p3q28282828282828292425242524252322232223252425242523222322232223252425242523223r",
+  "ASIA/TOKYO": "f0|0|",
+  "ASIA/HONG_KONG": "dc f0|01|3s010201020302010405020102013t1h",
+  "ASIA/SHANGHAI": "dc f0|01|3u0o1f1e1b0m1b1e1f1e1f1e",
+  "ASIA/SINGAPORE": "ci dc|01|3v",
+  "ASIA/SEOUL": "f0 go|01|3w252425",
+  "ASIA/TAIPEI": "dc f0|01|3x3m023m3y3z",
+  "ASIA/KOLKATA": "96|0|",
+  "ASIA/KARACHI": "8c a0|01|400141424344",
+  "ASIA/BANGKOK": "bo|0|",
+  "ASIA/MANILA": "dc f0|01|45464748",
+  "ASIA/HO_CHI_MINH": "dc bo|01|49",
+  "ASIA/DUBAI": "6o|0|",
+  "ASIA/RIYADH": "50|0|",
+  "ASIA/QATAR": "6o 50|01|4a",
+  "ASIA/JERUSALEM": "3c 50|01|4b0x0l0o4c4d4e3p4f180u0q4g4h1f0m0z0y1g1e1f1h1f1h4i4j4i4k4l4j4m314n4o4p4q4r1e0p4s4t1j4n4u4v034p1j4w4x4y4z504q4m4x4y4z504q514z504o4p525352535253545554555453525352535455545554535253525352535455545554535253525354555455545554535253525354555455545352535253525354555455545352535253545554",
+  "AUSTRALIA/SYDNEY": "go ic|01|562m2p2o2n2o2n2o2n572n2o2n2o2n2o2n2o2n2o2n26242o2n2o2n2o2n20232221222120212o2n2o2n2o2n572n2o2n2o2n2524252425242523222524232524252425232223252422232628282828282828282928282828282828282828282928282828282828282828292828282828282828282829282828282828282828282829282828282828282828292828282828282828282828292828282828282828",
+  "PACIFIC/AUCKLAND": "k0 lo|01|583p2p572n2o2n2o2n2o2n2o2n2o2n572n2o2n2o2n2o2n2o2n2o2n572n2o232659265926595a5b5a5b5a5b5a59265926595a5b5a5b5a59265926595a5b5a5b5a5b5a5b292a292a292a292a2928292a292a292a292a292a2928292a292a292a292a292a5b2a292a292a292a292a2928292a292a292a292a292a2928292a292a292a292a2928292a292a292a292a292a2928292a292a292a292a",
+  "AFRICA/JOHANNESBURG": "3c|0|",
+  "AFRICA/CAIRO": "3c 50|01|5c5d525d5e5d525d525d525d5e5d525d525d525d5e5d525d5f5g5h5i5e5d525d525d525d5e5d1q5j525d525d5e5d525d525d5k1e1f1e1f1e1f1e1b1e1f1e1f1e1f1e1f1e1b1e1f1e1f0m1b0o140y0z0v0t5l5m5n5o5p5q5r5s01020308030803020102010201020308030201020102010201020308030201020102010203080308030201020102010203080302010201"
+};
+var TZ_ALIASES = {
+  "EUROPE/DUBLIN": "EUROPE/LONDON",
+  "EUROPE/AMSTERDAM": "EUROPE/BRUSSELS",
+  "EUROPE/STOCKHOLM": "EUROPE/BERLIN",
+  "EUROPE/OSLO": "EUROPE/BERLIN",
+  "EUROPE/COPENHAGEN": "EUROPE/BERLIN",
+  "ASIA/JAKARTA": "ASIA/BANGKOK",
+  "ASIA/KUALA_LUMPUR": "ASIA/SINGAPORE",
+  "US/EASTERN": "AMERICA/NEW_YORK",
+  "US/CENTRAL": "AMERICA/CHICAGO",
+  "US/MOUNTAIN": "AMERICA/DENVER",
+  "US/PACIFIC": "AMERICA/LOS_ANGELES",
+  "ASIA/CALCUTTA": "ASIA/KOLKATA"
+};
+
+// ../runtime/dist/time-accessors/tzOffset.js
+var UTC_ALIASES = /* @__PURE__ */ new Set(["", "UTC", "ETC/UTC", "GMT", "Z"]);
+var UTC = { offsetMin: 0, dstUnsupported: false };
+var DST_UNSUPPORTED = { offsetMin: 0, dstUnsupported: true };
+var SIGNED_OFFSET = /^([+-])(\d{1,2})(?::?(\d{2}))?$/;
+var UTC_PREFIXED = /^(?:UTC|GMT)([+-]\d{1,2}(?::?\d{2})?)$/;
+var ETC_GMT = /^ETC\/GMT([+-])(\d{1,2})$/;
+function parseSignedOffset(value) {
+  const match = SIGNED_OFFSET.exec(value);
+  if (match === null)
+    return null;
+  const hours = Number(match[2]);
+  const minutes = match[3] === void 0 ? 0 : Number(match[3]);
+  if (hours > 23 || minutes > 59)
+    return null;
+  const magnitude = hours * 60 + minutes;
+  return match[1] === "-" ? -magnitude : magnitude;
+}
+function resolveOffsetMinutes(tz) {
+  const normalized = tz.trim().toUpperCase();
+  if (UTC_ALIASES.has(normalized))
+    return UTC;
+  const signed = parseSignedOffset(normalized);
+  if (signed !== null)
+    return { offsetMin: signed, dstUnsupported: false };
+  const utcPrefixed = UTC_PREFIXED.exec(normalized);
+  if (utcPrefixed !== null) {
+    const minutes = parseSignedOffset(utcPrefixed[1]);
+    if (minutes !== null)
+      return { offsetMin: minutes, dstUnsupported: false };
+  }
+  const etcGmt = ETC_GMT.exec(normalized);
+  if (etcGmt !== null) {
+    const hours = Number(etcGmt[2]);
+    if (hours <= 23) {
+      const magnitude = hours * 60;
+      return { offsetMin: etcGmt[1] === "-" ? magnitude : -magnitude, dstUnsupported: false };
+    }
+  }
+  return DST_UNSUPPORTED;
+}
+var MINUTE_MS = 6e4;
+var decodedTables = /* @__PURE__ */ new Map();
+function decodeTable(encoded) {
+  const [offsetPart, states, gapPart] = encoded.split("|");
+  const distinct = offsetPart.split(" ").map((offset) => Number.parseInt(offset, 36));
+  const gaps = TZ_GAPS.split(" ");
+  const count = gapPart.length / 2;
+  const utcMs = new Float64Array(count);
+  const localMs = new Float64Array(count);
+  const offsets = new Int16Array(count + 1);
+  offsets[0] = distinct[0];
+  let atMin = 0;
+  for (let i = 0; i < count; i += 1) {
+    const period = i + 1;
+    offsets[period] = period < states.length ? distinct[Number.parseInt(states[period], 36)] : offsets[period - 2];
+    atMin += Number.parseInt(gaps[Number.parseInt(gapPart.slice(2 * i, 2 * i + 2), 36)], 36);
+    utcMs[i] = atMin * MINUTE_MS;
+    localMs[i] = (atMin + Math.max(offsets[i], offsets[period])) * MINUTE_MS;
+  }
+  return { utcMs, localMs, offsets };
+}
+function findTable(tz) {
+  const name = tz.trim().toUpperCase();
+  const zone = TZ_ALIASES[name] ?? name;
+  const known = decodedTables.get(zone);
+  if (known !== void 0)
+    return known;
+  const encoded = TZ_TABLES[zone];
+  if (encoded === void 0)
+    return void 0;
+  const table3 = decodeTable(encoded);
+  decodedTables.set(zone, table3);
+  return table3;
+}
+function countReached(instants, ms) {
+  let low = 0;
+  let high = instants.length;
+  while (low < high) {
+    const middle = low + high >>> 1;
+    if (instants[middle] <= ms)
+      low = middle + 1;
+    else
+      high = middle;
+  }
+  return low;
+}
+function offsetMinutesAt(tz, utcMs) {
+  const table3 = findTable(tz);
+  if (table3 === void 0)
+    return resolveOffsetMinutes(tz);
+  return {
+    offsetMin: table3.offsets[countReached(table3.utcMs, utcMs)],
+    dstUnsupported: false
+  };
+}
+function localToUtcMs(tz, localMs) {
+  const table3 = findTable(tz);
+  const { offsetMin, dstUnsupported } = table3 === void 0 ? resolveOffsetMinutes(tz) : {
+    offsetMin: table3.offsets[countReached(table3.localMs, localMs)],
+    dstUnsupported: false
+  };
+  const utcMs = Number.isFinite(localMs) ? localMs - offsetMin * MINUTE_MS : Number.NaN;
+  return { utcMs, dstUnsupported };
+}
+
+// ../runtime/dist/time-accessors/timeAccessors.js
+function resolveTz(tz, getDefaultTz) {
+  if (tz !== void 0 && tz !== "")
+    return tz;
+  const fallback2 = getDefaultTz();
+  return fallback2 === "" ? "UTC" : fallback2;
+}
+function isInt(value) {
+  return Number.isInteger(value);
+}
+function createTimeNamespace(getDefaultTz, getIntervalMs, getNow, onDstUnsupported, getBarCloseTime = () => void 0) {
+  function offsetFor(tz, t) {
+    const resolved = resolveTz(tz, getDefaultTz);
+    const { offsetMin, dstUnsupported } = offsetMinutesAt(resolved, t);
+    if (dstUnsupported)
+      onDstUnsupported(resolved);
+    return offsetMin;
+  }
+  function field(t, tz, key) {
+    const offsetMin = offsetFor(tz, t);
+    if (!Number.isFinite(t))
+      return Number.NaN;
+    return splitEpoch(t, offsetMin)[key];
+  }
+  return Object.freeze({
+    year: (t, tz) => field(t, tz, "y"),
+    month: (t, tz) => field(t, tz, "m"),
+    dayofmonth: (t, tz) => field(t, tz, "d"),
+    hour: (t, tz) => field(t, tz, "hh"),
+    minute: (t, tz) => field(t, tz, "mm"),
+    second: (t, tz) => field(t, tz, "ss"),
+    dayofweek: (t, tz) => {
+      const offsetMin = offsetFor(tz, t);
+      if (!Number.isFinite(t))
+        return Number.NaN;
+      return splitEpoch(t, offsetMin).dow + 1;
+    },
+    timestamp: (year, month, day, hour, minute, second, tz) => {
+      const hh = hour ?? 0;
+      const mm = minute ?? 0;
+      const ss = second ?? 0;
+      const valid = isInt(year) && isInt(month) && isInt(day) && isInt(hh) && isInt(mm) && isInt(ss) && month >= 1 && month <= 12 && day >= 1 && day <= 31 && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59;
+      const localMs = valid ? daysFromCivil(year, month, day) * 864e5 + (hh * 3600 + mm * 60 + ss) * 1e3 : Number.NaN;
+      const resolved = resolveTz(tz, getDefaultTz);
+      const { utcMs, dstUnsupported } = localToUtcMs(resolved, localMs);
+      if (dstUnsupported)
+        onDstUnsupported(resolved);
+      return utcMs;
+    },
+    now: () => getNow(),
+    timeClose: (t, tz) => {
+      offsetFor(tz, t);
+      if (!Number.isFinite(t))
+        return Number.NaN;
+      const hostClose = getBarCloseTime(t);
+      return hostClose === void 0 ? t + getIntervalMs() : hostClose;
+    }
+  });
+}
+function buildTimeNamespace(ctx, getNow) {
+  return createTimeNamespace(
+    () => ctx.views.syminfo.timezone,
+    () => ctx.views.timeframe.inSeconds * 1e3,
+    getNow,
+    buildTzDstReporter(ctx),
+    // "Does `t` identify the current bar?" is decided HERE, the one place
+    // that can see both the live bar start and the host's close fact. Any
+    // other `t` — a lookback timestamp, a fabricated one — gets `undefined`
+    // and therefore the interval fallback.
+    (t) => t === ctx.stream.bar.time ? ctx.stream.bar.closeTime : void 0
+  );
+}
+
+// ../runtime/dist/time-accessors/sessionAccessors.js
+function dayKeyOf(y, m, d) {
+  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+function createSessionNamespace(getDefaultTz, onDstUnsupported, calendar) {
+  return Object.freeze({
+    isOpen(t, spec, tz) {
+      if (!Number.isFinite(t))
+        return false;
+      const parsed = parseSessionWindowMinutes(spec);
+      if (parsed === null)
+        return false;
+      const resolved = resolveTz(tz, getDefaultTz);
+      const { offsetMin, dstUnsupported } = offsetMinutesAt(resolved, t);
+      if (dstUnsupported)
+        onDstUnsupported(resolved);
+      const { y, m, d, hh, mm } = splitEpoch(t, offsetMin);
+      const minuteOfDay = hh * 60 + mm;
+      const { startMinutes, endMinutes } = parsed;
+      const inWindow = endMinutes <= startMinutes ? (
+        // Midnight-wrap window: [start, 1440) ∪ [0, end).
+        minuteOfDay >= startMinutes || minuteOfDay < endMinutes
+      ) : minuteOfDay >= startMinutes && minuteOfDay < endMinutes;
+      if (calendar === void 0)
+        return inWindow;
+      const entry = calendar.lookup(dayKeyOf(y, m, d));
+      if (entry === null)
+        return inWindow;
+      if (entry.kind === "closed")
+        return false;
+      return inWindow && minuteOfDay < entry.closeMinutes;
+    }
+  });
+}
+function buildSessionNamespace(ctx) {
+  return createSessionNamespace(() => ctx.views.syminfo.timezone, buildTzDstReporter(ctx), ctx.sessionCalendar);
+}
+
 // ../runtime/dist/ta/sessionVolumeProfile.js
-var DAY_MS = 864e5;
+var DAY_MS2 = 864e5;
+var MINUTE_MS2 = 6e4;
 function getCtx81() {
   const ctx = ACTIVE_RUNTIME_CONTEXT.current;
   if (ctx === null) {
@@ -15842,15 +16191,20 @@ function resultForOffset10(slot, offset) {
   return cached;
 }
 function utcDayStart(time3) {
-  return Math.floor(time3 / DAY_MS) * DAY_MS;
+  return Math.floor(time3 / DAY_MS2) * DAY_MS2;
 }
-function sessionBoundaryFromDescriptor(time3, session2) {
+function sessionBoundaryFromDescriptor(time3, session2, tz) {
   const parsed = parseSessionWindowMinutes(session2);
   if (parsed === null)
     return null;
-  const dayStart = utcDayStart(time3);
-  const boundary = dayStart + parsed.startMinutes * 6e4;
-  return time3 >= boundary ? boundary : boundary - DAY_MS;
+  const startOn = (localDay2) => localToUtcMs(tz, localDay2 * DAY_MS2 + parsed.startMinutes * MINUTE_MS2).utcMs;
+  let localDay = floorDiv(time3 + offsetMinutesAt(tz, time3).offsetMin * MINUTE_MS2, DAY_MS2);
+  let boundary = startOn(localDay);
+  while (boundary > time3) {
+    localDay -= 1;
+    boundary = startOn(localDay);
+  }
+  return boundary;
 }
 function diagnoseMissingSession(ctx, slotId) {
   const key = `session-info-missing|${slotId}`;
@@ -15874,10 +16228,14 @@ function resolveSessionStart(ctx, slotId, opts) {
     diagnoseMissingSession(ctx, slotId);
     return utcDayStart(ctx.stream.bar.time);
   }
-  const boundary = sessionBoundaryFromDescriptor(ctx.stream.bar.time, session2);
+  const { timezone } = ctx.views.syminfo;
+  const boundary = sessionBoundaryFromDescriptor(ctx.stream.bar.time, session2, timezone);
   if (boundary === null) {
     diagnoseMissingSession(ctx, slotId);
     return utcDayStart(ctx.stream.bar.time);
+  }
+  if (offsetMinutesAt(timezone, ctx.stream.bar.time).dstUnsupported) {
+    buildTzDstReporter(ctx)(timezone);
   }
   return boundary;
 }
@@ -17207,7 +17565,7 @@ function readSource2(ctx, source) {
       return +ctx.stream.bar.hlcc4;
   }
 }
-function dayKeyOf(time3) {
+function dayKeyOf2(time3) {
   return Math.floor(time3 / MS_PER_DAY3);
 }
 function fold7(inCumPV, inCumV, inDayKey, dayKey, src, volume) {
@@ -17237,7 +17595,7 @@ function vwap(slotId, opts) {
   }
   const src = readSource2(ctx, opts?.source);
   const volume = +ctx.stream.bar.volume;
-  const dayKey = dayKeyOf(ctx.stream.bar.time);
+  const dayKey = dayKeyOf2(ctx.stream.bar.time);
   if (ctx.isTick) {
     const next2 = fold7(slot.prevClosedCumPV, slot.prevClosedCumV, slot.prevClosedDayKey, dayKey, src, volume);
     slot.outBuffer.replaceHead(valueFromCum2(next2.cumPV, next2.cumV));
@@ -18001,219 +18359,6 @@ var TA_REGISTRY_METADATA = Object.freeze({
 
 // ../runtime/dist/primitives.js
 var ta3 = TA_REGISTRY;
-
-// ../runtime/dist/time-accessors/civil.js
-var DAY_MS2 = 864e5;
-function floorDiv(a, b) {
-  return Math.floor(a / b);
-}
-function mod(a, b) {
-  return a - floorDiv(a, b) * b;
-}
-function civilFromDays(z) {
-  const shifted = z + 719468;
-  const era = floorDiv(shifted >= 0 ? shifted : shifted - 146096, 146097);
-  const doe = shifted - era * 146097;
-  const yoe = floorDiv(doe - floorDiv(doe, 1460) + floorDiv(doe, 36524) - floorDiv(doe, 146096), 365);
-  const y = yoe + era * 400;
-  const doy = doe - (365 * yoe + floorDiv(yoe, 4) - floorDiv(yoe, 100));
-  const mp = floorDiv(5 * doy + 2, 153);
-  const d = doy - floorDiv(153 * mp + 2, 5) + 1;
-  const m = mp < 10 ? mp + 3 : mp - 9;
-  return { y: m <= 2 ? y + 1 : y, m, d };
-}
-function daysFromCivil(y, m, d) {
-  const yy = m <= 2 ? y - 1 : y;
-  const era = floorDiv(yy >= 0 ? yy : yy - 399, 400);
-  const yoe = yy - era * 400;
-  const doy = floorDiv(153 * (m > 2 ? m - 3 : m + 9) + 2, 5) + d - 1;
-  const doe = yoe * 365 + floorDiv(yoe, 4) - floorDiv(yoe, 100) + doy;
-  return era * 146097 + doe - 719468;
-}
-function splitEpoch(ms, offsetMin) {
-  const local = Math.floor(ms) + offsetMin * 6e4;
-  const z = floorDiv(local, DAY_MS2);
-  const secondsOfDay = floorDiv(mod(local, DAY_MS2), 1e3);
-  const { y, m, d } = civilFromDays(z);
-  return {
-    y,
-    m,
-    d,
-    hh: floorDiv(secondsOfDay, 3600),
-    mm: floorDiv(mod(secondsOfDay, 3600), 60),
-    ss: mod(secondsOfDay, 60),
-    dow: mod(z + 4, 7)
-  };
-}
-
-// ../runtime/dist/time-accessors/tzDiagnostic.js
-function buildTzDstReporter(ctx) {
-  return (tz) => {
-    const key = `tz-dst-unsupported|${tz}`;
-    if (ctx.diagnosedTzKeys.has(key))
-      return;
-    ctx.diagnosedTzKeys.add(key);
-    pushDiagnostic(ctx.emissions, {
-      kind: "diagnostic",
-      severity: "warning",
-      code: "tz-dst-unsupported",
-      message: `Timezone \`${tz}\` needs DST data unavailable in this build; calendar fields used UTC.`,
-      slotId: null,
-      bar: ctx.barIndex()
-    });
-  };
-}
-
-// ../runtime/dist/time-accessors/tzOffset.js
-var UTC_ALIASES = /* @__PURE__ */ new Set(["", "UTC", "ETC/UTC", "GMT", "Z"]);
-var UTC = { offsetMin: 0, dstUnsupported: false };
-var DST_UNSUPPORTED = { offsetMin: 0, dstUnsupported: true };
-var SIGNED_OFFSET = /^([+-])(\d{1,2})(?::?(\d{2}))?$/;
-var UTC_PREFIXED = /^(?:UTC|GMT)([+-]\d{1,2}(?::?\d{2})?)$/;
-var ETC_GMT = /^ETC\/GMT([+-])(\d{1,2})$/;
-function parseSignedOffset(value) {
-  const match = SIGNED_OFFSET.exec(value);
-  if (match === null)
-    return null;
-  const hours = Number(match[2]);
-  const minutes = match[3] === void 0 ? 0 : Number(match[3]);
-  if (hours > 23 || minutes > 59)
-    return null;
-  const magnitude = hours * 60 + minutes;
-  return match[1] === "-" ? -magnitude : magnitude;
-}
-function resolveOffsetMinutes(tz) {
-  const normalized = tz.trim().toUpperCase();
-  if (UTC_ALIASES.has(normalized))
-    return UTC;
-  const signed = parseSignedOffset(normalized);
-  if (signed !== null)
-    return { offsetMin: signed, dstUnsupported: false };
-  const utcPrefixed = UTC_PREFIXED.exec(normalized);
-  if (utcPrefixed !== null) {
-    const minutes = parseSignedOffset(utcPrefixed[1]);
-    if (minutes !== null)
-      return { offsetMin: minutes, dstUnsupported: false };
-  }
-  const etcGmt = ETC_GMT.exec(normalized);
-  if (etcGmt !== null) {
-    const hours = Number(etcGmt[2]);
-    if (hours <= 23) {
-      const magnitude = hours * 60;
-      return { offsetMin: etcGmt[1] === "-" ? magnitude : -magnitude, dstUnsupported: false };
-    }
-  }
-  return DST_UNSUPPORTED;
-}
-
-// ../runtime/dist/time-accessors/timeAccessors.js
-function resolveTz(tz, getDefaultTz) {
-  if (tz !== void 0 && tz !== "")
-    return tz;
-  const fallback2 = getDefaultTz();
-  return fallback2 === "" ? "UTC" : fallback2;
-}
-function isInt(value) {
-  return Number.isInteger(value);
-}
-function createTimeNamespace(getDefaultTz, getIntervalMs, getNow, onDstUnsupported, getBarCloseTime = () => void 0) {
-  function offsetFor(tz) {
-    const resolved = resolveTz(tz, getDefaultTz);
-    const { offsetMin, dstUnsupported } = resolveOffsetMinutes(resolved);
-    if (dstUnsupported)
-      onDstUnsupported(resolved);
-    return offsetMin;
-  }
-  function field(t, tz, key) {
-    const offsetMin = offsetFor(tz);
-    if (!Number.isFinite(t))
-      return Number.NaN;
-    return splitEpoch(t, offsetMin)[key];
-  }
-  return Object.freeze({
-    year: (t, tz) => field(t, tz, "y"),
-    month: (t, tz) => field(t, tz, "m"),
-    dayofmonth: (t, tz) => field(t, tz, "d"),
-    hour: (t, tz) => field(t, tz, "hh"),
-    minute: (t, tz) => field(t, tz, "mm"),
-    second: (t, tz) => field(t, tz, "ss"),
-    dayofweek: (t, tz) => {
-      const offsetMin = offsetFor(tz);
-      if (!Number.isFinite(t))
-        return Number.NaN;
-      return splitEpoch(t, offsetMin).dow + 1;
-    },
-    timestamp: (year, month, day, hour, minute, second, tz) => {
-      const offsetMin = offsetFor(tz);
-      const hh = hour ?? 0;
-      const mm = minute ?? 0;
-      const ss = second ?? 0;
-      if (!isInt(year) || !isInt(month) || !isInt(day) || !isInt(hh) || !isInt(mm) || !isInt(ss) || month < 1 || month > 12 || day < 1 || day > 31 || hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) {
-        return Number.NaN;
-      }
-      return daysFromCivil(year, month, day) * 864e5 + (hh * 3600 + mm * 60 + ss) * 1e3 - offsetMin * 6e4;
-    },
-    now: () => getNow(),
-    timeClose: (t, tz) => {
-      offsetFor(tz);
-      if (!Number.isFinite(t))
-        return Number.NaN;
-      const hostClose = getBarCloseTime(t);
-      return hostClose === void 0 ? t + getIntervalMs() : hostClose;
-    }
-  });
-}
-function buildTimeNamespace(ctx, getNow) {
-  return createTimeNamespace(
-    () => ctx.views.syminfo.timezone,
-    () => ctx.views.timeframe.inSeconds * 1e3,
-    getNow,
-    buildTzDstReporter(ctx),
-    // "Does `t` identify the current bar?" is decided HERE, the one place
-    // that can see both the live bar start and the host's close fact. Any
-    // other `t` — a lookback timestamp, a fabricated one — gets `undefined`
-    // and therefore the interval fallback.
-    (t) => t === ctx.stream.bar.time ? ctx.stream.bar.closeTime : void 0
-  );
-}
-
-// ../runtime/dist/time-accessors/sessionAccessors.js
-function dayKeyOf2(y, m, d) {
-  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-}
-function createSessionNamespace(getDefaultTz, onDstUnsupported, calendar) {
-  return Object.freeze({
-    isOpen(t, spec, tz) {
-      if (!Number.isFinite(t))
-        return false;
-      const parsed = parseSessionWindowMinutes(spec);
-      if (parsed === null)
-        return false;
-      const resolved = resolveTz(tz, getDefaultTz);
-      const { offsetMin, dstUnsupported } = resolveOffsetMinutes(resolved);
-      if (dstUnsupported)
-        onDstUnsupported(resolved);
-      const { y, m, d, hh, mm } = splitEpoch(t, offsetMin);
-      const minuteOfDay = hh * 60 + mm;
-      const { startMinutes, endMinutes } = parsed;
-      const inWindow = endMinutes <= startMinutes ? (
-        // Midnight-wrap window: [start, 1440) ∪ [0, end).
-        minuteOfDay >= startMinutes || minuteOfDay < endMinutes
-      ) : minuteOfDay >= startMinutes && minuteOfDay < endMinutes;
-      if (calendar === void 0)
-        return inWindow;
-      const entry = calendar.lookup(dayKeyOf2(y, m, d));
-      if (entry === null)
-        return inWindow;
-      if (entry.kind === "closed")
-        return false;
-      return inWindow && minuteOfDay < entry.closeMinutes;
-    }
-  });
-}
-function buildSessionNamespace(ctx) {
-  return createSessionNamespace(() => ctx.views.syminfo.timezone, buildTzDstReporter(ctx), ctx.sessionCalendar);
-}
 
 // ../runtime/dist/buildComputeContext.js
 function buildComputeContext(state2) {

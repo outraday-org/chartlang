@@ -731,7 +731,7 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "fqn": "ChandelierResult",
         "kind": "type",
         "title": "ChandelierResult",
-        "summary": "The two-series result of `ta.chandelier` — `long` is the trailing\nstop for long trades (`highest(high, length) − multiplier · atr`),\n`short` is the trailing stop for short trades (`lowest(low, length)\n+ multiplier · atr`). Both Series carry NaN through the\n`length`-bar warmup (ATR + highest/lowest sub-slots' warmups).",
+        "summary": "The two-series result of `ta.chandelier` — `long` is the trailing\nstop for long trades (`highest(high, length) − multiplier · atr`),\n`short` is the trailing stop for short trades (`lowest(low, length)\n+ multiplier · atr`). Both Series carry NaN for the first\n`length − 1` bars (ATR + highest/lowest sub-slots' warmups).",
         "examples": [
             "const c = ta.chandelier({ length: 22, multiplier: 3 });\nplot(c.long);\nplot(c.short);"
         ],
@@ -4250,6 +4250,17 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "since": "0.2",
         "stability": "stable"
     },
+    "MAX_WARMUP_BARS": {
+        "fqn": "MAX_WARMUP_BARS",
+        "kind": "property",
+        "title": "MAX_WARMUP_BARS",
+        "summary": "Upper limit of the `bars` that `resolveWarmup` answers. A script that needs more\nresolves to exactly this many, with `capped: true`.",
+        "examples": [
+            "import { MAX_WARMUP_BARS } from \"@invinite-org/chartlang-core\";\nconst longest: number = MAX_WARMUP_BARS; // 5000\nvoid longest;"
+        ],
+        "since": "1.20",
+        "stability": "stable"
+    },
     "McginleyOpts": {
         "fqn": "McginleyOpts",
         "kind": "type",
@@ -5255,6 +5266,17 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "since": "1.9",
         "stability": "stable"
     },
+    "ResolvedWarmup": {
+        "fqn": "ResolvedWarmup",
+        "kind": "type",
+        "title": "ResolvedWarmup",
+        "summary": "The history a script needs for one set of inputs, as answered by\n`resolveWarmup`.",
+        "examples": [
+            "const r: ResolvedWarmup = { bars: 20, complete: true, capped: false };\nvoid r;"
+        ],
+        "since": "1.20",
+        "stability": "stable"
+    },
     "ResolveInputValue": {
         "fqn": "ResolveInputValue",
         "kind": "type",
@@ -5264,6 +5286,29 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
             "import { input } from \"@invinite-org/chartlang-core\";\ntype V = ResolveInputValue<ReturnType<typeof input.int>>; // number\nconst v: V = 20;\nvoid v;"
         ],
         "since": "1.9",
+        "stability": "stable"
+    },
+    "resolveWarmup": {
+        "fqn": "resolveWarmup",
+        "kind": "function",
+        "title": "resolveWarmup(manifest, inputs?)",
+        "summary": "Turn a manifest's `warmup` declaration into a bar count for the inputs in\nuse. Hosts size the history they load before the first bar they care about\nfrom `bars`.",
+        "paramTable": [
+            {
+                "name": "manifest",
+                "type": "Pick<ScriptManifest, \"warmup\" | \"maxLookback\" | \"maxBarsBack\" | \"inputs\">",
+                "doc": ""
+            },
+            {
+                "name": "inputs",
+                "type": "Readonly<Record<string, unknown>>",
+                "doc": ""
+            }
+        ],
+        "examples": [
+            "import { input, resolveWarmup } from \"@invinite-org/chartlang-core\";\nconst manifest = {\ninputs: { length: input.int(20) },\nmaxLookback: 0,\nwarmup: { offset: { op: \"input\", key: \"length\" }, complete: true },\n} as const;\nconst need = resolveWarmup(manifest, { length: 252 });\nvoid need; // { bars: 253, complete: true, capped: false }"
+        ],
+        "since": "1.20",
         "stability": "stable"
     },
     "rgb": {
@@ -5628,7 +5673,7 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "fqn": "SessionVolumeProfileOpts",
         "kind": "type",
         "title": "SessionVolumeProfileOpts",
-        "summary": "Options bag for `ta.sessionVolumeProfile`. `sessionStart` is an\nexplicit UTC millisecond boundary override; omitted values derive the\ncurrent session from `syminfo.session` when adapters provide it, or\nUTC-day fallback boundaries otherwise. `rowSize`, `valueAreaPct`,\n`offset`, and `bucketColor` mirror the other volume-profile primitives.",
+        "summary": "Options bag for `ta.sessionVolumeProfile`. `sessionStart` is an\nexplicit UTC millisecond boundary override; omitted values derive the\ncurrent session from the start of `syminfo.session` in\n`syminfo.timezone` (UTC when that is empty) when adapters provide a\nsession, or UTC-day fallback boundaries otherwise. `rowSize`,\n`valueAreaPct`, `offset`, and `bucketColor` mirror the other\nvolume-profile primitives.",
         "examples": [
             "const opts: SessionVolumeProfileOpts = {\nrowSize: 24,\nvalueAreaPct: 0.7,\nsessionStart: 1_700_000_000_000,\n};"
         ],
@@ -8793,7 +8838,7 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "fqn": "time.timestamp",
         "kind": "function",
         "title": "time.timestamp(_year, _month, _day, _hour?, _minute?, _second?, _tz?)",
-        "summary": "Build a `Time` (UTC ms epoch) from calendar fields. `month` is `1..12`\nand `day` is `1..31`; `hour`/`minute`/`second` default to `0`. The\nfields are interpreted in `tz` (default `syminfo.timezone`, fallback\n`\"UTC\"`).",
+        "summary": "Build a `Time` (UTC ms epoch) from calendar fields. `month` is `1..12`\nand `day` is `1..31`; `hour`/`minute`/`second` default to `0`. The\nfields are interpreted in `tz` (default `syminfo.timezone`, fallback\n`\"UTC\"`). A local time skipped by a clock change moves forward by the\nskipped amount; a repeated one resolves to its first occurrence.",
         "paramTable": [
             {
                 "name": "_year",
@@ -9172,7 +9217,7 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "fqn": "VwapOpts",
         "kind": "type",
         "title": "VwapOpts",
-        "summary": "Options bag for `ta.vwap`. `source` selects the per-bar price\n(default `\"hlc3\"` per Pine). `offset` shifts the read window\nbackwards.",
+        "summary": "Options bag for `ta.vwap`. `source` selects the per-bar price. When\nomitted, a bar counts with the host's `Bar.vwap` if it has one, else\nwith `hlc3`; `\"hlc3\"` always means `hlc3`. `offset` shifts the read\nwindow backwards.",
         "examples": [
             "const opts: VwapOpts = { source: \"hlc3\" };"
         ],
@@ -9188,6 +9233,28 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
             "const opts: VwmaOpts = { offset: 0 };"
         ],
         "since": "0.2",
+        "stability": "stable"
+    },
+    "WarmupDeclaration": {
+        "fqn": "WarmupDeclaration",
+        "kind": "type",
+        "title": "WarmupDeclaration",
+        "summary": "The history a script's `ta.*` calls need, declared in\n`ScriptManifest.warmup`.",
+        "examples": [
+            "const d: WarmupDeclaration = { offset: 19, complete: true };\nvoid d;"
+        ],
+        "since": "1.20",
+        "stability": "stable"
+    },
+    "WarmupExpr": {
+        "fqn": "WarmupExpr",
+        "kind": "type",
+        "title": "WarmupExpr",
+        "summary": "Bars BEFORE the current one, as an expression over the script's inputs. A\nplain number is a constant; `input` reads the effective value of an\n`input.int` / `input.float`. There is no subtraction: `length - 1` is an\n`add` with the constant `-1`. `mul.by` is finite and `>= 0`, so an expression\nnever shrinks when an input grows. Evaluate it with `resolveWarmup`.",
+        "examples": [
+            "// ta.sma(bar.close, inputs.length)\nconst e: WarmupExpr = { op: \"add\", args: [{ op: \"input\", key: \"length\" }, -1] };\nvoid e;"
+        ],
+        "since": "1.20",
         "stability": "stable"
     },
     "weekday": {

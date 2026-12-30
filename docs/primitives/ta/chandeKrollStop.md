@@ -29,7 +29,7 @@ short = min(firstLow  over smoothingLength bars)
 
 ## Warmup
 
-length + smoothingLength − 1
+length + smoothingLength − 2
 
 ## Anchors
 

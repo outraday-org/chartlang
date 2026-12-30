@@ -25,13 +25,14 @@ import {
     extractMaxLookback,
     extractRequestAnalysis,
     extractRequiresIntervals,
+    extractWarmup,
     runForbiddenConstructs,
     runStateArrayCapacity,
     runStatefulCallInLoop,
     runStructuralChecks,
     validateLowerTfIntervals,
 } from "./analysis/index.js";
-import type { InputLoopBounds } from "./analysis/loopBounds.js";
+import { inputLoopBoundsFromDescriptors } from "./analysis/loopBounds.js";
 import {
     bundleModule,
     formatCompiledDefaultRebind,
@@ -147,7 +148,7 @@ export type TransformAndAnalyseResult = Readonly<{
  * Builds a TypeScript program, runs the structural / forbidden-construct /
  * stateful-call-in-loop checks, rewrites stateful calls with callsite ids,
  * and extracts the manifest's `capabilities` / `maxLookback` /
- * `seriesCapacities` / `inputs` fields.
+ * `seriesCapacities` / `warmup` / `inputs` fields.
  *
  * Error-severity diagnostics short-circuit the transform: the function
  * returns the original `sourceFile` and a placeholder manifest so callers
@@ -372,6 +373,13 @@ export function transformAndAnalyse(
               userPickableInterval: fileInputs.userPickableInterval,
               seriesCapacities: fileLookback.seriesCapacities,
               maxLookback: fileLookback.maxLookback,
+              warmup: extractWarmup(
+                  sourceFile,
+                  checker,
+                  sourceFile,
+                  defaultDrawn.defineCall,
+                  fileInputs.inputs,
+              ),
               inputs: fileInputs.inputs,
               ...structuralOverrides,
               ...(fileRequiresIntervals.length === 0
@@ -410,18 +418,6 @@ export function transformAndAnalyse(
         diagnostics: Object.freeze(allDiagnostics.slice()),
         ...(isMultiExport ? { siblings: Object.freeze(namedManifests.slice()) } : {}),
     });
-}
-
-function inputLoopBoundsFromDescriptors(
-    inputs: Readonly<Record<string, ExtractedDescriptor>>,
-): InputLoopBounds {
-    const bounds = new Map<string, number | null>();
-    for (const [name, descriptor] of Object.entries(inputs)) {
-        if (descriptor.kind !== "int") continue;
-        const max = descriptor.max;
-        bounds.set(name, typeof max === "number" && Number.isFinite(max) ? max : null);
-    }
-    return bounds;
 }
 
 /**
@@ -499,6 +495,7 @@ function buildDrawnManifest(
         userPickableInterval: inputs.userPickableInterval,
         seriesCapacities: lookback.seriesCapacities,
         maxLookback: lookback.maxLookback,
+        warmup: extractWarmup(sourceFile, checker, scope, scope, inputs.inputs),
         inputs: inputs.inputs,
         ...structuralOverrides,
         /* v8 ignore start */

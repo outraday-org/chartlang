@@ -6,5 +6,5 @@ export { buildSessionNamespace, createSessionNamespace } from "./sessionAccessor
 export { parseSessionWindowMinutes } from "./sessionWindow.js";
 export { buildTimeNamespace, createTimeNamespace, resolveTz } from "./timeAccessors.js";
 export { buildTzDstReporter } from "./tzDiagnostic.js";
-export { resolveOffsetMinutes } from "./tzOffset.js";
+export { localToUtcMs, offsetMinutesAt, resolveOffsetMinutes } from "./tzOffset.js";
 export type { ResolvedOffset } from "./tzOffset.js";

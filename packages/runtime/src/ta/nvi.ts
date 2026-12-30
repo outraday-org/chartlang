@@ -132,7 +132,7 @@ function fold(
  *           nvi[t] = (volume[t] < volume[t − 1] && prevClose != 0)
  *                  ? nvi[t − 1] · (1 + (close[t] − close[t − 1]) / close[t − 1])
  *                  : nvi[t − 1]
- * @warmup   1 (bar 0 emits the 1000 seed)
+ * @warmup   0 (bar 0 emits the 1000 seed)
  * @anchors  seedValue
  * @since 0.2
  * @stable

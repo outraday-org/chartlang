@@ -100,7 +100,7 @@ function dispatchMa(
  * @formula  middle = MA(close, length, maType) ;
  *           upper  = middle + multiplier · atr(length) ;
  *           lower  = middle − multiplier · atr(length)
- * @warmup   length
+ * @warmup   length − 1 (with the default EMA, `middle` alone emits from bar 0)
  * @anchors  maType
  * @since 0.2
  * @stable

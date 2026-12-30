@@ -187,7 +187,7 @@ function blendCrsi(rsiHead: number, streakRsiHead: number, pctRank: number): num
  *                        over i in [t − rocLength, t − 1] ;
  *           crsi       = (rsiClose + rsiStreak + pctRank) / 3 ;
  *           components that are NaN are skipped — count adjusts
- * @warmup   max(rsiLength, streakLength, rocLength) + 1
+ * @warmup   max(rsiLength, streakLength + 1, rocLength + 1) for all three parts; emits from bar 1 as the average of the parts that exist
  * @since 0.2
  * @stable
  *

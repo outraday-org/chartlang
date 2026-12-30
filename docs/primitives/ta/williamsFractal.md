@@ -40,7 +40,7 @@ lastDown = forward-filled latest confirmed down-fractal price
 
 ## Warmup
 
-2 · length
+at least 2 · length; NaN until a fractal occurs
 
 ## Anchors
 

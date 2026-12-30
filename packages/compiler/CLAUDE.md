@@ -165,6 +165,35 @@
   mutates input nodes. Extractors (capabilities / max-lookback / inputs)
   also run on the original AST — the rewrite is only for the bundler in
   Task 3.
+- **`manifest.warmup` is emitted on both analysed paths, always.**
+  `extractWarmup` (`analysis/extractWarmup.ts`) runs once per manifest: scope =
+  whole file for a single export, `defineCall` per export otherwise. The error-path
+  manifest carries none, because absent means unknown, never zero.
+  `buildManifest` freezes the expression node by node (it is an allow-list).
+  - `TA_WARMUP` (`analysis/taWarmup.ts`) holds one rule per `ta.*` name in
+    `STATEFUL_PRIMITIVES`; a unit test compares the keys, and
+    `packages/conformance/src/warmupAudit.test.ts` proves the numbers against the
+    runtime. Take formulas and defaults from the runtime file, never from the
+    name. A rule counts until **every stage has a full window**, not to the first
+    finite value; recursive averages count nominal length − 1 per stage.
+  - **An exact number must be enough.** Whatever the pass cannot bound sets
+    `complete: false` and keeps a lower bound; it never reports a diagnostic.
+    Beyond the obvious cases (a `let`, a parameter, `.output(...)`, any `state.*`
+    slot but `state.array`) that covers a `ta.*` call that does not run on every
+    bar: behind a data-dependent `if` / `?:` / `&&`, after a conditional
+    `return`, `throw` or labelled `break`, or in a helper. Its slot advances only when the call runs. Conditions over
+    inputs, `syminfo`, `timeframe` and `barstate.isconfirmed` do not count.
+  - Names resolve by checker symbol. `inputs.<key>` enters the expression only when
+    it is the `compute` parameter of the export being compiled; a dependency's
+    `inputs.len` is another input.
+  - Constants fold in this pass, through names up to file level.
+    `collectConstNumberEnv` stays literal-only, so `maxLookback` and
+    `seriesCapacities` do not change. Never derive one field from the other.
+  - Expressions are built with `analysis/warmupExpr.ts` only: it folds, merges and
+    orders, which is what keeps the output byte-stable. Above 64 nodes the
+    constant lower bound is emitted.
+  - The zone rule calls `readZoneWarmup` and is a constant from the inputs'
+    maxima; it does not follow overrides.
 - **`extractMaxLookback` ignores the universal `opts.offset`.** `offset`
   is a presentation-only display x-shift (Option A): it rides the plot
   emission as `PlotEmission.xShift` and the adapter renders it; the
@@ -306,7 +335,9 @@
   lockstep with `packages/core/src/` — every new core export needs a
   matching declaration here, and so does every new FIELD on a mirrored type
   (`Bar.closeTime` is the current example: it is optional and typed
-  `Time | undefined` exactly as core spells it). In particular the shim
+  `Time | undefined` exactly as core spells it; `ScriptManifest.warmup` with
+  `WarmupExpr` / `WarmupDeclaration` is another).
+  In particular the shim
   declares scalar `Bar`,
   the indexable `BarSeries` (OHLCV + derived fields as
   `PriceSeries`/`VolumeSeries` = `number & Series<number>`), and

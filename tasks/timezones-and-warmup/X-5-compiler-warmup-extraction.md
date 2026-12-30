@@ -1,6 +1,6 @@
 # Compiler warmup extraction
 
-> **Status: TODO**
+> **Status: DONE**
 
 ## Goal
 
@@ -299,10 +299,10 @@ dispatcher); examples patch if its published content changed.
 
 ## Acceptance Criteria
 
-- [ ] Every primitive has a rule, and the audit confirms it.
-- [ ] Every `@warmup` tag agrees with the audit.
-- [ ] `ta.sma(close, 20)[5]` declares 24.
-- [ ] A script using a `state.*` slot other than `state.array` is incomplete.
-- [ ] Chained indicators add up; input lengths follow overrides.
-- [ ] Unknown cases say `complete: false`, never a wrong exact number.
-- [ ] `maxLookback` and `seriesCapacities` are unchanged for the whole corpus.
+- [x] Every primitive has a rule, and the audit confirms it.
+- [x] Every `@warmup` tag agrees with the audit.
+- [x] `ta.sma(close, 20)[5]` declares 24.
+- [x] A script using a `state.*` slot other than `state.array` is incomplete.
+- [x] Chained indicators add up; input lengths follow overrides.
+- [x] Unknown cases say `complete: false`, never a wrong exact number.
+- [x] `maxLookback` and `seriesCapacities` are unchanged for the whole corpus.

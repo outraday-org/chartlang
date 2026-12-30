@@ -52,6 +52,21 @@ returns plot slot values, so a host can run script chains itself.
 - **Warm-up is allowed only before the first bar and never after a restore**;
   secondary intervals are pushed before the main stream, `warmUpChunkBars`
   (default 1) bars per guest call so warm-up runs on the per-bar budget.
+- **History is sized in one place, `requiredHistoryFor(manifest, floor,
+  inputs)`.** `openRunner` calls it with the validated inputs, so a host that
+  passes the same inputs loads exactly `runner.requiredHistory()` bars. The
+  declared part is core's `resolveWarmup`; never re-derive it here. The default
+  floor stays 1,000 even for `complete: true`: lowering it would change the
+  results of stored alerts, so that is the caller's choice.
+- **Declared warm-up must not move `capabilitiesHash`.** The default bag
+  advertises `max(DEFAULT_ALERT_RUNNER_MAX_LOOKBACK, requiredHistory)`, and
+  `resolveWarmup` stops at `MAX_WARMUP_BARS`. Both are 5,000 and
+  `runner.test.ts` asserts it, plus the literal hash of one bag: a change there
+  invalidates every stored snapshot. A stored module therefore keeps its
+  snapshots across a runner upgrade. A script **recompiled** with a compiler
+  that writes `warmup` does not: the module text embeds the manifest, so
+  `scriptHash` (and `compilerVersion`) change, the old snapshot reports
+  `"key-mismatch"` and the runner warms up again.
 - **No `node:` imports in `src/`** (hashing is Web Crypto), so the package
   runs in a Worker, workerd or a browser. `workerThreads.test.ts` loads the
   BUILT `dist/` inside a real `Worker` — run `pnpm build` before the tests.

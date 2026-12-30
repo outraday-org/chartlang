@@ -28,7 +28,7 @@ out[t] = sqrt(mean(dd^2 over the last `length` finite bars))
 
 ## Warmup
 
-length − 1
+length − 1 for the first value, 2 · (length − 1) for a full window
 
 ## Signature
 

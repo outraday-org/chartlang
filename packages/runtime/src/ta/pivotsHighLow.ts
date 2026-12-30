@@ -290,7 +290,7 @@ function scanDownPivot(
  *           lastHigh / lastLow = forward-filled latest confirmed pivot high / low ;
  *           unbrokenHighBreak = exists unbroken high < breakHigh ;
  *           unbrokenLowBreak  = exists unbroken low  > breakLow
- * @warmup   max(highLeftLength + highRightLength, lowLeftLength + lowRightLength)
+ * @warmup   at least max(highLeftLength + highRightLength, lowLeftLength + lowRightLength); NaN until a pivot occurs
  * @anchors  highLeftLength, highRightLength, lowLeftLength, lowRightLength, leftLength, rightLength
  * @since 0.2
  * @stable

@@ -99,12 +99,12 @@ execution order for the same reason; the real dependencies are in the table.
 
 | # | Title | Repo / package | Dependencies | Complexity |
 |---|-------|----------------|--------------|------------|
-| 1 | [Timezone transition table](./1-runtime-timezone-table.md) | chartlang / runtime, scripts, CI | None | High |
-| 2 | [DST-correct `time.*` and `session.*`](./2-runtime-time-session-dst.md) | chartlang / runtime, conformance, host-quickjs test | 1 | Medium |
-| 3 | [Session volume profile in exchange time](./3-runtime-session-volume-profile-tz.md) | chartlang / runtime, conformance test | 2 | Medium |
-| 4 | [Warmup manifest contract](./4-core-warmup-contract.md) | chartlang / core | None | Medium |
-| 5 | [Compiler warmup extraction](./5-compiler-warmup-extraction.md) | chartlang / compiler, conformance, runtime JSDoc | 4 | High |
-| 6 | [Alert runner uses declared warmup](./6-alert-runner-warmup.md) | chartlang / alert-runner | 5 | Low |
+| 1 | [Timezone transition table](./X-1-runtime-timezone-table.md) | chartlang / runtime, scripts, CI | None | High |
+| 2 | [DST-correct `time.*` and `session.*`](./X-2-runtime-time-session-dst.md) | chartlang / runtime, conformance, host-quickjs test | 1 | Medium |
+| 3 | [Session volume profile in exchange time](./X-3-runtime-session-volume-profile-tz.md) | chartlang / runtime, conformance test | 2 | Medium |
+| 4 | [Warmup manifest contract](./X-4-core-warmup-contract.md) | chartlang / core | None | Medium |
+| 5 | [Compiler warmup extraction](./X-5-compiler-warmup-extraction.md) | chartlang / compiler, conformance, runtime JSDoc | 4 | High |
+| 6 | [Alert runner uses declared warmup](./X-6-alert-runner-warmup.md) | chartlang / alert-runner | 5 | Low |
 | 7 | [Release chartlang](./7-release-chartlang.md) | chartlang | 3, 6 | Medium |
 | 8 | [invinite: adopt the release](./8-invinite-adopt-release.md) | invinite | 7 | Medium |
 | 9 | [invinite: supply timezone and session](./9-invinite-syminfo-timezone-session.md) | invinite | 8 | High |

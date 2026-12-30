@@ -25,7 +25,7 @@ components that are NaN are skipped — count adjusts
 
 ## Warmup
 
-max(rsiLength, streakLength, rocLength) + 1
+max(rsiLength, streakLength + 1, rocLength + 1) for all three parts; emits from bar 1 as the average of the parts that exist
 
 ## Signature
 

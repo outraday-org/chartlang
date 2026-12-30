@@ -23,7 +23,7 @@ lower  = middle − multiplier · atr(length)
 
 ## Warmup
 
-length
+length − 1 (with the default EMA, `middle` alone emits from bar 0)
 
 ## Anchors
 

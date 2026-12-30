@@ -1,6 +1,6 @@
 # Warmup manifest contract
 
-> **Status: TODO**
+> **Status: DONE**
 
 ## Goal
 
@@ -155,7 +155,7 @@ explains the rule. The compiler does not emit the field until task 5.
 
 ## Acceptance Criteria
 
-- [ ] `resolveWarmup` answers for every valid expression and never throws.
-- [ ] Input values resolve exactly as in the runtime's `resolveInputs`.
-- [ ] Absent, incomplete and zero are three distinguishable results.
-- [ ] No emitted manifest changes yet.
+- [x] `resolveWarmup` answers for every valid expression and never throws.
+- [x] Input values resolve exactly as in the runtime's `resolveInputs`.
+- [x] Absent, incomplete and zero are three distinguishable results.
+- [x] No emitted manifest changes yet.

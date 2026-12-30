@@ -98,7 +98,7 @@ function weighted4(ring: Float64RingBuffer): number {
  *           num = (co0 + 2·co1 + 2·co2 + co3) / 6 ; den = (hl0 + 2·hl1 + 2·hl2 + hl3) / 6 ;
  *           rvgi   = sma(num, length) / sma(den, length) ; NaN on den === 0 ;
  *           signal = (rvgi[0] + 2·rvgi[1] + 2·rvgi[2] + rvgi[3]) / 6
- * @warmup   length + 3 (numerator / denominator defined at bar 3 ; sma defined `length − 1` bars later ; signal needs another 3)
+ * @warmup   length + 2 for `rvgi`, length + 5 for `signal`
  * @since 0.2
  * @stable
  *

@@ -1101,9 +1101,10 @@ export type UlcerIndexOpts = Readonly<{ offset?: number; lineStyle?: PlotLineSty
 export type VolOpts = Readonly<{ offset?: number }>;
 
 /**
- * Options bag for `ta.vwap`. `source` selects the per-bar price
- * (default `"hlc3"` per Pine). `offset` shifts the read window
- * backwards.
+ * Options bag for `ta.vwap`. `source` selects the per-bar price. When
+ * omitted, a bar counts with the host's `Bar.vwap` if it has one, else
+ * with `hlc3`; `"hlc3"` always means `hlc3`. `offset` shifts the read
+ * window backwards.
  *
  * @formula  vwap = Σ(source · volume) / Σ(volume) per session window
  * @since 0.2
@@ -1222,9 +1223,11 @@ export type AnchoredVolumeProfileResult = Readonly<{
 /**
  * Options bag for `ta.sessionVolumeProfile`. `sessionStart` is an
  * explicit UTC millisecond boundary override; omitted values derive the
- * current session from `syminfo.session` when adapters provide it, or
- * UTC-day fallback boundaries otherwise. `rowSize`, `valueAreaPct`,
- * `offset`, and `bucketColor` mirror the other volume-profile primitives.
+ * current session from the start of `syminfo.session` in
+ * `syminfo.timezone` (UTC when that is empty) when adapters provide a
+ * session, or UTC-day fallback boundaries otherwise. `rowSize`,
+ * `valueAreaPct`, `offset`, and `bucketColor` mirror the other
+ * volume-profile primitives.
  *
  * @formula  N/A — see `ta.sessionVolumeProfile` JSDoc
  * @since 0.5
@@ -1864,8 +1867,8 @@ export type ChandelierOpts = Readonly<{
  * The two-series result of `ta.chandelier` — `long` is the trailing
  * stop for long trades (`highest(high, length) − multiplier · atr`),
  * `short` is the trailing stop for short trades (`lowest(low, length)
- * + multiplier · atr`). Both Series carry NaN through the
- * `length`-bar warmup (ATR + highest/lowest sub-slots' warmups).
+ * + multiplier · atr`). Both Series carry NaN for the first
+ * `length − 1` bars (ATR + highest/lowest sub-slots' warmups).
  *
  * @formula  long  = highest(high, length) − multiplier · atr(length) ;
  *           short = lowest(low,   length) + multiplier · atr(length)

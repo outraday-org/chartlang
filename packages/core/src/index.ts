@@ -37,8 +37,12 @@ export type {
     Time,
     Volume,
     VolumeSeries,
+    WarmupDeclaration,
+    WarmupExpr,
 } from "./types.js";
 export { isCompiledScriptBundle } from "./types.js";
+export { MAX_WARMUP_BARS, resolveWarmup } from "./warmup.js";
+export type { ResolvedWarmup } from "./warmup.js";
 export { intervalToSeconds } from "./interval/intervalToSeconds.js";
 export {
     defineAlert,

@@ -16,13 +16,16 @@ pipeline.
 
 ## Warmup
 
-NaN until a session window has positive volume; missing
-`syminfo.session` falls back to UTC-day boundaries.
+NaN until a session window has positive volume. The bar
+stamped exactly at the session start is not counted.
+Without a usable `syminfo.session` the profile resets each
+UTC day, whatever `syminfo.timezone` says.
 
 ## Anchors
 
-`syminfo.session` descriptor, or `opts.sessionStart`
-override when provided.
+Start of the `syminfo.session` window in `syminfo.timezone`
+(UTC when that is empty or not a listed zone), daylight
+saving included, or `opts.sessionStart` when provided.
 
 ## Signature
 

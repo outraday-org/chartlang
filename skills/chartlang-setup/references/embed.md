@@ -59,6 +59,30 @@ a TanStack Start server route deployed as a Netlify Function — it
 exposes `POST /api/compile` and ships the response to the browser
 editor.
 
+### How much history to load
+
+`manifest.warmup` declares the history the script's `ta.*` calls need, as an
+expression over its inputs. Evaluate it for the inputs in use:
+
+```ts
+import { resolveWarmup } from "@invinite-org/chartlang-core";
+import type { ScriptManifest } from "@invinite-org/chartlang-core";
+
+declare const manifest: ScriptManifest;
+
+const need = resolveWarmup(manifest, { length: 200 });
+const MY_FLOOR = 1_000;
+const bars = need?.complete ? need.bars : Math.max(need?.bars ?? 0, MY_FLOOR);
+```
+
+- `bars` includes the current bar and is at most 5,000 (`capped` says so).
+- `complete: false` means `bars` is only a lower bound: the script uses a
+  `state.*` slot, another script's output, a data-dependent primitive, or a length
+  the compiler could not follow. Keep a floor of your own.
+- `null` means unknown (a manifest from a compiler before 1.20), not zero.
+- Do not size history from `maxLookback`. It sizes the runtime's ring buffers and
+  is `0` for `ta.sma(bar.close, 200)`.
+
 ## 2. Host the bundle
 
 The compiled `moduleSource` is a self-contained ESM string with an

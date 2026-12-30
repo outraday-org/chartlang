@@ -58,7 +58,7 @@ unbrokenLowBreak  = exists unbroken low  > breakLow
 
 ## Warmup
 
-max(highLeftLength + highRightLength, lowLeftLength + lowRightLength)
+at least max(highLeftLength + highRightLength, lowLeftLength + lowRightLength); NaN until a pivot occurs
 
 ## Anchors
 

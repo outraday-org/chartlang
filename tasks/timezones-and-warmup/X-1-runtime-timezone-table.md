@@ -1,6 +1,6 @@
 # Timezone transition table
 
-> **Status: TODO**
+> **Status: DONE**
 
 ## Goal
 
@@ -176,11 +176,11 @@ coverage, `pnpm test:scripts`, `pnpm docs:check`, `pnpm bench:ci`,
 
 ## Acceptance Criteria
 
-- [ ] New York, London and Sydney transitions are exact to the minute.
-- [ ] Gap and overlap follow the documented rule.
-- [ ] No `Date` or `Intl` in any runtime source file touched.
-- [ ] `pnpm tz:gate` runs in CI and passes on Node 20 and 22.
-- [ ] `pnpm docs:check`, `pnpm lint` and `pnpm format:check` pass with the
+- [x] New York, London and Sydney transitions are exact to the minute.
+- [x] Gap and overlap follow the documented rule.
+- [x] No `Date` or `Intl` in any runtime source file touched.
+- [x] `pnpm tz:gate` runs in CI and passes on Node 20 and 22.
+- [x] `pnpm docs:check`, `pnpm lint` and `pnpm format:check` pass with the
       generated file in place.
-- [ ] Dispatcher growth measured and within budget.
-- [ ] Existing goldens and conformance hashes unchanged.
+- [x] Dispatcher growth measured and within budget.
+- [x] Existing goldens and conformance hashes unchanged.

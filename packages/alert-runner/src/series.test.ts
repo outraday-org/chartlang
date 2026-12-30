@@ -13,6 +13,7 @@ import {
     TWIN_FEEDS,
     UP_BAR_ALERT,
     compiled,
+    smaOf,
     walk,
 } from "./__fixtures__/scripts.js";
 import { toRuntimeBar } from "./bar.js";
@@ -437,6 +438,30 @@ export default defineIndicator({
                 plotSlots: [fast],
             }),
         ).rejects.toMatchObject({ code: "invalid-argument" });
+    });
+});
+
+describe("declared warm-up of a producer", () => {
+    it("sizes history like the alert runner and has a value on the first live bar", async () => {
+        const source = smaOf("inputs.length");
+        const script = await compiled(source);
+        const [slot] = slotsOf(script) as [string];
+        const inputs = { length: 1_500 };
+        const producer = await series(source, { inputs });
+        expect(producer.requiredHistory()).toBe(1_500);
+        expect(producer.requiredHistory()).toBe(
+            requiredHistoryFor(script.manifest, DEFAULT_MIN_WARM_UP_BARS, inputs),
+        );
+        const bars = walk(1_501);
+        const warm = await producer.warmUp(bars.slice(0, 1_500));
+        expect(warm.plots[slot]?.findIndex(Number.isFinite)).toBe(1_499);
+        const live = await producer.onBarClose(bars[1_500] as AlertBar);
+        expect(live.plots[slot]).toBeGreaterThan(0);
+        producer.dispose();
+
+        const short = await series(source, { minWarmUpBars: 0 });
+        expect(short.requiredHistory()).toBe(200);
+        short.dispose();
     });
 });
 

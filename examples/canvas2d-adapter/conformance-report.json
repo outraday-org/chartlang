@@ -1,7 +1,7 @@
 {
     "adapterName": "Canvas 2D Reference Adapter (default)",
     "generatedBy": "@invinite-org/chartlang-conformance@1.7.0",
-    "passed": 267,
+    "passed": 268,
     "failed": 0,
     "scenarios": [
         {
@@ -37,6 +37,12 @@
         {
             "id": "calendar-session",
             "title": "time.* calendar fields + session.isOpen emit a stable finite series",
+            "status": "pass",
+            "failures": []
+        },
+        {
+            "id": "calendar-session-dst",
+            "title": "time.* and session.isOpen follow daylight saving in America/New_York",
             "status": "pass",
             "failures": []
         },

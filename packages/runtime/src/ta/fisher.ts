@@ -120,7 +120,7 @@ function computeStep(
  *           NaN at fisher if |x| ≥ 1 (recurrence held) ;
  *           fisher     = 0.5 · ln((1 + x) / (1 − x)) + 0.5 · prevFisher ;
  *           trigger[t] = prevFisher (the value of fisher before this close)
- * @warmup   length (first defined `fisher` at bar `length - 1`; first defined `trigger` at bar `length`)
+ * @warmup   length − 1 for `fisher`, length for `trigger` (which reads the 0 seed from bar 1)
  * @since 0.2
  * @stable
  *

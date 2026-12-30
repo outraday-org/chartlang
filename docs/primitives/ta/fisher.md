@@ -28,7 +28,7 @@ trigger[t] = prevFisher (the value of fisher before this close)
 
 ## Warmup
 
-length (first defined `fisher` at bar `length - 1`; first defined `trigger` at bar `length`)
+length − 1 for `fisher`, length for `trigger` (which reads the 0 seed from bar 1)
 
 ## Signature
 

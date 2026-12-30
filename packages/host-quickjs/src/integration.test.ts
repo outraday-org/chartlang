@@ -2,7 +2,11 @@
 // See the LICENSE file in the repo root for full license text.
 
 import { capabilities } from "@invinite-org/chartlang-adapter-kit";
-import type { Capabilities, PlotOverride } from "@invinite-org/chartlang-adapter-kit";
+import type {
+    AdapterSymInfo,
+    Capabilities,
+    PlotOverride,
+} from "@invinite-org/chartlang-adapter-kit";
 import type { Bar, ScriptManifest } from "@invinite-org/chartlang-core";
 import { feedKey } from "@invinite-org/chartlang-core";
 import { createWorkerBoot, createWorkerHost } from "@invinite-org/chartlang-host-worker";
@@ -11,6 +15,8 @@ import type {
     WorkerBootScope,
     WorkerLike,
 } from "@invinite-org/chartlang-host-worker";
+import { buildBundleFromModule, createScriptRunner } from "@invinite-org/chartlang-runtime";
+import type { CompiledModuleExport } from "@invinite-org/chartlang-runtime";
 import { describe, expect, it } from "vitest";
 
 import { createQuickJsHost } from "./createQuickJsHost.js";
@@ -19,6 +25,10 @@ type ScriptFixture = Readonly<{
     name: string;
     source: string;
     manifest: ScriptManifest;
+    /** Defaults to `bars(10)`. */
+    bars?: ReadonlyArray<Bar>;
+    /** `session` and `timezone` get declared, along with every plot kind. */
+    symInfo?: AdapterSymInfo;
 }>;
 
 function makeCapabilities(): Capabilities {
@@ -116,7 +126,75 @@ export default {
 `;
 }
 
+// Around the New York open in January and July 2026, then both sides of the
+// 2026-03-08 and 2026-11-01 clock changes.
+const NEW_YORK_BARS: ReadonlyArray<Bar> = [
+    Date.UTC(2026, 0, 15, 14, 29),
+    Date.UTC(2026, 0, 15, 14, 30),
+    Date.UTC(2026, 2, 8, 6, 59),
+    Date.UTC(2026, 2, 8, 7, 0),
+    Date.UTC(2026, 6, 15, 13, 29),
+    Date.UTC(2026, 6, 15, 13, 30),
+    Date.UTC(2026, 10, 1, 5, 59),
+    Date.UTC(2026, 10, 1, 6, 0),
+].map((time, index) => ({ ...bars(1)[0], time, close: index + 1 }));
+
+const NEW_YORK_FIXTURE: ScriptFixture = {
+    name: "New York time and session",
+    manifest: manifest("New York time and session"),
+    bars: NEW_YORK_BARS,
+    source: source(
+        manifest("New York time and session"),
+        `({ bar, time, session, plot }) => {
+            const ny = "America/New_York";
+            const t = bar.time;
+            plot("parity.ny:1:1#0", time.hour(t, ny), {});
+            plot("parity.ny:1:2#0", session.isOpen(t, "0930-1600", ny) ? 1 : 0, {});
+            plot("parity.ny:1:3#0", time.timestamp(time.year(t, ny), time.month(t, ny),
+                time.dayofmonth(t, ny), 2, 30, 0, ny), {});
+        }`,
+    ),
+};
+
+const NEW_YORK_PROFILE_FIXTURE: ScriptFixture = {
+    name: "New York session volume profile",
+    manifest: manifest("New York session volume profile"),
+    symInfo: { session: "0930-1600", timezone: "America/New_York" },
+    // The minute before, at and after 09:30 New York time, winter and summer.
+    bars: [Date.UTC(2026, 0, 15, 14, 30), Date.UTC(2026, 6, 15, 13, 30)]
+        .flatMap((open) => [open - 60_000, open, open + 60_000])
+        .map((time, index) => ({ ...bars(6)[index], time })),
+    source: source(
+        manifest("New York session volume profile"),
+        `({ ta, plot }) => {
+            const vp = ta.sessionVolumeProfile("parity.svp:1:1#0", { rowSize: 12 });
+            plot("parity.svp:1:2#0", vp.poc, {});
+            plot("parity.svp:1:3#0", vp.buckets.reduce((sum, b) => sum + b.volume, 0), {});
+        }`,
+    ),
+};
+
+/** The shared capabilities, widened by what a fixture's `symInfo` needs. */
+function hostOptions(fixture: ScriptFixture): {
+    capabilities: Capabilities;
+    symInfo?: AdapterSymInfo;
+} {
+    const base = makeCapabilities();
+    const { symInfo } = fixture;
+    if (symInfo === undefined) return { capabilities: base };
+    return {
+        capabilities: {
+            ...base,
+            plots: capabilities.allPhase5Plots(),
+            symInfoFields: new Set(["session", "timezone"]),
+        },
+        symInfo,
+    };
+}
+
 const FIXTURES: ReadonlyArray<ScriptFixture> = [
+    NEW_YORK_FIXTURE,
+    NEW_YORK_PROFILE_FIXTURE,
     {
         name: "constant plot",
         manifest: manifest("constant plot"),
@@ -180,7 +258,7 @@ async function runWorker(fixture: ScriptFixture): Promise<string> {
     const { worker, scope } = pair();
     createWorkerBoot(scope);
     const host = createWorkerHost({
-        capabilities: makeCapabilities(),
+        ...hostOptions(fixture),
         workerLike: worker,
     });
     const compiled: HostCompiledScript = {
@@ -188,22 +266,42 @@ async function runWorker(fixture: ScriptFixture): Promise<string> {
         manifest: fixture.manifest,
     };
     await host.load(compiled);
-    await host.push({ kind: "history", bars: bars(10) });
+    await host.push({ kind: "history", bars: fixture.bars ?? bars(10) });
     await new Promise((resolve) => setTimeout(resolve, 0));
     const emissions = await host.drain();
     host.dispose();
     return JSON.stringify(emissions);
 }
 
+// Parity, not speed: the default 1 ms budget is wall-clock and covers a whole
+// history push, so whether it aborts depends on machine load.
+const PARITY_STEP_BUDGET_MS = 1_000;
+
 async function runQuickJs(fixture: ScriptFixture): Promise<string> {
-    const host = createQuickJsHost({ capabilities: makeCapabilities() });
+    const host = createQuickJsHost({
+        ...hostOptions(fixture),
+        limits: { maxStepMs: PARITY_STEP_BUDGET_MS },
+    });
     await host.load({
         moduleSource: fixture.source,
         manifest: fixture.manifest,
     });
-    await host.push({ kind: "history", bars: bars(10) });
+    await host.push({ kind: "history", bars: fixture.bars ?? bars(10) });
     const emissions = await host.drain();
     host.dispose();
+    return JSON.stringify(emissions);
+}
+
+async function runInProcess(fixture: ScriptFixture): Promise<string> {
+    const url = `data:text/javascript;charset=utf-8,${encodeURIComponent(fixture.source)}`;
+    const module = (await import(/* @vite-ignore */ url)) as CompiledModuleExport;
+    const runner = createScriptRunner({
+        compiled: buildBundleFromModule(module),
+        ...hostOptions(fixture),
+    });
+    await runner.push({ kind: "history", bars: fixture.bars ?? bars(10) });
+    const emissions = runner.drain();
+    await runner.dispose();
     return JSON.stringify(emissions);
 }
 
@@ -627,10 +725,48 @@ async function runQuickJsCloseTimes(): Promise<ReadonlyArray<number | null>> {
 
 describe("host-quickjs integration parity", () => {
     for (const fixture of FIXTURES) {
-        it(`matches host-worker emissions for ${fixture.name}`, async () => {
-            await expect(runQuickJs(fixture)).resolves.toBe(await runWorker(fixture));
+        it(`matches host-worker and in-process emissions for ${fixture.name}`, async () => {
+            const worker = await runWorker(fixture);
+            await expect(runQuickJs(fixture)).resolves.toBe(worker);
+            await expect(runInProcess(fixture)).resolves.toBe(worker);
         });
     }
+
+    it("follows daylight saving in New York inside QuickJS", async () => {
+        const drained = JSON.parse(await runQuickJs(NEW_YORK_FIXTURE)) as {
+            plots: ReadonlyArray<{ slotId: string; value: number | null }>;
+            diagnostics: ReadonlyArray<unknown>;
+        };
+        const values = (slotId: string) =>
+            drained.plots.filter((p) => p.slotId === slotId).map((p) => p.value);
+        expect(values("parity.ny:1:1#0")).toEqual([9, 9, 1, 3, 9, 9, 1, 1]);
+        expect(values("parity.ny:1:2#0")).toEqual([0, 1, 0, 0, 0, 1, 0, 0]);
+        // 02:30 local; on 2026-03-08 it does not exist and becomes 03:30 EDT.
+        const [january, march, july, november] = [
+            Date.UTC(2026, 0, 15, 7, 30),
+            Date.UTC(2026, 2, 8, 7, 30),
+            Date.UTC(2026, 6, 15, 6, 30),
+            Date.UTC(2026, 10, 1, 7, 30),
+        ];
+        expect(values("parity.ny:1:3#0")).toEqual(
+            [january, march, july, november].flatMap((t) => [t, t]),
+        );
+        expect(drained.diagnostics).toEqual([]);
+    });
+
+    it("resets the session volume profile at 09:30 New York time inside QuickJS", async () => {
+        const drained = JSON.parse(await runQuickJs(NEW_YORK_PROFILE_FIXTURE)) as {
+            plots: ReadonlyArray<{ slotId: string; value: number | null }>;
+            diagnostics: ReadonlyArray<unknown>;
+        };
+        const counted = drained.plots.filter((p) => p.slotId === "parity.svp:1:3#0");
+        // Bar volumes are 100..600. The bar at the start counts nowhere; the
+        // July bar before the start sees only the session of the day before.
+        const volumes = [100, 0, 300, 400, 0, 600];
+        expect(counted).toHaveLength(volumes.length);
+        counted.forEach((p, i) => expect(p.value).toBeCloseTo(volumes[i], 6));
+        expect(drained.diagnostics).toEqual([]);
+    });
 
     it("matches host-worker emissions for mount-time plot overrides", async () => {
         const quickjs = await runQuickJsWithOverrides();

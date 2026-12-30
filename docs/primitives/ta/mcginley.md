@@ -20,7 +20,7 @@ mc[t] = mc[t-1] + (src[t] − mc[t-1]) / (length · (src[t] / mc[t-1])^4)
 
 ## Warmup
 
-length
+length − 1
 
 ## Signature
 

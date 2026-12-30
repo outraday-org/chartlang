@@ -53,6 +53,40 @@ describe("buildManifest", () => {
         expect(manifest.siblings?.[0]?.compilerVersion).toBe(COMPILER_VERSION);
     });
 
+    it("freezes the warmup expression at every level and omits an absent one", () => {
+        const base = {
+            name: "demo",
+            kind: "indicator",
+            capabilities: ["indicators"],
+            requestedIntervals: [],
+            userPickableInterval: false,
+            seriesCapacities: {},
+            maxLookback: 0,
+            inputs: {},
+        } as const;
+        const warmup = {
+            offset: {
+                op: "max",
+                args: [
+                    { op: "add", args: [{ op: "mul", by: 2, arg: { op: "input", key: "a" } }, -2] },
+                    19,
+                ],
+            },
+            complete: false,
+        } as const;
+        const manifest = buildManifest({ ...base, warmup });
+        expect(manifest.warmup).toEqual(warmup);
+        expect(manifest.warmup).not.toBe(warmup);
+        const expectFrozen = (value: unknown): void => {
+            expect(Object.isFrozen(value)).toBe(true);
+            if (typeof value === "object" && value !== null) {
+                Object.values(value).forEach(expectFrozen);
+            }
+        };
+        expectFrozen(manifest.warmup);
+        expect("warmup" in buildManifest(base)).toBe(false);
+    });
+
     it("returns a recursively-frozen manifest", () => {
         const manifest = buildManifest({
             name: "demo",

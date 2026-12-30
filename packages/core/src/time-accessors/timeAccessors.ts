@@ -14,8 +14,9 @@ const sentinel = (name: string): never => {
  * back to `"UTC"` when that is empty. Authors never touch `Date`/`Intl` (both
  * are banned on the script path) — the runtime owns the epoch math.
  *
- * v1 resolves UTC and fixed-offset zones only; a DST zone resolves to UTC plus
- * a one-time diagnostic (see the determinism note in the docs).
+ * Fixed offsets and the bundled exchange zones (e.g. `"America/New_York"`)
+ * resolve with daylight saving; any other name counts as UTC plus a one-time
+ * diagnostic.
  *
  * The runtime replaces this compile-time callable hole with a real namespace
  * through `ComputeContext.time`.
@@ -123,7 +124,8 @@ export const time = Object.freeze({
      * Build a `Time` (UTC ms epoch) from calendar fields. `month` is `1..12`
      * and `day` is `1..31`; `hour`/`minute`/`second` default to `0`. The
      * fields are interpreted in `tz` (default `syminfo.timezone`, fallback
-     * `"UTC"`).
+     * `"UTC"`). A local time skipped by a clock change moves forward by the
+     * skipped amount; a repeated one resolves to its first occurrence.
      *
      * @since 1.5
      * @stable

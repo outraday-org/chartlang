@@ -13,6 +13,18 @@ function printFile(file: ts.SourceFile): string {
 }
 
 describe("transformAndAnalyse", () => {
+    it("declares a warmup for an analysed script, and none for a rejected one", () => {
+        const script = (body: string) =>
+            `import { defineIndicator } from "@invinite-org/chartlang-core";
+export default defineIndicator({ name: "w", apiVersion: 1, compute({ ta }) { ${body} } });`;
+        const opts = { sourcePath: "demo.chart.ts" };
+        const { manifest } = transformAndAnalyse(script("void ta;"), opts);
+        expect(manifest.warmup).toEqual({ offset: 0, complete: true });
+        const rejected = transformAndAnalyse(script("while (true) { void ta; }"), opts);
+        expect(rejected.diagnostics.some(({ severity }) => severity === "error")).toBe(true);
+        expect("warmup" in rejected.manifest).toBe(false);
+    });
+
     it("transforms an EMA-cross script and produces 4 callsite ids", () => {
         const result = transformAndAnalyse(EMA_CROSS, {
             sourcePath: "ema-cross.chart.ts",

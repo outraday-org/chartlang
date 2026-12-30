@@ -9,6 +9,7 @@ import {
     type bgcolor,
     defineIndicator,
     type isCompiledScriptBundle,
+    type resolveWarmup,
     ta,
 } from "./index.js";
 import type {
@@ -35,6 +36,7 @@ import type {
     RequestNamespace,
     RequestSecurityOpts,
     RequestedFeed,
+    ResolvedWarmup,
     ScaleAxis,
     ScriptManifest,
     ScriptOverrides,
@@ -51,6 +53,8 @@ import type {
     ValueFormat,
     Volume,
     VolumeSeries,
+    WarmupDeclaration,
+    WarmupExpr,
 } from "./index.js";
 
 describe("public type surface", () => {
@@ -204,6 +208,33 @@ describe("public type surface", () => {
             maxLookback: 0,
         };
         void runtimeBuilt;
+    });
+
+    it("ScriptManifest exposes an OPTIONAL warmup declaration", () => {
+        expectTypeOf<ScriptManifest["warmup"]>().toEqualTypeOf<WarmupDeclaration | undefined>();
+        // Optional for the same reason as `compilerVersion`: absent means
+        // unknown, and a runtime-built manifest has nothing to declare.
+        const undeclared: ScriptManifest = {
+            apiVersion: 1,
+            kind: "indicator",
+            name: "demo",
+            inputs: {},
+            capabilities: ["indicators"],
+            requestedIntervals: [],
+            userPickableInterval: false,
+            seriesCapacities: {},
+            maxLookback: 0,
+        };
+        const declared: ScriptManifest = {
+            ...undeclared,
+            warmup: {
+                offset: { op: "add", args: [{ op: "input", key: "length" }, -1] },
+                complete: true,
+            },
+        };
+        void declared;
+        expectTypeOf<WarmupDeclaration["offset"]>().toEqualTypeOf<WarmupExpr>();
+        expectTypeOf<ReturnType<typeof resolveWarmup>>().toEqualTypeOf<ResolvedWarmup | null>();
     });
 
     it("ScriptManifest exposes the subpane-routing overlay flag", () => {

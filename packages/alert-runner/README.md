@@ -29,7 +29,8 @@ pnpm add @invinite-org/chartlang-alert-runner @invinite-org/chartlang-compiler
 - `snapshotFidelityOf(compiled)` — `"exact"` or `"lossy"` (state a snapshot
   cannot carry: no snapshots, pre-close by replay).
 - `validateAlertInputs(manifest, inputs, { externalSeries })`, `alertRunnerCapabilities(...)`,
-  `requiredHistoryFor(manifest, floor)`, `intervalMs(interval)`.
+  `requiredHistoryFor(manifest, floor, inputs)` (the history the script declares
+  in `manifest.warmup` for those inputs, at least `floor`), `intervalMs(interval)`.
 - `AlertRunnerError` (`code`: `aborted`, `runner-failed`, `invalid-inputs`, …).
 - Defaults: `DEFAULT_ALERT_RUNNER_LIMITS` (32 MiB heap, 250 ms and
   5,000,000 steps per guest call), `DEFAULT_MIN_WARM_UP_BARS` (1,000).

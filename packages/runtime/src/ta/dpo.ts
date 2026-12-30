@@ -95,7 +95,7 @@ function computeDpo(slot: DpoSlot, smaCurrent: number): number {
  * @formula  displacement = floor(length / 2) + 1 ;
  *           sma[i]        = mean(source[i − length + 1 ..= i]) ;
  *           dpo[i]        = source[i − displacement] − sma[i]
- * @warmup   length
+ * @warmup   length − 1
  * @since 0.2
  * @stable
  *

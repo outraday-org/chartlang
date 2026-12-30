@@ -1,6 +1,6 @@
 # DST-correct `time.*` and `session.*`
 
-> **Status: TODO**
+> **Status: DONE**
 
 ## Goal
 
@@ -180,9 +180,9 @@ different, correct results.
 
 ## Acceptance Criteria
 
-- [ ] New York session membership is right in January, July and on both
+- [x] New York session membership is right in January, July and on both
       transition days.
-- [ ] Half days and holidays apply in exchange time.
-- [ ] UTC and fixed-offset outputs are byte-identical to before.
-- [ ] All three hosts agree.
-- [ ] No document still claims DST zones are unsupported.
+- [x] Half days and holidays apply in exchange time.
+- [x] UTC and fixed-offset outputs are byte-identical to before.
+- [x] All three hosts agree.
+- [x] No document still claims DST zones are unsupported.

@@ -62,7 +62,7 @@ function getCtx(): RuntimeContext {
  *           kRaw = 100 · (rsi − ll) / (hh − ll) ; NaN if hh === ll ;
  *           k    = sma(kRaw, kSmoothing) ;
  *           d    = sma(k, dSmoothing)
- * @warmup   rsiLength + stochLength + kSmoothing + dSmoothing − 4
+ * @warmup   rsiLength + stochLength + kSmoothing + dSmoothing − 3 for full windows; `k` emits from bar rsiLength + kSmoothing and `d` dSmoothing − 1 bars later, because the high / low skip NaN
  * @since 0.2
  * @stable
  *

@@ -24,7 +24,7 @@ chop   = 100 · log10(sumTr / range) / log10(length)
 
 ## Warmup
 
-length
+length − 1
 
 ## Signature
 

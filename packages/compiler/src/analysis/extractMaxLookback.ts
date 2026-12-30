@@ -403,7 +403,21 @@ function isSeriesShapedAccess(
     return false;
 }
 
-function readZoneWarmup(
+/**
+ * The bars a `ta.supportResistanceZones` call replays. Options bound to an
+ * input count with the input's `max`, and options that cannot be read with the
+ * contract maxima, so the number is an upper bound for every input value within
+ * the declared range.
+ *
+ * @since 1.20
+ * @stable
+ * @example
+ *     // ta.supportResistanceZones({ lookback: 100, minSpan: 10, leftBars: 5,
+ *     //     rightBars: 5, atrLength: 14 }) -> 124
+ *     const fn: typeof readZoneWarmup = readZoneWarmup;
+ *     void fn;
+ */
+export function readZoneWarmup(
     call: ts.CallExpression,
     checker: ts.TypeChecker,
     scope: ts.Node,

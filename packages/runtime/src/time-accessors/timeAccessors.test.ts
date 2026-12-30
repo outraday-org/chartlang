@@ -20,6 +20,17 @@ function utc() {
     );
 }
 
+function withReporter() {
+    const onDst = vi.fn();
+    const time = createTimeNamespace(
+        () => "UTC",
+        () => 0,
+        () => 0,
+        onDst,
+    );
+    return { time, onDst };
+}
+
 describe("createTimeNamespace — calendar fields (UTC)", () => {
     const time = utc();
 
@@ -80,16 +91,57 @@ describe("createTimeNamespace — tz resolution", () => {
         expect(time.dayofweek(t, "+01:00")).toBe(4); // Wednesday
     });
 
-    it("a DST zone falls back to UTC and flags onDstUnsupported", () => {
-        const onDst = vi.fn();
-        const time = createTimeNamespace(
-            () => "UTC",
-            () => 0,
-            () => 0,
-            onDst,
-        );
-        expect(time.hour(FIXTURE, "America/New_York")).toBe(13); // UTC fallback
-        expect(onDst).toHaveBeenCalledWith("America/New_York");
+    it("an unlisted zone falls back to UTC and flags onDstUnsupported", () => {
+        const { time, onDst } = withReporter();
+        expect(time.hour(FIXTURE, "Antarctica/Troll")).toBe(13); // UTC fallback
+        expect(onDst).toHaveBeenCalledWith("Antarctica/Troll");
+    });
+
+    it("a bundled zone uses the offset at the instant and flags nothing", () => {
+        const { time, onDst } = withReporter();
+        const ny = "America/New_York";
+        expect(time.hour(Date.UTC(2026, 0, 15, 14, 30), ny)).toBe(9); // EST
+        expect(time.hour(Date.UTC(2026, 6, 15, 14, 30), ny)).toBe(10); // EDT
+        // 2026-03-08: 01:59 EST is followed by 03:00 EDT.
+        expect(time.hour(Date.UTC(2026, 2, 8, 6, 59), ny)).toBe(1);
+        expect(time.hour(Date.UTC(2026, 2, 8, 7, 0), ny)).toBe(3);
+        // 2026-11-01: 01:59 EDT is followed by 01:00 EST.
+        expect(time.hour(Date.UTC(2026, 10, 1, 5, 59), ny)).toBe(1);
+        expect(time.hour(Date.UTC(2026, 10, 1, 6, 0), ny)).toBe(1);
+        expect(time.hour(Date.UTC(2026, 10, 1, 7, 0), ny)).toBe(2);
+        expect(onDst).not.toHaveBeenCalled();
+    });
+
+    it("reads the date and weekday in the bundled zone", () => {
+        const time = utc();
+        const t = Date.UTC(2026, 0, 5, 2, 0); // Monday 02:00Z, Sunday 21:00 in New York
+        expect(time.dayofweek(t)).toBe(2);
+        expect(time.dayofweek(t, "America/New_York")).toBe(1);
+        expect(time.dayofmonth(t, "America/New_York")).toBe(4);
+    });
+
+    it("flags an unlisted zone even when t is non-finite", () => {
+        const { time, onDst } = withReporter();
+        const zone = "Antarctica/Troll";
+        const reads = [
+            () => time.year(Number.NaN, zone),
+            () => time.dayofweek(Number.NaN, zone),
+            () => time.timeClose(Number.NaN, zone),
+            () => time.timestamp(2026, 13, 1, 0, 0, 0, zone),
+        ];
+        for (const [index, read] of reads.entries()) {
+            expect(read()).toBeNaN();
+            expect(onDst).toHaveBeenCalledTimes(index + 1);
+        }
+    });
+
+    it("answers NaN without a flag for a bundled zone and a non-finite t", () => {
+        const { time, onDst } = withReporter();
+        for (const t of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+            expect(time.hour(t, "America/New_York")).toBeNaN();
+            expect(time.dayofweek(t, "America/New_York")).toBeNaN();
+        }
+        expect(onDst).not.toHaveBeenCalled();
     });
 });
 
@@ -110,6 +162,22 @@ describe("createTimeNamespace — timestamp", () => {
     it("applies the offset (fields are interpreted in tz)", () => {
         // 2024-01-02T00:00 local in +02:00 is 2023-01-01T22:00Z.
         expect(time.timestamp(2024, 1, 2, 0, 0, 0, "+02:00")).toBe(Date.UTC(2024, 0, 1, 22, 0, 0));
+    });
+
+    it("interprets the fields in a bundled zone at that date's offset", () => {
+        const ny = "America/New_York";
+        expect(time.timestamp(2026, 1, 15, 9, 30, 0, ny)).toBe(Date.UTC(2026, 0, 15, 14, 30));
+        expect(time.timestamp(2026, 7, 15, 9, 30, 0, ny)).toBe(Date.UTC(2026, 6, 15, 13, 30));
+    });
+
+    it("moves a skipped local time forward and takes the first of a repeated one", () => {
+        const ny = "America/New_York";
+        // 02:30 does not exist on 2026-03-08; it becomes 03:30 EDT.
+        const gap = time.timestamp(2026, 3, 8, 2, 30, 0, ny);
+        expect(gap).toBe(Date.UTC(2026, 2, 8, 7, 30));
+        expect(time.hour(gap, ny)).toBe(3);
+        // 01:30 happens twice on 2026-11-01; the first pass is EDT.
+        expect(time.timestamp(2026, 11, 1, 1, 30, 0, ny)).toBe(Date.UTC(2026, 10, 1, 5, 30));
     });
 
     it("returns NaN for out-of-range or non-integer fields", () => {
@@ -138,7 +206,7 @@ describe("createTimeNamespace — timeClose", () => {
         expect(time.timeClose(FIXTURE)).toBe(FIXTURE + 60_000);
     });
 
-    it("flags a DST tz even though the close instant is tz-invariant", () => {
+    it("flags an unlisted tz even though the close instant is tz-invariant", () => {
         const onDst = vi.fn();
         const time = createTimeNamespace(
             () => "UTC",
@@ -147,7 +215,9 @@ describe("createTimeNamespace — timeClose", () => {
             onDst,
         );
         expect(time.timeClose(FIXTURE, "Europe/London")).toBe(FIXTURE + 60_000);
-        expect(onDst).toHaveBeenCalledWith("Europe/London");
+        expect(onDst).not.toHaveBeenCalled();
+        expect(time.timeClose(FIXTURE, "Antarctica/Troll")).toBe(FIXTURE + 60_000);
+        expect(onDst).toHaveBeenCalledWith("Antarctica/Troll");
     });
 });
 
@@ -231,26 +301,41 @@ function oneBar(time: number): Bar {
 }
 
 describe("buildTimeNamespace — install + diagnostic dedup", () => {
-    it("defaults tz from syminfo.timezone and dedupes the DST diagnostic", () => {
+    it("defaults tz from syminfo.timezone and dedupes the unlisted-zone diagnostic", () => {
         const diagnostics = harness([oneBar(FIXTURE)], 8, (_bar, ctx) => {
             ctx.views.syminfo = makeSymInfoView({ timezone: "+02:00" }, new Set(["timezone"]));
             const time = buildTimeNamespace(ctx, () => 0);
             // Default tz (+02:00) shifts the hour.
             expect(time.hour(FIXTURE)).toBe(15);
-            // Two DST-zone reads → exactly one diagnostic for that tz.
-            time.year(FIXTURE, "America/New_York");
-            time.month(FIXTURE, "America/New_York");
-            // A different DST tz warns again.
+            // Two unlisted-zone reads → exactly one diagnostic for that tz.
+            time.year(FIXTURE, "Antarctica/Troll");
+            time.month(FIXTURE, "Antarctica/Troll");
+            // A different unlisted tz warns again; a bundled one never does.
+            time.year(FIXTURE, "Mars/Olympus");
             time.year(FIXTURE, "Europe/London");
             return ctx.emissions.diagnostics;
         });
         const codes = diagnostics[0].filter((d) => d.code === "tz-dst-unsupported");
         expect(codes).toHaveLength(2);
-        expect(codes[0].message).toContain("America/New_York");
-        expect(codes[0].slotId).toBeNull();
-        expect(codes.map((d) => d.message)).toContainEqual(
-            expect.stringContaining("Europe/London"),
+        expect(codes[0].message).toBe(
+            "Timezone `Antarctica/Troll` is not in this build's timezone table; calendar fields used UTC.",
         );
+        expect(codes[0].slotId).toBeNull();
+        expect(codes[1].message).toContain("Mars/Olympus");
+    });
+
+    it("defaults to a bundled syminfo.timezone, and an explicit tz wins", () => {
+        const t = Date.UTC(2026, 6, 15, 14, 30);
+        const out = harness([oneBar(t)], 8, (_bar, ctx) => {
+            ctx.views.syminfo = makeSymInfoView(
+                { timezone: "America/New_York" },
+                new Set(["timezone"]),
+            );
+            const time = buildTimeNamespace(ctx, () => 0);
+            const hours = [time.hour(t), time.hour(t, "Europe/London"), time.hour(t, "UTC")];
+            return { hours, diagnostics: [...ctx.emissions.diagnostics] };
+        });
+        expect(out[0]).toEqual({ hours: [10, 15, 14], diagnostics: [] });
     });
 
     it("reads timeClose's interval from the live timeframe view", () => {

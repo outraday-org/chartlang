@@ -385,7 +385,7 @@ function tickStep(
  *           flip (up→down): bar.low ≤ candidateSar → sar = prevEp, ep = low, af = accStart ;
  *           flip (down→up): bar.high ≥ candidateSar → sar = prevEp, ep = high, af = accStart ;
  *           EP advance: new extreme widens ep, af = min(af + accStep, accMax)
- * @warmup   1
+ * @warmup   0 (bar 0 emits the seed; bar 1 decides the direction)
  * @anchors  accelerationStart, accelerationStep, accelerationMax
  * @since 0.2
  * @stable

@@ -153,7 +153,9 @@ Anchored Volume-Weighted Average Price — accumulates
 `anchorTime` (a UTC millisecond epoch the script author hard-codes
 or computes from a literal). Bars with `bar.time < anchorTime` emit
 `NaN`; the first bar with `bar.time ≥ anchorTime` starts the
-accumulation, which never resets.
+accumulation, which never resets. Without `opts.source`, a bar counts
+with the host's `Bar.vwap` when that is finite and positive, else with
+`hlc3`; an explicit `source: "hlc3"` always uses `hlc3`.
 
 **Sticky anchor.** The anchor is captured on the first call (slot
 init) and ignored on subsequent calls — the slot's anchor is
@@ -404,7 +406,7 @@ downstream max/min skip NaN entries via `Number.isFinite`).
 firstLow  = lowest(bar.low,   length) + multiplier · atr(length) ;
 long  = max(firstHigh over smoothingLength bars) ;
 short = min(firstLow  over smoothingLength bars)
-**Warmup:** length + smoothingLength − 1
+**Warmup:** length + smoothingLength − 2
 **Since:** 0.2 · stable
 
 ### ta.chandelier
@@ -434,7 +436,7 @@ just reads `series.current` from each sub-slot and recomputes.
 
 **Formula:** long  = highest(bar.high, length) − multiplier · atr(length) ;
 short = lowest(bar.low,   length) + multiplier · atr(length)
-**Warmup:** length
+**Warmup:** length − 1
 **Since:** 0.2 · stable
 
 ### ta.change
@@ -473,7 +475,7 @@ positive.
 range  = highest(high, length) − lowest(low, length) ;
 sumTr  = Σ TR over trailing length bars ;
 chop   = 100 · log10(sumTr / range) / log10(length)
-**Warmup:** length
+**Warmup:** length − 1
 **Since:** 0.2 · stable
 
 ### ta.cmf
@@ -539,7 +541,7 @@ pctRank    = 100 · #(roc1[i] < roc1[t]) / validWindowCount
              over i in [t − rocLength, t − 1] ;
 crsi       = (rsiClose + rsiStreak + pctRank) / 3 ;
 components that are NaN are skipped — count adjusts
-**Warmup:** max(rsiLength, streakLength, rocLength) + 1
+**Warmup:** max(rsiLength, streakLength + 1, rocLength + 1) for all three parts; emits from bar 1 as the average of the parts that exist
 **Since:** 0.2 · stable
 
 ### ta.coppock
@@ -715,7 +717,7 @@ carries the trailing `displacement + 1` bars so the
 **Formula:** displacement = floor(length / 2) + 1 ;
 sma[i]        = mean(source[i − length + 1 ..= i]) ;
 dpo[i]        = source[i − displacement] − sma[i]
-**Warmup:** length
+**Warmup:** length − 1
 **Since:** 0.2 · stable
 
 ### ta.ema
@@ -829,7 +831,7 @@ x          = 0.66 · normalised + 0.67 · prevX ;
 NaN at fisher if |x| ≥ 1 (recurrence held) ;
 fisher     = 0.5 · ln((1 + x) / (1 − x)) + 0.5 · prevFisher ;
 trigger[t] = prevFisher (the value of fisher before this close)
-**Warmup:** length (first defined `fisher` at bar `length - 1`; first defined `trigger` at bar `length`)
+**Warmup:** length − 1 for `fisher`, length for `trigger` (which reads the 0 seed from bar 1)
 **Since:** 0.2 · stable
 
 ### ta.fixedRangeVolumeProfile
@@ -930,7 +932,7 @@ half   = WMA(source, halfLen) ;
 full   = WMA(source, length) ;
 diff   = 2 · half − full ;
 out    = WMA(diff, sqrtLen)
-**Warmup:** length + ceil(sqrt(length)) − 2
+**Warmup:** length + round(sqrt(length)) − 2
 **Since:** 0.2 · stable
 
 ### ta.ichimoku
@@ -1015,7 +1017,7 @@ NaN across all outputs while the trailing window is unwarmed.
 **Formula:** middle = MA(close, length, maType) ;
 upper  = middle + multiplier · atr(length) ;
 lower  = middle − multiplier · atr(length)
-**Warmup:** length
+**Warmup:** length − 1 (with the default EMA, `middle` alone emits from bar 0)
 **Since:** 0.2 · stable
 
 ### ta.klinger
@@ -1220,7 +1222,7 @@ reference's NaN-correct degenerate handling).
 
 **Formula:** seed at length-th finite source bar : mc = src ;
 mc[t] = mc[t-1] + (src[t] − mc[t-1]) / (length · (src[t] / mc[t-1])^4)
-**Warmup:** length
+**Warmup:** length − 1
 **Since:** 0.2 · stable
 
 ### ta.median
@@ -1271,7 +1273,7 @@ mf  = tp · volume ;
 pos = mf when tp > prevTp else 0 ;
 neg = mf when tp < prevTp else 0 ;
 mfi = 100 · Σ pos / (Σ pos + Σ neg) over the trailing `length` window
-**Warmup:** length + 1   (one bar to seed prevTp + `length` comparisons)
+**Warmup:** length (one bar to seed prevTp + `length` comparisons)
 **Since:** 0.2 · stable
 
 ### ta.momentum
@@ -1312,7 +1314,7 @@ update; NaN close holds `prevClose` at its prior value.
 snapshot of the prior-close `(cumNetVol, prevClose)` tuple.
 
 **Formula:** netVolume[t] = netVolume[t − 1] + sign(close[t] − close[t − 1]) · volume[t]
-**Warmup:** 1 (needs a prior close to compute the delta; bar 0 emits 0)
+**Warmup:** 0 (bar 0 has no prior close and emits 0)
 **Since:** 0.2 · stable
 
 ### ta.nvi
@@ -1340,7 +1342,7 @@ snapshot of the prior-close `(value, prevClose, prevVolume)` tuple.
 nvi[t] = (volume[t] < volume[t − 1] && prevClose != 0)
        ? nvi[t − 1] · (1 + (close[t] − close[t − 1]) / close[t − 1])
        : nvi[t − 1]
-**Warmup:** 1 (bar 0 emits the 1000 seed)
+**Warmup:** 0 (bar 0 emits the 1000 seed)
 **Since:** 0.2 · stable
 
 ### ta.nz
@@ -1376,7 +1378,7 @@ snapshot of the prior-close (cumObv, prevClose) tuple so a partial-
 bar tick doesn't pollute the next close's accumulator.
 
 **Formula:** obv[t] = obv[t − 1] + sign(close[t] − close[t − 1]) · volume[t]
-**Warmup:** 1 (needs a prior close to compute the delta; bar 0 emits 0)
+**Warmup:** 0 (bar 0 has no prior close and emits 0)
 **Since:** 0.2 · stable
 
 ### ta.pivotsHighLow
@@ -1435,7 +1437,7 @@ low  = bar.low(centre)  when bar.low(centre)  < every left low  AND ≤ every ri
 lastHigh / lastLow = forward-filled latest confirmed pivot high / low ;
 unbrokenHighBreak = exists unbroken high < breakHigh ;
 unbrokenLowBreak  = exists unbroken low  > breakLow
-**Warmup:** max(highLeftLength + highRightLength, lowLeftLength + lowRightLength)
+**Warmup:** at least max(highLeftLength + highRightLength, lowLeftLength + lowRightLength); NaN until a pivot occurs
 **Since:** 0.2 · stable
 
 ### ta.pivotsStandard
@@ -1560,7 +1562,7 @@ down-trend clamp: candidateSar ≥ max(prevHigh, priorHigh) ;
 flip (up→down): bar.low ≤ candidateSar → sar = prevEp, ep = low, af = accStart ;
 flip (down→up): bar.high ≥ candidateSar → sar = prevEp, ep = high, af = accStart ;
 EP advance: new extreme widens ep, af = min(af + accStep, accMax)
-**Warmup:** 1
+**Warmup:** 0 (bar 0 emits the seed; bar 1 decides the direction)
 **Since:** 0.2 · stable
 
 ### ta.pvi
@@ -1585,7 +1587,7 @@ snapshot of the prior-close `(value, prevClose, prevVolume)` tuple.
 pvi[t] = (volume[t] > volume[t − 1] && prevClose != 0)
        ? pvi[t − 1] · (1 + (close[t] − close[t − 1]) / close[t − 1])
        : pvi[t − 1]
-**Warmup:** 1 (bar 0 emits the 1000 seed)
+**Warmup:** 0 (bar 0 emits the 1000 seed)
 **Since:** 0.2 · stable
 
 ### ta.pvo
@@ -1633,7 +1635,7 @@ snapshot of the prior-close `(cumPvt, prevClose)` tuple so a partial-
 bar tick doesn't pollute the next close's accumulator.
 
 **Formula:** pvt[t] = pvt[t − 1] + volume[t] · (close[t] − close[t − 1]) / close[t − 1]
-**Warmup:** 1 (needs a prior close to compute the delta; bar 0 emits 0)
+**Warmup:** 0 (bar 0 has no prior close and emits 0)
 **Since:** 0.2 · stable
 
 ### ta.rising
@@ -1704,7 +1706,7 @@ propagates into the signal's 4-bar window.
 num = (co0 + 2·co1 + 2·co2 + co3) / 6 ; den = (hl0 + 2·hl1 + 2·hl2 + hl3) / 6 ;
 rvgi   = sma(num, length) / sma(den, length) ; NaN on den === 0 ;
 signal = (rvgi[0] + 2·rvgi[1] + 2·rvgi[2] + rvgi[3]) / 6
-**Warmup:** length + 3 (numerator / denominator defined at bar 3 ; sma defined `length − 1` bars later ; signal needs another 3)
+**Warmup:** length + 2 for `rvgi`, length + 5 for `signal`
 **Since:** 0.2 · stable
 
 ### ta.rvi
@@ -1744,8 +1746,10 @@ boundary.
 window, bucket volume by price, then derive POC / value-
 area high / value-area low via the shared volume-profile
 pipeline.
-**Warmup:** NaN until a session window has positive volume; missing
-`syminfo.session` falls back to UTC-day boundaries.
+**Warmup:** NaN until a session window has positive volume. The bar
+stamped exactly at the session start is not counted.
+Without a usable `syminfo.session` the profile resets each
+UTC day, whatever `syminfo.timezone` says.
 **Since:** 0.5 · stable
 
 ### ta.sma
@@ -1899,7 +1903,7 @@ ll   = lowest(rsi, stochLength) ;
 kRaw = 100 · (rsi − ll) / (hh − ll) ; NaN if hh === ll ;
 k    = sma(kRaw, kSmoothing) ;
 d    = sma(k, dSmoothing)
-**Warmup:** rsiLength + stochLength + kSmoothing + dSmoothing − 4
+**Warmup:** rsiLength + stochLength + kSmoothing + dSmoothing − 3 for full windows; `k` emits from bar rsiLength + kSmoothing and `d` dSmoothing − 1 bars later, because the high / low skip NaN
 **Since:** 0.2 · stable
 
 ### ta.supertrend
@@ -1922,7 +1926,7 @@ freezes so the next finite bar resumes from the prior closed
 state. Returns a cached `{ line, direction, bull, bear }` record
 (same identity every bar), where `bull` equals `line` when
 `direction === +1` (else `NaN`) and `bear` equals `line` when
-`direction === -1` (else `NaN`). Warmup is `length` — the same as
+`direction === -1` (else `NaN`). Warmup is `length − 1` — the same as
 `ta.atr`'s warmup, since Supertrend cannot run until ATR is warm.
 
 **Formula:** basicUpper = hl2 + multiplier · atr ;
@@ -1933,7 +1937,7 @@ direction  = close > prevFinalUpper ? +1 : close < prevFinalLower ? −1 : prevD
 line       = direction === +1 ? finalLower : finalUpper ;
 bull       = direction === +1 ? line : NaN ;
 bear       = direction === −1 ? line : NaN
-**Warmup:** length
+**Warmup:** length − 1 (`line`, `direction`; `bull` / `bear` are NaN while the trend points the other way)
 **Since:** 0.2 · stable
 
 ### ta.supportResistanceZones
@@ -2143,7 +2147,7 @@ matches the task spec's `length − 1` warmup pin.
 **Formula:** highVal[t] = max(source[t − length + 1 .. t]) ;
 dd[t] = 100 · (source[t] − highVal[t]) / highVal[t] ;
 out[t] = sqrt(mean(dd^2 over the last `length` finite bars))
-**Warmup:** length − 1
+**Warmup:** length − 1 for the first value, 2 · (length − 1) for a full window
 **Since:** 0.2 · stable
 
 ### ta.ultimateOsc
@@ -2166,7 +2170,7 @@ via `TA_REGISTRY_METADATA`.
 tr = max(high, prevClose) − min(low, prevClose) ;
 avgN = Σ bp[t − N + 1 .. t] / Σ tr[t − N + 1 .. t] ;
 uo = 100 · (4 · avgShort + 2 · avgMedium + avgLong) / 7
-**Warmup:** longLength
+**Warmup:** longLength − 1 (a longer `shortLength` or `mediumLength` starts with a partial window)
 **Since:** 0.2 · stable
 
 ### ta.valuewhen
@@ -2292,7 +2296,9 @@ function vwap(slotId: string, opts?: VwapOpts): Series<number>;
 Volume-Weighted Average Price (VWAP), session-anchored to the UTC
 calendar day. Accumulates `Σ(source · volume) / Σ(volume)` over
 the bars since the most recent UTC midnight; resets to NaN at the
-top of every UTC day. `source` defaults to `"hlc3"` per Pine.
+top of every UTC day. Without `source`, a bar counts with the host's
+`Bar.vwap` when that is finite and positive, else with `hlc3` (Pine's
+default); an explicit `source: "hlc3"` always uses `hlc3`.
 
 **Session boundary.** The session reset keys off
 `floor(bar.time / 86_400_000)` (the UTC calendar day). A future
@@ -2369,7 +2375,7 @@ recently confirmed fractal price (`NaN` before the first confirmation).
 down     = bar.low(centre)  when strict argmin over [c−L, c+L] excluding c, NaN otherwise ;
 lastUp   = forward-filled latest confirmed up-fractal price ;
 lastDown = forward-filled latest confirmed down-fractal price
-**Warmup:** 2 · length
+**Warmup:** at least 2 · length; NaN until a fractal occurs
 **Since:** 0.2 · stable
 
 ### ta.williamsR

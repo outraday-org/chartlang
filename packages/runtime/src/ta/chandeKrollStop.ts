@@ -156,7 +156,7 @@ function minOver(
  *           firstLow  = lowest(bar.low,   length) + multiplier · atr(length) ;
  *           long  = max(firstHigh over smoothingLength bars) ;
  *           short = min(firstLow  over smoothingLength bars)
- * @warmup   length + smoothingLength − 1
+ * @warmup   length + smoothingLength − 2
  * @anchors  length, multiplier
  * @since 0.2
  * @stable

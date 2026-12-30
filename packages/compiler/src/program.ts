@@ -575,7 +575,11 @@ declare module "@invinite-org/chartlang-core" {
         signal: Series<number>;
         hist: Series<number>;
     }>;
-    export type AdxOpts = Readonly<{ offset?: number; lineStyle?: PlotLineStyle }>;
+    export type AdxOpts = Readonly<{
+        smoothing?: number;
+        offset?: number;
+        lineStyle?: PlotLineStyle;
+    }>;
     export type DmiOpts = Readonly<{
         offset?: number;
         outputs?: Readonly<
@@ -591,7 +595,10 @@ declare module "@invinite-org/chartlang-core" {
         trix: Series<number>;
         signal: Series<number>;
     }>;
-    export type VortexOpts = Readonly<{ offset?: number }>;
+    export type VortexOpts = Readonly<{
+        offset?: number;
+        outputs?: Readonly<Record<"plus" | "minus", { lineStyle?: PlotLineStyle }>>;
+    }>;
     export type VortexResult = Readonly<{
         plus: Series<number>;
         minus: Series<number>;
@@ -628,9 +635,11 @@ declare module "@invinite-org/chartlang-core" {
     }>;
     export type UlcerIndexOpts = Readonly<{ offset?: number; lineStyle?: PlotLineStyle }>;
     export type PmoOpts = Readonly<{
-        length?: number;
+        firstSmoothing?: number;
+        secondSmoothing?: number;
         signalLength?: number;
         offset?: number;
+        lineStyle?: PlotLineStyle;
     }>;
     export type PmoResult = Readonly<{
         pmo: Series<number>;
@@ -638,19 +647,22 @@ declare module "@invinite-org/chartlang-core" {
     }>;
     export type SmiOpts = Readonly<{
         kLength?: number;
+        firstSmoothing?: number;
+        secondSmoothing?: number;
         dLength?: number;
-        smoothLength?: number;
         offset?: number;
+        lineStyle?: PlotLineStyle;
     }>;
     export type SmiResult = Readonly<{
         smi: Series<number>;
         signal: Series<number>;
     }>;
     export type TsiOpts = Readonly<{
-        shortLength?: number;
-        longLength?: number;
+        firstSmoothing?: number;
+        secondSmoothing?: number;
         signalLength?: number;
         offset?: number;
+        lineStyle?: PlotLineStyle;
     }>;
     export type TsiResult = Readonly<{
         tsi: Series<number>;
@@ -1507,6 +1519,15 @@ declare module "@invinite-org/chartlang-core" {
         readonly outputs: ReadonlyArray<OutputDeclaration>;
         readonly isDrawn: boolean;
     }>;
+    export type WarmupExpr =
+        | number
+        | Readonly<{ op: "input"; key: string }>
+        | Readonly<{ op: "add" | "max"; args: ReadonlyArray<WarmupExpr> }>
+        | Readonly<{ op: "mul"; by: number; arg: WarmupExpr }>;
+    export type WarmupDeclaration = Readonly<{
+        offset: WarmupExpr;
+        complete: boolean;
+    }>;
     export type ScriptManifest = {
         readonly apiVersion: 1;
         readonly kind: "indicator" | "drawing" | "alert" | "alertCondition";
@@ -1518,6 +1539,7 @@ declare module "@invinite-org/chartlang-core" {
         readonly seriesCapacities: Readonly<Record<string, number>>;
         readonly maxLookback: number;
         readonly compilerVersion?: string;
+        readonly warmup?: WarmupDeclaration;
         readonly overlay?: boolean;
         readonly maxDrawings?: DrawingCounts;
         readonly maxBarsBack?: number;

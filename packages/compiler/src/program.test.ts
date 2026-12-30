@@ -219,6 +219,29 @@ void key;
         expect(diagnostics.map((diagnostic) => diagnostic.messageText)).toEqual([]);
     });
 
+    it("mirrors the optional manifest warmup declaration in the ambient shim", () => {
+        const source = `
+import type { ScriptManifest, WarmupDeclaration, WarmupExpr } from "@invinite-org/chartlang-core";
+
+const length: WarmupExpr = { op: "input", key: "length" };
+const offset: WarmupExpr = {
+    op: "max",
+    args: [{ op: "add", args: [length, -1] }, { op: "mul", by: 2, arg: length }, 19],
+};
+const declared: WarmupDeclaration = { offset, complete: false };
+const warmup: ScriptManifest["warmup"] = declared;
+const absent: Pick<ScriptManifest, "warmup"> = {};
+
+void warmup;
+void absent;
+`;
+        const { program, sourceFile } = createProgramForSource(source, {
+            sourcePath: "warmup.chart.ts",
+        });
+        const diagnostics = program.getSemanticDiagnostics(sourceFile);
+        expect(diagnostics.map((diagnostic) => diagnostic.messageText)).toEqual([]);
+    });
+
     it("declares every stateful-primitive root namespace in the ambient shim", () => {
         // This DERIVES its expectation from the registry instead of pinning a
         // cardinality. The old form asserted `STATEFUL_PRIMITIVES.size` against a

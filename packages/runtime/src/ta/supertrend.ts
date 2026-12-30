@@ -224,7 +224,7 @@ function tickStep(
  * state. Returns a cached `{ line, direction, bull, bear }` record
  * (same identity every bar), where `bull` equals `line` when
  * `direction === +1` (else `NaN`) and `bear` equals `line` when
- * `direction === -1` (else `NaN`). Warmup is `length` — the same as
+ * `direction === -1` (else `NaN`). Warmup is `length − 1` — the same as
  * `ta.atr`'s warmup, since Supertrend cannot run until ATR is warm.
  *
  * @formula  basicUpper = hl2 + multiplier · atr ;
@@ -235,7 +235,7 @@ function tickStep(
  *           line       = direction === +1 ? finalLower : finalUpper ;
  *           bull       = direction === +1 ? line : NaN ;
  *           bear       = direction === −1 ? line : NaN
- * @warmup   length
+ * @warmup   length − 1 (`line`, `direction`; `bull` / `bear` are NaN while the trend points the other way)
  * @since 0.2
  * @stable
  *

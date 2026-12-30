@@ -29,7 +29,7 @@ d    = sma(k, dSmoothing)
 
 ## Warmup
 
-rsiLength + stochLength + kSmoothing + dSmoothing − 4
+rsiLength + stochLength + kSmoothing + dSmoothing − 3 for full windows; `k` emits from bar rsiLength + kSmoothing and `d` dSmoothing − 1 bars later, because the high / low skip NaN
 
 ## Signature
 

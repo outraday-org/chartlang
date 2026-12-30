@@ -9,6 +9,7 @@ import { BAR_POINT_TRACKING_LINE_SCENARIO } from "./barPointTrackingLine.scenari
 import { BARSTATE_CONFIRMED_SCENARIO } from "./barstateConfirmed.scenario.js";
 import { BOLLINGER_BANDS_SCENARIO } from "./bollingerBands.scenario.js";
 import { CALENDAR_SESSION_SCENARIO } from "./calendarSession.scenario.js";
+import { CALENDAR_SESSION_DST_SCENARIO } from "./calendarSessionDst.scenario.js";
 import { DEFINE_ALERT_CONDITION_FIRES_SCENARIO } from "./defineAlertConditionFires.scenario.js";
 import { DEFINE_ALERT_CONDITION_GATED_SCENARIO } from "./defineAlertConditionGated.scenario.js";
 import { DEFINE_ALERT_CONDITION_UNKNOWN_SCENARIO } from "./defineAlertConditionUnknown.scenario.js";
@@ -277,6 +278,7 @@ export { BAR_POINT_TRACKING_LINE_SCENARIO } from "./barPointTrackingLine.scenari
 export { BARSTATE_CONFIRMED_SCENARIO } from "./barstateConfirmed.scenario.js";
 export { BOLLINGER_BANDS_SCENARIO } from "./bollingerBands.scenario.js";
 export { CALENDAR_SESSION_SCENARIO } from "./calendarSession.scenario.js";
+export { CALENDAR_SESSION_DST_SCENARIO } from "./calendarSessionDst.scenario.js";
 export { DEFINE_ALERT_CONDITION_FIRES_SCENARIO } from "./defineAlertConditionFires.scenario.js";
 export { DEFINE_ALERT_CONDITION_GATED_SCENARIO } from "./defineAlertConditionGated.scenario.js";
 export { DEFINE_ALERT_CONDITION_UNKNOWN_SCENARIO } from "./defineAlertConditionUnknown.scenario.js";
@@ -586,6 +588,8 @@ export const ALL_SCENARIOS: ReadonlyArray<Scenario> = Object.freeze([
     // session); both plots pin to their own hash, with `tz-dst-unsupported`
     // + `lookback-exceeded` asserted absent (UTC + no buffering).
     CALENDAR_SESSION_SCENARIO,
+    // The same accessors in New York time: hour and membership change with DST.
+    CALENDAR_SESSION_DST_SCENARIO,
     BAR_POINT_TRACKING_LINE_SCENARIO,
     RSI_DIVERGENCE_SCENARIO,
     PLOT_KIND_COVERAGE_SCENARIO,

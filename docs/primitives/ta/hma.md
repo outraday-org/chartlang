@@ -22,7 +22,7 @@ out    = WMA(diff, sqrtLen)
 
 ## Warmup
 
-length + ceil(sqrt(length)) − 2
+length + round(sqrt(length)) − 2
 
 ## Signature
 

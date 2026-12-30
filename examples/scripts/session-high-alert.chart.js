@@ -17,6 +17,13 @@ var depAccessorSentinel = (name) => {
 };
 var attachDepAccessorSentinels = (base) => ({
   manifest: base.manifest,
+  // The four constructors are generic over their concrete `inputs` schema,
+  // so `opts.compute` is a `ComputeFn<ResolveComputeInputs<I>>` (its `inputs`
+  // param is narrower than the runtime's `Record<string, unknown>` bag).
+  // `ComputeFn<never>` accepts every such compute contravariantly with no
+  // cast at the call sites; widening it back to the runtime-facing `ComputeFn`
+  // is sound because the runtime always hands the real per-descriptor values
+  // — the documented `ta`-style widening cast (see runtime/CLAUDE.md).
   compute: base.compute,
   output: (name) => depAccessorSentinel(`output("${name}")`),
   withInputs: () => depAccessorSentinel("withInputs")
@@ -55,6 +62,73 @@ function defineIndicator(opts) {
     compute: opts.compute
   }));
 }
+
+// packages/core/dist/ta/support-resistance.js
+var frozenBounds = (minimum, maximum) => Object.freeze([minimum, maximum]);
+var SUPPORT_RESISTANCE_LIMITS = Object.freeze({
+  lookback: frozenBounds(16, 4096),
+  pivot: frozenBounds(1, 64),
+  atrLength: frozenBounds(1, 256),
+  minTouches: frozenBounds(2, 16),
+  touchSpacing: frozenBounds(1, 512),
+  minSpan: frozenBounds(1, 4095),
+  maxZones: frozenBounds(1, 8),
+  correctionBars: frozenBounds(1, 512),
+  toleranceAtr: frozenBounds(0.01, 10),
+  tolerancePercent: frozenBounds(1e-3, 20),
+  minWidthAtr: frozenBounds(0.01, 10),
+  breakBufferAtr: frozenBounds(0, 10),
+  candidates: 128,
+  activeZones: 32,
+  evidence: 64,
+  snapshotNodes: 15e4,
+  selectorHistory: 5001,
+  snapshotDepth: 12,
+  snapshotString: 128,
+  snapshotObjectKeys: 24,
+  maxBars: 1e9,
+  maxPrice: 1e100
+});
+var SUPPORT_RESISTANCE_DEFAULTS = Object.freeze({
+  lookback: 252,
+  leftBars: 5,
+  rightBars: 5,
+  atrLength: 14,
+  minTouches: 3,
+  touchSpacing: 8,
+  minSpan: 40,
+  maxZones: 6,
+  minWidthAtr: 0.5,
+  breakBufferAtr: 0.05,
+  correctionBars: 128,
+  mode: "atr",
+  toleranceAtr: 1
+});
+var SUPPORT_RESISTANCE_SELECTOR_FIELDS = Object.freeze([
+  "lower",
+  "upper",
+  "generation",
+  "active",
+  "terminal"
+]);
+var SUPPORT_RESISTANCE_SELECTOR_KEYS = Object.freeze([
+  "support1",
+  "support2",
+  "support3",
+  "support4",
+  "support5",
+  "support6",
+  "support7",
+  "support8",
+  "resistance1",
+  "resistance2",
+  "resistance3",
+  "resistance4",
+  "resistance5",
+  "resistance6",
+  "resistance7",
+  "resistance8"
+]);
 
 // packages/core/dist/input/input.js
 function definedExternalSeriesMetadata(args) {
@@ -455,8 +529,9 @@ var session = Object.freeze({
    * `"0930-1600"`. The window is interpreted in `tz` (default
    * `syminfo.timezone`, fallback `"UTC"`).
    *
-   * v1 resolves UTC and fixed-offset zones only; a DST zone resolves to UTC
-   * plus a one-time diagnostic (see the determinism note in the docs).
+   * Fixed offsets and the bundled exchange zones (e.g. `"America/New_York"`)
+   * resolve with daylight saving; any other name counts as UTC plus a
+   * one-time diagnostic.
    *
    * @since 1.5
    * @stable
@@ -563,7 +638,8 @@ var time = Object.freeze({
    * Build a `Time` (UTC ms epoch) from calendar fields. `month` is `1..12`
    * and `day` is `1..31`; `hour`/`minute`/`second` default to `0`. The
    * fields are interpreted in `tz` (default `syminfo.timezone`, fallback
-   * `"UTC"`).
+   * `"UTC"`). A local time skipped by a clock change moves forward by the
+   * skipped amount; a repeated one resolves to its first occurrence.
    *
    * @since 1.5
    * @stable
@@ -590,10 +666,16 @@ var time = Object.freeze({
   },
   /**
    * Close timestamp of the bar that starts at `t` — Pine's no-arg
-   * `time_close()`. Equals `t + interval`, where the interval is the active
-   * bar's `timeframe.inSeconds` the runtime reads internally (so this mirrors
-   * Pine's "current bar's interval" without an explicit interval argument).
-   * `tz` is accepted for surface symmetry with the other `time.*` accessors.
+   * `time_close()`. When `t` identifies the CURRENT bar and the host supplied
+   * that bar's real close instant (`Bar.closeTime`), this returns that
+   * instant, so a `1D` NASDAQ bar reports its 16:00 America/New_York close
+   * and an early-close day reports 13:00. Otherwise it falls back to
+   * `t + interval`, where the interval is the active bar's
+   * `timeframe.inSeconds` the runtime reads internally (mirroring Pine's
+   * "current bar's interval" without an explicit interval argument). A
+   * historical `t`, an absent close fact and a malformed one all take that
+   * fallback. `tz` is accepted for surface symmetry with the other `time.*`
+   * accessors.
    *
    * @since 1.5
    * @stable
@@ -1018,7 +1100,7 @@ var array = Object.freeze({
   percentile: (a, p) => a.percentile(p),
   indexOf: (a, v) => a.indexOf(v),
   includes: (a, v) => a.includes(v),
-  sort: (a, order) => a.sort(order)
+  sort: (a, order2) => a.sort(order2)
 });
 
 // packages/core/dist/statefulPrimitives.js
@@ -1032,11 +1114,15 @@ var STATEFUL_PRIMITIVE_ENTRIES = [
   { name: "ta.atr", slot: true },
   { name: "ta.crossover", slot: true },
   { name: "ta.crossunder", slot: true },
+  { name: "ta.cross", slot: true },
+  { name: "ta.cum", slot: true },
   { name: "ta.highest", slot: true },
   { name: "ta.lowest", slot: true },
   { name: "ta.highestbars", slot: true },
   { name: "ta.lowestbars", slot: true },
   { name: "ta.change", slot: true },
+  { name: "ta.rising", slot: true },
+  { name: "ta.falling", slot: true },
   { name: "ta.valuewhen", slot: true },
   { name: "ta.barssince", slot: true },
   { name: "ta.wma", slot: true },
@@ -1115,6 +1201,7 @@ var STATEFUL_PRIMITIVE_ENTRIES = [
   { name: "ta.chandeKrollStop", slot: true },
   { name: "ta.williamsFractal", slot: true },
   { name: "ta.zigZag", slot: true },
+  { name: "ta.supportResistanceZones", slot: true },
   { name: "ta.pivotsHighLow", slot: true },
   { name: "ta.pivotsStandard", slot: true },
   { name: "ta.volatilityStop", slot: true },
@@ -1126,7 +1213,23 @@ var STATEFUL_PRIMITIVE_ENTRIES = [
   // stable slot id and is listed in `manifest.plots` with its kind.
   { name: "bgcolor", slot: true },
   { name: "barcolor", slot: true },
+  // Derived candle / OHLC-bar series (Pine `plotcandle` / `plotbar`),
+  // lowering to the value-carrying `candle` / `ohlc-bar` plot styles.
+  // Slot-injected like `plot`/`hline` so each callsite owns a per-bar
+  // accumulator on the adapter side and a stable slot id.
+  { name: "plotcandle", slot: true },
+  { name: "plotbar", slot: true },
   { name: "alert", slot: true },
+  // order.* market intents. Slot-injected so each callsite owns a stable id
+  // for its emissions, its once-per-slot capability diagnostic, and its
+  // synthetic auto-marker slots. `order.position` is a pure read of the
+  // nominal position — it allocates nothing, so it is `slot: false` (and
+  // therefore legal inside a bounded loop) while still riding the in-loop
+  // diagnostic set.
+  { name: "order.buy", slot: true },
+  { name: "order.sell", slot: true },
+  { name: "order.close", slot: true },
+  { name: "order.position", slot: false },
   // Phase 3 — draw.* namespace. One entry per kind in DRAWING_KINDS
   // order. Names are camelCase (`draw.<kindCamelCase>`); the wire
   // format keeps the kebab-case `DrawingKind`.
@@ -1411,5 +1514,5 @@ var session_high_alert_chart_default = defineIndicator({
 export {
   session_high_alert_chart_default as default
 };
-export const __manifest = {"apiVersion":1,"kind":"indicator","name":"Session High Alert","inputs":{"alertOnCross":{"kind":"bool","defaultValue":true,"title":"Alert on cross"}},"capabilities":["alerts","indicators"],"requestedIntervals":[],"userPickableInterval":false,"seriesCapacities":{},"maxLookback":0,"overlay":true,"outputs":[{"title":"Session high","kind":"series-number"}],"plots":[{"slotId":"examples/scripts/session-high-alert.chart.ts:25:9#0","kind":"line","title":"Session high"}]};
-session_high_alert_chart_default = Object.freeze({ ...session_high_alert_chart_default, manifest: {"apiVersion":1,"kind":"indicator","name":"Session High Alert","inputs":{"alertOnCross":{"kind":"bool","defaultValue":true,"title":"Alert on cross"}},"capabilities":["alerts","indicators"],"requestedIntervals":[],"userPickableInterval":false,"seriesCapacities":{},"maxLookback":0,"overlay":true,"outputs":[{"title":"Session high","kind":"series-number"}],"plots":[{"slotId":"examples/scripts/session-high-alert.chart.ts:25:9#0","kind":"line","title":"Session high"}]} });
+export const __manifest = {"apiVersion":1,"kind":"indicator","name":"Session High Alert","inputs":{"alertOnCross":{"kind":"bool","defaultValue":true,"title":"Alert on cross"}},"capabilities":["alerts","indicators"],"requestedIntervals":[],"userPickableInterval":false,"seriesCapacities":{},"maxLookback":0,"compilerVersion":"1.19.1","warmup":{"offset":1,"complete":false},"overlay":true,"outputs":[{"title":"Session high","kind":"series-number"}],"plots":[{"slotId":"examples/scripts/session-high-alert.chart.ts:25:9#0","kind":"line","title":"Session high"}]};
+session_high_alert_chart_default = Object.freeze({ ...session_high_alert_chart_default, manifest: {"apiVersion":1,"kind":"indicator","name":"Session High Alert","inputs":{"alertOnCross":{"kind":"bool","defaultValue":true,"title":"Alert on cross"}},"capabilities":["alerts","indicators"],"requestedIntervals":[],"userPickableInterval":false,"seriesCapacities":{},"maxLookback":0,"compilerVersion":"1.19.1","warmup":{"offset":1,"complete":false},"overlay":true,"outputs":[{"title":"Session high","kind":"series-number"}],"plots":[{"slotId":"examples/scripts/session-high-alert.chart.ts:25:9#0","kind":"line","title":"Session high"}]} });

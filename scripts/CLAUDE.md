@@ -132,6 +132,19 @@ Workspace-level tooling scripts invoked via `pnpm <name>` from the repo root.
   `check:content`. Its output must be **Biome-stable** — `check:content` runs
   `pnpm format` before the gate byte-diffs, so a render Biome would rewrite
   fails the gate.
+- `gen-timezone-table.ts` (`tz:generate` / `tz:gate`) derives
+  `packages/runtime/src/time-accessors/tzTable.generated.ts` from `Intl`, pinned
+  to `TZDATA_VERSION` (**2026e, shipped by Node 22.23.5**). Write mode refuses
+  any other tzdata; to move the pin, change the constant, run `tz:generate`
+  with a Node that ships it, and update the Node release named here.
+  `--check` must work on every Node, so it verifies the header, content hash and
+  zone list, and re-derives the table only when the local tzdata matches. The CI
+  matrix may never have the pinned release: **a green gate proves the file is
+  untampered, not that the table is right.** The correctness proof is the
+  `Intl` comparison over 2007-2024 in
+  `packages/runtime/src/time-accessors/tzOffset.property.test.ts`. Output must be
+  Biome-stable. Emit plain literals, never a top-level `Object.freeze(...)`,
+  which would pin the table into bundles that do not use it.
 - `gen-hover-registry.ts` walks `packages/core/src` exports into
   `packages/language-service/src/hoverRegistry.generated.ts`; `--check`
   byte-diffs it (the `hover:check` gate). It resolves
@@ -152,6 +165,7 @@ Workspace-level tooling scripts invoked via `pnpm <name>` from the repo root.
 | `adapters/registry.ts` | — | SSOT for the six example adapters (`ADAPTERS` + `githubFolder`); consumed by `gen-adapters.ts` (and Task 15's gallery). |
 | `gen-adapters.ts` | `pnpm adapters:generate` / `pnpm adapters:gate` | Bakes each example adapter into `packages/cli/src/generated/adapters/` as an offline version-pinned bundle for `chartlang add-adapter`; `--check` byte-diffs the committed tree. Never hand-edit the generated dir — re-run the generator. |
 | `gen-compiler-version.ts` | `pnpm compiler:version:generate` / `pnpm compiler:version:gate` | Renders `packages/compiler/src/version.generated.ts` (`COMPILER_VERSION`) from `packages/compiler/package.json`; `--check` byte-diffs it. Also chained into `changeset:version` so a release bump re-stamps the constant. |
+| `gen-timezone-table.ts` | `pnpm tz:generate` / `pnpm tz:gate` | Renders the runtime's exchange-timezone transition table from pinned tzdata; `--check` verifies header, hash and zone list on any Node and re-derives only on matching tzdata. |
 | `docs-check.ts` | `pnpm docs:check` | §17.6 + §17.2 JSDoc gate (TS compiler API) + `@example` execution via the chartlang compiler. |
 | `docs-check.executor.ts` | — | Executor module imported by `docs-check.ts`; covered by `docs-check.executor.test.ts`. |
 | `docs-gate.ts` | `pnpm docs:gate` | Regenerates `docs/primitives/ta/<id>.md` into a tmp dir and byte-compares against the committed tree. Fails on drift. Imports `runGenDocs` from `packages/cli/src/commands/genDocs.ts` directly (source, not `dist/`). |

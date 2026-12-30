@@ -477,16 +477,20 @@ plot hashes, alert counts, and diagnostic codes.
   ms = **22:13:20 UTC**). Consequence: `time.hour`/`minute`/`second` are
   CONSTANT across the stream while `time.year`/`month`/`dayofmonth`/`dayofweek`
   advance one civil day per bar, and `session.isOpen` membership is constant
-  per window (no intra-fixture transitions are possible on a fixed-time-of-day
-  fixture). The scenario deliberately picks `"2000-2300"` (half-open
+  per window (in UTC, a fixed-time-of-day fixture has no intra-fixture
+  transitions). The scenario deliberately picks `"2000-2300"` (half-open
   `[1200, 1380)` minutes), which CONTAINS minute 1333 (22:13:20), so
   `session.isOpen(t, "2000-2300", "UTC")` is `true` every bar — the open
   branch (which folds the per-bar-varying `dayofweek` into the close) is the
-  one that emits, the stronger proof. A 0/1-membership second scenario is
-  intentionally NOT added: it would be a constant series (no transition
-  coverage). Both `tz` args are the explicit `"UTC"` so the script never
-  touches the deferred DST path; `tz-dst-unsupported` + `lookback-exceeded`
-  are asserted absent (UTC + no accessor buffering).
+  one that emits, the stronger proof. A second 0/1-membership scenario
+  in UTC is intentionally NOT added: it would be a constant series. Every `tz`
+  arg is the explicit `"UTC"`; `tz-dst-unsupported` + `lookback-exceeded` are
+  asserted absent (UTC + no accessor buffering).
+- **`calendar-session-dst` covers daylight saving with the same bars.** 22:13:20
+  UTC is 17:13 in New York in winter and 18:13 in summer, so `time.hour` and
+  `session.isOpen(t, "1800-1900", "America/New_York")` both change at the 2024
+  transitions. `candleLimit: 400` keeps the hashes independent of the timezone
+  table's 2050 end.
 - **The two `plot-hash`es are byte-identical across all five conformance
   adapters** (`CALENDAR_HASH` `2dac8fb7…`, `MONTH_HASH` `79a9fd0c…`). This is
   the determinism contract for `time.*` / `session.*`: pure integer UTC epoch
@@ -613,3 +617,16 @@ plot hashes, alert counts, and diagnostic codes.
   pre-close evaluation before every close; re-pin from the failure message
   only when the semantics change on purpose.
 
+## Warmup audit
+
+- **`src/warmupAudit.test.ts` proves the compiler's warmup rules against the
+  runtime.** It compiles many reads as exports of one file, so each has its own
+  `manifest.warmup`, runs the file over 400 golden bars, and compares first values
+  with the declared offsets. Finite-window primitives are also run on shortened
+  history and must give the same value. A primitive that emits before it is warm
+  is listed with its reason and measured first bar; that number is also what the
+  runtime's `@warmup` tag states. When a case fails, find out which of rule, tag
+  and runtime is wrong; never move a case to the exceptions to make it pass.
+- The audit imports compiler and runtime **source**, like the Trend / MASM test.
+  Its default export reads `bar.close[10]`, because the runtime sizes the history of
+  every export in a file from the default export's manifest.

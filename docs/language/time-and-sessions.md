@@ -51,23 +51,55 @@ even in scope). The host owns the epoch math; the script only ever names
 `bar.time` and the `time.*` / `session.*` accessors. See
 [Forbidden constructs](./forbidden-constructs.md).
 
-## v1 is UTC + fixed-offset only
+## Timezones
 
 Every accessor takes an optional trailing `tz` argument. The default is
-`syminfo.timezone` (falling back to `"UTC"` when that is empty). **v1 resolves
-UTC and fixed-offset zones only** — `"UTC"`, `"Etc/UTC"`, and an explicit
-`±HH:MM` offset are honoured exactly with pure integer epoch arithmetic, so the
-output is **byte-reproducible across hosts**.
+`syminfo.timezone` (falling back to `"UTC"` when that is empty). Three kinds of
+name resolve:
 
-A real IANA zone with daylight-saving transitions (e.g.
-`"America/New_York"`) is **deliberately resolved to UTC** and raises a
-one-time `tz-dst-unsupported` diagnostic, rather than being silently resolved
-through `Intl`. This is intentional: there is no self-contained timezone
-database in the runtime, and `Intl` output varies by the host's ICU / tz-data
-version — a cross-host reproducibility hazard. It is the same reason
-`ta.sessionVolumeProfile` does UTC-only session math and the same reason
-`Date` is banned. Exchange-timezone + DST correctness is a scoped follow-up
-(see below).
+- **UTC**: `"UTC"`, `"Etc/UTC"`, `"GMT"`.
+- **Fixed offsets**: `"+05:30"`, `"UTC-3"`, `"Etc/GMT-5"` (the `Etc/GMT` sign is
+  inverted, so this is UTC+5).
+- **Exchange zones**: the IANA zones of the major exchanges, listed below, for
+  example `"America/New_York"`. Their daylight-saving changes apply at the exact
+  minute.
+
+```ts
+// 14:30 to 21:00 UTC in January, 13:30 to 20:00 UTC in July.
+session.isOpen(bar.time, "0930-1600", "America/New_York");
+```
+
+The runtime reads exchange zones from a table bundled with it, never from
+`Intl`, whose answer depends on the host's timezone data. The output is therefore
+**byte-reproducible across hosts**.
+
+The bundled zones, by the part before the slash:
+
+| Area | Zones |
+| --- | --- |
+| `America/` | `New_York`, `Chicago`, `Denver`, `Los_Angeles`, `Toronto`, `Vancouver`, `Halifax`, `Mexico_City`, `Sao_Paulo`, `Argentina/Buenos_Aires`, `Santiago`, `Bogota`, `Lima` |
+| `Europe/` | `London`, `Dublin`, `Lisbon`, `Paris`, `Brussels`, `Amsterdam`, `Berlin`, `Zurich`, `Vienna`, `Madrid`, `Rome`, `Stockholm`, `Oslo`, `Copenhagen`, `Helsinki`, `Warsaw`, `Prague`, `Budapest`, `Athens`, `Istanbul`, `Moscow` |
+| `Asia/` | `Tokyo`, `Hong_Kong`, `Shanghai`, `Singapore`, `Seoul`, `Taipei`, `Kolkata`, `Karachi`, `Bangkok`, `Jakarta`, `Kuala_Lumpur`, `Manila`, `Ho_Chi_Minh`, `Dubai`, `Riyadh`, `Qatar`, `Jerusalem` |
+| `Australia/` | `Sydney` |
+| `Pacific/` | `Auckland` |
+| `Africa/` | `Johannesburg`, `Cairo` |
+
+`US/Eastern`, `US/Central`, `US/Mountain`, `US/Pacific` and `Asia/Calcutta` are
+accepted as other names for the matching zone.
+
+**Dates outside 1970-2050.** The table covers these years. Earlier dates use the
+zone's first offset and later dates its last, without clock changes.
+
+**Clock changes in `time.timestamp`.** A local time that is skipped moves forward
+by the skipped amount: 02:30 on 2026-03-08 in New York becomes 03:30. A local
+time that occurs twice resolves to its first occurrence.
+
+**Any other name**, such as `"Antarctica/Troll"`, counts as UTC and raises a
+`tz-dst-unsupported` diagnostic once per name.
+
+`ta.sessionVolumeProfile` uses the same rules: it resets at the start of
+`syminfo.session` in `syminfo.timezone`. If the host supplies no usable session,
+it resets each UTC day, even when a timezone is set.
 
 ## `dayofweek` follows Pine's `1=Sun .. 7=Sat`
 
@@ -79,8 +111,9 @@ is `dow >= 2 && dow <= 6`.
 
 `session.isOpen(t, spec, tz?)` is `true` when `t` falls inside the daily
 session window `spec`, an `"HH:MM-HH:MM"` (or `"HHMM-HHMM"`) intraday window
-such as `"0930-1600"`. The window is interpreted in `tz` under the same
-UTC + fixed-offset contract above. The spec can be a script setting via
+such as `"0930-1600"`. The window is interpreted in `tz` under the
+rules above, so it follows daylight saving, and an exchange calendar supplied by
+the host applies holidays and half days by the local date. The spec can be a script setting via
 [`input.session`](../primitives/input/session.md):
 
 ```ts
@@ -92,10 +125,5 @@ compute({ bar, session, inputs, plot }) {
 }
 ```
 
-## Deferred
-
-A full IANA-zone accessor needs either a determinism contract that **pins an
-ICU / tz-data version** (so `Intl` output is reproducible across hosts) or a
-**bundled, vetted offset/transition table**. Until then a DST zone resolves to
-UTC + `tz-dst-unsupported`. See the
-[Versioning spec](../spec/versioning.md) for the reproducibility guarantees.
+See the [Versioning spec](../spec/versioning.md) for the reproducibility
+guarantees.

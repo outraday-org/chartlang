@@ -114,7 +114,7 @@ function emitMfi(sumPos: number, sumNeg: number, ready: boolean): number {
  *           pos = mf when tp > prevTp else 0 ;
  *           neg = mf when tp < prevTp else 0 ;
  *           mfi = 100 · Σ pos / (Σ pos + Σ neg) over the trailing `length` window
- * @warmup   length + 1   (one bar to seed prevTp + `length` comparisons)
+ * @warmup   length (one bar to seed prevTp + `length` comparisons)
  * @since 0.2
  * @stable
  *
@@ -149,7 +149,7 @@ export function mfi(slotId: string, length: number, opts?: MfiOpts): Series<numb
     // The seed bar (prevTp NaN) contributes no real comparison — we
     // skip the window append so the trailing window only ever holds
     // `length` REAL (prevTp-defined) comparisons. First finite emit
-    // lands at bar `length` (warmup `length + 1` per the JSDoc).
+    // lands at bar `length` (the `@warmup` of the JSDoc).
     const hasComparison = Number.isFinite(slot.prevTp);
 
     if (ctx.isTick) {

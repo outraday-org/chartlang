@@ -36,7 +36,7 @@ const SUPPORT_RESISTANCE_HOVER_SYMBOLS = [
 describe("HOVER_REGISTRY", () => {
     it("contains the apiVersion 1 language-service symbol set", () => {
         expect(Object.keys(HOVER_REGISTRY)).toHaveLength(
-            609 + SUPPORT_RESISTANCE_HOVER_SYMBOLS.length,
+            614 + SUPPORT_RESISTANCE_HOVER_SYMBOLS.length,
         );
         for (const name of SUPPORT_RESISTANCE_HOVER_SYMBOLS) {
             expect(HOVER_REGISTRY[name]).toMatchObject({ fqn: name, stability: "stable" });

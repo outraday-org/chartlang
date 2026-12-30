@@ -10,5 +10,17 @@
     "userPickableInterval": false,
     "seriesCapacities": {},
     "maxLookback": 0,
-    "overlay": true
+    "compilerVersion": "1.19.1",
+    "warmup": {
+        "offset": 0,
+        "complete": true
+    },
+    "overlay": true,
+    "maxDrawings": {
+        "lines": 0,
+        "labels": 5,
+        "boxes": 0,
+        "polylines": 0,
+        "other": 5
+    }
 }

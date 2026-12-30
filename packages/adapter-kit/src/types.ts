@@ -977,10 +977,12 @@ export type DrawingEmission = {
  * `multi-timeframe-not-supported`), and the symbol gate precedes the timeframe
  * gate so a both-different request emits only this code.
  *
- * `tz-dst-unsupported` — a `time.*` / `session.*` accessor was passed a
- * DST-bearing IANA timezone (e.g. `"America/New_York"`). The v1 calendar
- * runtime resolves UTC + fixed offsets only (byte-reproducible, no `Intl`), so
- * a DST zone falls back to UTC and warns once per distinct tz per mount.
+ * `tz-dst-unsupported` — a `time.*` / `session.*` accessor or
+ * `ta.sessionVolumeProfile` was given a timezone name outside the runtime's
+ * bundled table of exchange zones (e.g. `"Antarctica/Troll"`). The runtime never
+ * asks `Intl`, whose answer varies by host, so such a name falls back to UTC and
+ * warns once per distinct tz per mount. Bundled zones and fixed offsets never
+ * raise it.
  *
  * `unsupported-orders` — an `order.buy` / `order.sell` / `order.close` callsite
  * ran against an adapter declaring `orders: false`. The order is dropped, no

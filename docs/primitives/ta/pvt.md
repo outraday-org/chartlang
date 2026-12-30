@@ -19,7 +19,7 @@ pvt[t] = pvt[t − 1] + volume[t] · (close[t] − close[t − 1]) / close[t −
 
 ## Warmup
 
-1 (needs a prior close to compute the delta; bar 0 emits 0)
+0 (bar 0 has no prior close and emits 0)
 
 ## Signature
 

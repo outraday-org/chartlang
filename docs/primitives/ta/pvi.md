@@ -24,7 +24,7 @@ pvi[t] = (volume[t] > volume[t − 1] && prevClose != 0)
 
 ## Warmup
 
-1 (bar 0 emits the 1000 seed)
+0 (bar 0 emits the 1000 seed)
 
 ## Anchors
 

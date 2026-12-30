@@ -17,7 +17,7 @@ freezes so the next finite bar resumes from the prior closed
 state. Returns a cached `{ line, direction, bull, bear }` record
 (same identity every bar), where `bull` equals `line` when
 `direction === +1` (else `NaN`) and `bear` equals `line` when
-`direction === -1` (else `NaN`). Warmup is `length` — the same as
+`direction === -1` (else `NaN`). Warmup is `length − 1` — the same as
 `ta.atr`'s warmup, since Supertrend cannot run until ATR is warm.
 
 ## Formula
@@ -33,7 +33,7 @@ bear       = direction === −1 ? line : NaN
 
 ## Warmup
 
-length
+length − 1 (`line`, `direction`; `bull` / `bear` are NaN while the trend points the other way)
 
 ## Signature
 

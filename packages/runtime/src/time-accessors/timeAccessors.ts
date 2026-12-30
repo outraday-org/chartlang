@@ -6,7 +6,7 @@ import type { Time, TimeNamespace } from "@invinite-org/chartlang-core";
 import type { RuntimeContext } from "../runtimeContext.js";
 import { daysFromCivil, splitEpoch } from "./civil.js";
 import { buildTzDstReporter } from "./tzDiagnostic.js";
-import { resolveOffsetMinutes } from "./tzOffset.js";
+import { localToUtcMs, offsetMinutesAt } from "./tzOffset.js";
 
 /**
  * Resolve a tz argument, falling back to the mount default then `"UTC"`.
@@ -45,10 +45,12 @@ function isInt(value: number): boolean {
  * getter that always answers `undefined`, so a four-argument call is
  * byte-identical to the pre-1.13 behaviour.
  *
- * v1 honours UTC + fixed-offset zones only. A DST-bearing IANA zone resolves to
- * UTC and invokes `onDstUnsupported(tz)` (once-per-tz dedup lives in the
- * caller). Non-finite / out-of-range inputs yield `NaN`; the accessors never
- * throw.
+ * Fixed offsets apply as written; a bundled exchange zone uses the offset in
+ * force at `t`. A name that is neither resolves to UTC and invokes
+ * `onDstUnsupported(tz)` (once-per-tz dedup lives in the caller), also when the
+ * other arguments are invalid. {@link TimeNamespace.timestamp} moves a local
+ * time skipped by a clock change forward and takes the first pass of a repeated
+ * one. Non-finite / out-of-range inputs yield `NaN`; the accessors never throw.
  *
  * @since 1.5
  * @stable
@@ -64,9 +66,9 @@ export function createTimeNamespace(
     onDstUnsupported: (tz: string) => void,
     getBarCloseTime: (t: Time) => number | undefined = () => undefined,
 ): TimeNamespace {
-    function offsetFor(tz: string | undefined): number {
+    function offsetFor(tz: string | undefined, t: Time): number {
         const resolved = resolveTz(tz, getDefaultTz);
-        const { offsetMin, dstUnsupported } = resolveOffsetMinutes(resolved);
+        const { offsetMin, dstUnsupported } = offsetMinutesAt(resolved, t);
         if (dstUnsupported) onDstUnsupported(resolved);
         return offsetMin;
     }
@@ -76,7 +78,7 @@ export function createTimeNamespace(
         tz: string | undefined,
         key: K,
     ): number {
-        const offsetMin = offsetFor(tz);
+        const offsetMin = offsetFor(tz, t);
         if (!Number.isFinite(t)) return Number.NaN;
         return splitEpoch(t, offsetMin)[key];
     }
@@ -89,48 +91,48 @@ export function createTimeNamespace(
         minute: (t, tz) => field(t, tz, "mm"),
         second: (t, tz) => field(t, tz, "ss"),
         dayofweek: (t, tz) => {
-            const offsetMin = offsetFor(tz);
+            const offsetMin = offsetFor(tz, t);
             if (!Number.isFinite(t)) return Number.NaN;
             // Pine convention: 1=Sunday .. 7=Saturday (splitEpoch dow is 0=Sun).
             return splitEpoch(t, offsetMin).dow + 1;
         },
         timestamp: (year, month, day, hour, minute, second, tz) => {
-            const offsetMin = offsetFor(tz);
             const hh = hour ?? 0;
             const mm = minute ?? 0;
             const ss = second ?? 0;
-            if (
-                !isInt(year) ||
-                !isInt(month) ||
-                !isInt(day) ||
-                !isInt(hh) ||
-                !isInt(mm) ||
-                !isInt(ss) ||
-                month < 1 ||
-                month > 12 ||
-                day < 1 ||
-                day > 31 ||
-                hh < 0 ||
-                hh > 23 ||
-                mm < 0 ||
-                mm > 59 ||
-                ss < 0 ||
-                ss > 59
-            ) {
-                return Number.NaN;
-            }
-            return (
-                daysFromCivil(year, month, day) * 86_400_000 +
-                (hh * 3600 + mm * 60 + ss) * 1000 -
-                offsetMin * 60_000
-            );
+            const valid =
+                isInt(year) &&
+                isInt(month) &&
+                isInt(day) &&
+                isInt(hh) &&
+                isInt(mm) &&
+                isInt(ss) &&
+                month >= 1 &&
+                month <= 12 &&
+                day >= 1 &&
+                day <= 31 &&
+                hh >= 0 &&
+                hh <= 23 &&
+                mm >= 0 &&
+                mm <= 59 &&
+                ss >= 0 &&
+                ss <= 59;
+            // Invalid fields go through the lookup as `NaN`, so an unlisted zone
+            // is reported whether or not the fields are valid.
+            const localMs = valid
+                ? daysFromCivil(year, month, day) * 86_400_000 + (hh * 3600 + mm * 60 + ss) * 1000
+                : Number.NaN;
+            const resolved = resolveTz(tz, getDefaultTz);
+            const { utcMs, dstUnsupported } = localToUtcMs(resolved, localMs);
+            if (dstUnsupported) onDstUnsupported(resolved);
+            return utcMs;
         },
         now: () => getNow(),
         timeClose: (t, tz) => {
             // `tz` is accepted for surface symmetry; the close instant is an
-            // absolute epoch either way. A DST tz still flags for consistency
-            // with the other accessors.
-            offsetFor(tz);
+            // absolute epoch either way. An unlisted tz still flags for
+            // consistency with the other accessors.
+            offsetFor(tz, t);
             if (!Number.isFinite(t)) return Number.NaN;
             const hostClose = getBarCloseTime(t);
             return hostClose === undefined ? t + getIntervalMs() : hostClose;

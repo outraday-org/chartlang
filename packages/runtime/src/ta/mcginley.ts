@@ -109,7 +109,7 @@ function compute(slot: McginleySlot, src: number, isTick: boolean): number {
  *
  * @formula  seed at length-th finite source bar : mc = src ;
  *           mc[t] = mc[t-1] + (src[t] − mc[t-1]) / (length · (src[t] / mc[t-1])^4)
- * @warmup   length
+ * @warmup   length − 1
  * @since 0.2
  * @stable
  *

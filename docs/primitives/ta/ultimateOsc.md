@@ -22,7 +22,7 @@ uo = 100 · (4 · avgShort + 2 · avgMedium + avgLong) / 7
 
 ## Warmup
 
-longLength
+longLength − 1 (a longer `shortLength` or `mediumLength` starts with a partial window)
 
 ## Signature
 

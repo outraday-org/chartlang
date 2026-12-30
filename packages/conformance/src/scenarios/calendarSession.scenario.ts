@@ -12,8 +12,8 @@ import type { Scenario, ScenarioAssertion } from "../runConformanceSuite.js";
  * minutes) CONTAINS 22:13:20 (= minute 1333), so `session.isOpen` is `true`
  * every bar — the open branch (which depends on the per-bar-varying
  * `dayofweek`) is the one that emits, proving the whole calendar + session
- * path end-to-end. Both `tz` args are the explicit `"UTC"` so the script never
- * touches the deferred DST path. Both plots are on overlay.
+ * path end-to-end. Every `tz` arg is the explicit `"UTC"`; daylight saving is
+ * covered by `calendar-session-dst`. Both plots are on overlay.
  */
 const SOURCE = `import { defineIndicator, plot } from "@invinite-org/chartlang-core";
 
@@ -55,7 +55,7 @@ const ASSERTIONS: ReadonlyArray<ScenarioAssertion> = Object.freeze([
         slotId: "<inline:calendar-session>.chart.ts:13:9#0",
         sha256: MONTH_HASH,
     },
-    // The script resolves `"UTC"` explicitly, so the DST fallback never fires.
+    // The script resolves `"UTC"` explicitly, so the unlisted-zone fallback never fires.
     { kind: "diagnostic-code-absent", code: "tz-dst-unsupported" },
     // No `time.*` / `session.*` buffering, so no lookback sizing is involved.
     { kind: "diagnostic-code-absent", code: "lookback-exceeded" },
@@ -68,8 +68,8 @@ const ASSERTIONS: ReadonlyArray<ScenarioAssertion> = Object.freeze([
  * `time.dayofweek` (Pine `1=Sun..7=Sat`) and `time.hour` into the close while
  * `session.isOpen(t, "2000-2300", "UTC")` is open, and the "Month" plot is the
  * bare `time.month`. Each plot pins to its own SHA-256; `tz-dst-unsupported`
- * and `lookback-exceeded` are asserted absent (the `"UTC"` tz never touches the
- * DST path and the accessors do no buffering).
+ * and `lookback-exceeded` are asserted absent (`"UTC"` always resolves and the
+ * accessors do no buffering).
  *
  * @since 1.5
  * @stable

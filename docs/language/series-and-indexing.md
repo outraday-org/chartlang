@@ -71,6 +71,12 @@ The compiler walks every literal lookback and records the maximum into
 at least `maxLookback + 1` slots. A script that never looks back still
 has room for the current bar.
 
+`maxLookback` is about buffers, not about how much history a host loads.
+The compiler declares that separately, in
+[`manifest.warmup`](../spec/manifest.md#warmup), and follows `ta.*` lengths,
+chained indicators, and inputs. Do not add an unused read such as
+`const warmupBars = bar.close[252];` to ask for more bars.
+
 ## Shifting where a series renders — the `ta` `offset` option
 
 Indexing reads a prior value at one callsite. The universal `opts.offset`
@@ -161,7 +167,9 @@ the first finite source and emits `NaN` only for missing-source bars;
 windowed primitives such as `ta.sma(_, n)` and `ta.rsi(_, n)` retain their
 documented warmup. The primitive
 reference pages under [TA primitives](../primitives/ta/) carry each
-window in the `@warmup` line.
+window in the `@warmup` line. The compiler adds the windows of a script up in
+[`manifest.warmup`](../spec/manifest.md#warmup), so a script needs no line of
+its own to request history.
 
 During warmup, numeric series read as `NaN`. Plots whose value is `NaN`
 (or `+Infinity` / `-Infinity`) are emitted with `value: null` and

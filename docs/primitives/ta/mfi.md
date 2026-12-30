@@ -31,7 +31,7 @@ mfi = 100 · Σ pos / (Σ pos + Σ neg) over the trailing `length` window
 
 ## Warmup
 
-length + 1   (one bar to seed prevTp + `length` comparisons)
+length (one bar to seed prevTp + `length` comparisons)
 
 ## Signature
 

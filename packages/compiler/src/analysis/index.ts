@@ -9,6 +9,7 @@ export { MAX_STATE_ARRAY_CAPACITY, runStateArrayCapacity } from "./stateArrayCap
 export { extractCapabilities } from "./extractCapabilities.js";
 export { extractMaxLookback } from "./extractMaxLookback.js";
 export type { ExtractMaxLookbackResult } from "./extractMaxLookback.js";
+export { extractWarmup } from "./extractWarmup.js";
 export { extractInputs } from "./extractInputs.js";
 export type { ExtractedDescriptor, ExtractInputsResult } from "./extractInputs.js";
 export { extractRequestAnalysis, extractRequestedIntervals } from "./extractRequestedIntervals.js";

@@ -65,6 +65,27 @@ export type BoundedForLoop = Readonly<{
 export type InputLoopBounds = ReadonlyMap<string, number | null>;
 
 /**
+ * The loop bounds the declared inputs provide: the `max` of every `int` input,
+ * `null` when it declares none. Other kinds cannot bound a loop.
+ *
+ * @since 1.20
+ * @stable
+ * @example
+ *     inputLoopBoundsFromDescriptors({ length: { kind: "int", max: 20 } }).get("length"); // 20
+ */
+export function inputLoopBoundsFromDescriptors(
+    inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+): InputLoopBounds {
+    const bounds = new Map<string, number | null>();
+    for (const [name, descriptor] of Object.entries(inputs)) {
+        if (descriptor.kind !== "int") continue;
+        const max = descriptor.max;
+        bounds.set(name, typeof max === "number" && Number.isFinite(max) ? max : null);
+    }
+    return bounds;
+}
+
+/**
  * Parse a `ts.ForStatement` into its `BoundedForLoop` shape, or `null`
  * when it is not the one legal chartlang loop form
  * (`for (let i = <numLit>; i <comparison> <numLit>; i++)` — single

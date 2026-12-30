@@ -2,7 +2,12 @@
 // See the LICENSE file in the repo root for full license text.
 
 import type { CandleEvent, RunnerEmissions } from "@invinite-org/chartlang-adapter-kit";
-import { type ExternalSeriesFeedMap, feedKey, isSnapshotError } from "@invinite-org/chartlang-core";
+import {
+    type ExternalSeriesFeedMap,
+    feedKey,
+    isSnapshotError,
+    resolveWarmup,
+} from "@invinite-org/chartlang-core";
 import {
     QuickJsStepAbortedError,
     type ScriptHost,
@@ -52,11 +57,12 @@ export const DEFAULT_ALERT_RUNNER_LIMITS: AlertRunnerLimits = Object.freeze({
 });
 
 /**
- * Floor of {@link AlertRunner.requiredHistory}. The manifest's `maxLookback`
- * covers only provable series indexing (`close[20]`), not the warm-up a
- * `ta.*` call needs — an `ema(close, 200)` script reports `maxLookback: 0` —
- * so the runner asks for at least this many bars unless the caller lowers it
- * through `minWarmUpBars`.
+ * Floor of {@link AlertRunner.requiredHistory}: the runner asks for at least
+ * this many bars unless the caller lowers it through `minWarmUpBars`. A script
+ * that declares a longer history in `manifest.warmup` gets it. The floor
+ * remains for declarations that are missing (older compilers) or only a lower
+ * bound (`complete: false`), and for recursive averages, which declare their
+ * nominal length and not the bars until they have converged.
  *
  * @since 1.0
  * @stable
@@ -165,22 +171,33 @@ export type RunnerCore = Readonly<{
 
 /**
  * Bars of history a script needs before its first live bar: the largest of
- * `maxLookback + 1`, `maxBarsBack`, the dynamic-index fallback capacity
- * (`seriesCapacities.dynamicFallback`, 5,000) and the `minWarmUp` floor.
+ * the declared warm-up (`manifest.warmup`, evaluated for `inputs` and limited
+ * to core's `MAX_WARMUP_BARS`, 5,000), `maxLookback + 1`, `maxBarsBack`, the
+ * dynamic-index fallback capacity (`seriesCapacities.dynamicFallback`, 5,000)
+ * and the `minWarmUp` floor.
+ *
+ * Pass the `inputs` the runner gets to compute the same number as
+ * `runner.requiredHistory()`; without them the script's defaults count. The
+ * inputs are not checked here: run `validateAlertInputs` first. A manifest
+ * without `warmup` contributes nothing for it. The number alone does not say
+ * whether the declaration was complete or cut at the limit; core's
+ * `resolveWarmup` does.
  *
  * @since 1.0
  * @stable
  * @example
  *     import { requiredHistoryFor } from "@invinite-org/chartlang-alert-runner";
  *     declare const manifest: Parameters<typeof requiredHistoryFor>[0];
- *     const bars = requiredHistoryFor(manifest, 1_000);
+ *     const bars = requiredHistoryFor(manifest, 1_000, { length: 200 });
  *     void bars;
  */
 export function requiredHistoryFor(
     manifest: CreateAlertRunnerOpts["compiled"]["manifest"],
     minWarmUp: number,
+    inputs?: Readonly<Record<string, unknown>>,
 ): number {
     return Math.max(
+        resolveWarmup(manifest, inputs)?.bars ?? 0,
         manifest.maxLookback + 1,
         manifest.maxBarsBack ?? 0,
         manifest.seriesCapacities.dynamicFallback ?? 0,
@@ -275,6 +292,7 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
     const requiredHistory = requiredHistoryFor(
         manifest,
         opts.minWarmUpBars ?? DEFAULT_MIN_WARM_UP_BARS,
+        inputs,
     );
     const chunkSize = opts.warmUpChunkBars ?? 1;
     const symbol = opts.symInfo?.ticker ?? "";

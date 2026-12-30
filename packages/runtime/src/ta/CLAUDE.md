@@ -101,7 +101,7 @@ exclusion).
   no runtime helper preserves the old value-read semantics.
 - **NaN warmup.** Every primitive emits `NaN` for the bars where
   state isn't yet warm (per primitive's documented `@warmup`
-  count). `Float64RingBuffer.at()` already returns `NaN` for OOR
+  offset). `Float64RingBuffer.at()` already returns `NaN` for OOR
   reads — the primitives propagate.
 - **Canonical EMA follows Pine's first-finite recurrence.** The first finite
   source value is the EMA output (no SMA seed and no `length - 1` warmup).
@@ -117,6 +117,20 @@ exclusion).
   `defineIndicator(` call) so `pnpm docs:check`'s executor skips
   compilation — the executable examples live in the seed scripts
   (Task 11).
+- **`ta.sessionVolumeProfile` resets at the local session start.**
+  `sessionBoundaryFromDescriptor` takes the start of `syminfo.session` on the
+  bar's local day in `syminfo.timezone`, or on an earlier day, and converts each
+  day through `localToUtcMs`; never subtract 24 hours, since the day of a clock
+  change has 23 or 25. An empty timezone is UTC, an unlisted one is UTC plus the
+  shared `tz-dst-unsupported` warning. Three rules are deliberate and pinned: the
+  bar stamped exactly at the start is excluded, bars after the session's end still
+  count until the next start, and weekends or holidays are ignored (Monday before
+  the open belongs to Sunday's session). Without a parseable `syminfo.session` the
+  boundary is the **UTC** day even when a timezone is set. `ta.vwap`, `ta.adr`
+  and `ta.pivotsStandard` still reset on the UTC day.
+- **An omitted `source` of `ta.vwap` / `ta.anchoredVwap` is not `"hlc3"`.** It
+  reads the host's `Bar.vwap` when finite and positive and falls back to `hlc3`
+  per bar; an explicit `"hlc3"` never reads `Bar.vwap`.
 - **Composition.** Multi-output primitives (`bb`, `macd`) compose
   by allocating sub-slot ids derived from the parent slot id:
   `${slotId}/sma`, `${slotId}/stdev`, `${slotId}/fast`, etc. The
@@ -142,3 +156,11 @@ plus four test layers):
 | `<id>.bench.ts` + `<id>.bench.test.ts` | Bench pair: `.bench.ts` runs under `pnpm bench`; `.bench.test.ts` pins `THRESHOLD_MS = ceil(median × 3)` under `pnpm test`. |
 
 Conformance scenarios for these primitives land in Task 12.
+
+A new primitive also needs a warmup rule in
+`packages/compiler/src/analysis/taWarmup.ts` and a case in
+`packages/conformance/src/warmupAudit.test.ts`; both fail without it. The audit
+measures the first value, which is what `@warmup` states: the bar **index** of the
+first value (`length − 1` = `length` bars), not a bar count. The rule counts until
+every stage has a full window, which can be later. When you change a primitive's
+warmup or an option default, change tag, rule and audit together.

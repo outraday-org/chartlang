@@ -6,7 +6,9 @@
 Volume-Weighted Average Price (VWAP), session-anchored to the UTC
 calendar day. Accumulates `Σ(source · volume) / Σ(volume)` over
 the bars since the most recent UTC midnight; resets to NaN at the
-top of every UTC day. `source` defaults to `"hlc3"` per Pine.
+top of every UTC day. Without `source`, a bar counts with the host's
+`Bar.vwap` when that is finite and positive, else with `hlc3` (Pine's
+default); an explicit `source: "hlc3"` always uses `hlc3`.
 
 **Session boundary.** The session reset keys off
 `floor(bar.time / 86_400_000)` (the UTC calendar day). A future

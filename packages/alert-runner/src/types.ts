@@ -335,7 +335,10 @@ export type CreateAlertRunnerOpts = Readonly<{
     limits?: Partial<AlertRunnerLimits>;
     /** A previous `exportSnapshot()` result, as stored (parsed JSON). */
     snapshot?: unknown;
-    /** Floor for `requiredHistory()`; defaults to `DEFAULT_MIN_WARM_UP_BARS`. */
+    /**
+     * Floor for `requiredHistory()`; defaults to `DEFAULT_MIN_WARM_UP_BARS`. A
+     * script that declares more (`manifest.warmup`) gets more.
+     */
     minWarmUpBars?: number;
     /** Bars per warm-up guest call; defaults to 1 so warm-up runs on the per-bar budget. */
     warmUpChunkBars?: number;
@@ -441,7 +444,10 @@ export type AlertRunner = Readonly<{
     lastSecondaryBarTime(interval: string): number | null;
     /** `true` once a `"once"` runner delivered. */
     readonly exhausted: boolean;
-    /** Bars of history `warmUp` should receive (main and each secondary interval). */
+    /**
+     * Bars of history `warmUp` should receive (main and each secondary
+     * interval): `requiredHistoryFor` with this runner's floor and inputs.
+     */
     requiredHistory(): number;
     /** `true` when nothing was restored and no bar has been folded in yet. */
     needsWarmUp(): boolean;

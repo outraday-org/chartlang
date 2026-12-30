@@ -1,6 +1,6 @@
 # Session volume profile in exchange time
 
-> **Status: TODO**
+> **Status: DONE**
 
 ## Goal
 
@@ -142,8 +142,8 @@ get different session boundaries.
 
 ## Acceptance Criteria
 
-- [ ] The profile resets at local session start in both seasons.
-- [ ] Output without a timezone is byte-identical.
-- [ ] No 24-hour subtraction remains in the boundary code.
-- [ ] The provenance header is kept.
-- [ ] The three hosts agree on a New York profile.
+- [x] The profile resets at local session start in both seasons.
+- [x] Output without a timezone is byte-identical.
+- [x] No 24-hour subtraction remains in the boundary code.
+- [x] The provenance header is kept.
+- [x] The three hosts agree on a New York profile.

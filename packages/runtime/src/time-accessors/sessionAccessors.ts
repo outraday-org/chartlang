@@ -8,7 +8,7 @@ import { splitEpoch } from "./civil.js";
 import { parseSessionWindowMinutes } from "./sessionWindow.js";
 import { resolveTz } from "./timeAccessors.js";
 import { buildTzDstReporter } from "./tzDiagnostic.js";
-import { resolveOffsetMinutes } from "./tzOffset.js";
+import { offsetMinutesAt } from "./tzOffset.js";
 
 // The `"YYYY-MM-DD"` calendar key, built from `splitEpoch` fields with string
 // padding only — the `core/time` `nyDayKey` shape, reproduced without `Intl`.
@@ -28,7 +28,8 @@ function dayKeyOf(y: number, m: number, d: number): string {
  * `ta.sessionVolumeProfile` and Pine `time()`); a window with `end <= start`
  * (e.g. `"2200-0400"`) is treated as a midnight wrap `[start, 1440) ∪ [0, end)`.
  * A non-finite `t` or a malformed `spec` yields `false`; the accessor never
- * throws. A DST-bearing IANA zone resolves to UTC and invokes
+ * throws. The local time follows the zone's offset at `t`, daylight saving
+ * included. A name outside the timezone table resolves to UTC and invokes
  * `onDstUnsupported(tz)` (once-per-tz dedup lives in the caller) — fired only
  * once the call is otherwise well-formed (finite `t`, parseable `spec`).
  *
@@ -63,7 +64,7 @@ export function createSessionNamespace(
             if (parsed === null) return false;
 
             const resolved = resolveTz(tz, getDefaultTz);
-            const { offsetMin, dstUnsupported } = resolveOffsetMinutes(resolved);
+            const { offsetMin, dstUnsupported } = offsetMinutesAt(resolved, t);
             if (dstUnsupported) onDstUnsupported(resolved);
 
             const { y, m, d, hh, mm } = splitEpoch(t, offsetMin);
@@ -89,7 +90,7 @@ export function createSessionNamespace(
  * {@link RuntimeContext}. The default timezone resolves from the live
  * `syminfo.timezone` view; the `tz-dst-unsupported` diagnostic dedupes on the
  * SAME `ctx.diagnosedTzKeys` set the `time.*` accessors use, so a script using
- * both `time.*` and `session.isOpen` on one DST zone warns once total.
+ * both `time.*` and `session.isOpen` on one unlisted zone warns once total.
  * `buildComputeContext` calls this per bar (like the `state` / `request` /
  * `runtime` namespaces, NOT a module constant like `ta`): the returned namespace
  * is a pure view bound to the mount's `RuntimeContext`, so it is cheap to rebuild

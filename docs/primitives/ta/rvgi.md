@@ -22,7 +22,7 @@ signal = (rvgi[0] + 2·rvgi[1] + 2·rvgi[2] + rvgi[3]) / 6
 
 ## Warmup
 
-length + 3 (numerator / denominator defined at bar 3 ; sma defined `length − 1` bars later ; signal needs another 3)
+length + 2 for `rvgi`, length + 5 for `signal`
 
 ## Signature
 

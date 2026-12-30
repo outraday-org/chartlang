@@ -30,7 +30,7 @@ EP advance: new extreme widens ep, af = min(af + accStep, accMax)
 
 ## Warmup
 
-1
+0 (bar 0 emits the seed; bar 1 decides the direction)
 
 ## Anchors
 

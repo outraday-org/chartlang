@@ -172,7 +172,7 @@ function tickValue(
  *           range  = highest(high, length) − lowest(low, length) ;
  *           sumTr  = Σ TR over trailing length bars ;
  *           chop   = 100 · log10(sumTr / range) / log10(length)
- * @warmup   length
+ * @warmup   length − 1
  * @since 0.2
  * @stable
  *

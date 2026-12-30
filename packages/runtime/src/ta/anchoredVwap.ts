@@ -125,7 +125,9 @@ function valueFromCum(started: boolean, cumPV: number, cumV: number): number {
  * `anchorTime` (a UTC millisecond epoch the script author hard-codes
  * or computes from a literal). Bars with `bar.time < anchorTime` emit
  * `NaN`; the first bar with `bar.time ≥ anchorTime` starts the
- * accumulation, which never resets.
+ * accumulation, which never resets. Without `opts.source`, a bar counts
+ * with the host's `Bar.vwap` when that is finite and positive, else with
+ * `hlc3`; an explicit `source: "hlc3"` always uses `hlc3`.
  *
  * **Sticky anchor.** The anchor is captured on the first call (slot
  * init) and ignored on subsequent calls — the slot's anchor is

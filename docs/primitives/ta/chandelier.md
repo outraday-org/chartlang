@@ -29,7 +29,7 @@ short = lowest(bar.low,   length) + multiplier · atr(length)
 
 ## Warmup
 
-length
+length − 1
 
 ## Anchors
 

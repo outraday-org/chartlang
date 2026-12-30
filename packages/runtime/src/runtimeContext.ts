@@ -352,11 +352,12 @@ export type RuntimeContext = {
      */
     readonly diagnosedRequestKeys: Set<string>;
     /**
-     * Runtime diagnostic dedupe for `time.*` / `session.*` DST-zone
-     * fallbacks, keyed by `tz-dst-unsupported|<tz>`. The calendar accessors
-     * are `slot: false` (no slotId to key on), so they dedupe on the
-     * timezone string here — a DST zone warns at most once per distinct tz
-     * per mount. Cleared on `dispose`. @since 1.5
+     * Runtime diagnostic dedupe for the UTC fallback of `time.*`,
+     * `session.*` and `ta.sessionVolumeProfile` on unlisted timezones, keyed
+     * by `tz-dst-unsupported|<tz>`. The calendar accessors are `slot: false`
+     * (no slotId to key on), so they dedupe on the timezone string here — an
+     * unlisted zone warns at most once per distinct tz per mount. Cleared on
+     * `dispose`. @since 1.5
      */
     readonly diagnosedTzKeys: Set<string>;
     /**

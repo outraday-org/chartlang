@@ -11,6 +11,8 @@ import type {
     RequestedFeed,
     ScriptManifest,
     SecurityExpressionDescriptor,
+    WarmupDeclaration,
+    WarmupExpr,
 } from "@invinite-org/chartlang-core";
 
 import { COMPILER_VERSION } from "./version.generated.js";
@@ -18,6 +20,15 @@ import { COMPILER_VERSION } from "./version.generated.js";
 type ValueFormat = "price" | "volume" | "percent" | "compact";
 type ScaleAxis = "price" | "left" | "right" | "new";
 type ManifestInputDescriptors = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+
+function freezeWarmupExpr(expr: WarmupExpr): WarmupExpr {
+    if (typeof expr === "number") return expr;
+    if (expr.op === "input") return Object.freeze({ op: expr.op, key: expr.key });
+    if (expr.op === "mul") {
+        return Object.freeze({ op: expr.op, by: expr.by, arg: freezeWarmupExpr(expr.arg) });
+    }
+    return Object.freeze({ op: expr.op, args: Object.freeze(expr.args.map(freezeWarmupExpr)) });
+}
 
 /**
  * Build a recursively-frozen `ScriptManifest` from the compiler's
@@ -45,6 +56,8 @@ export function buildManifest(args: {
     readonly userPickableInterval: boolean;
     readonly seriesCapacities: Readonly<Record<string, number>>;
     readonly maxLookback: number;
+    /** Omit only when the script was not analysed: absent means unknown. */
+    readonly warmup?: WarmupDeclaration;
     readonly inputs: ManifestInputDescriptors;
     readonly overlay?: boolean;
     readonly maxDrawings?: DrawingCounts;
@@ -150,6 +163,14 @@ export function buildManifest(args: {
         // caller forge it. Absent on a manifest therefore always means "not
         // built by this compiler", never "the caller forgot".
         compilerVersion: COMPILER_VERSION,
+        ...(args.warmup === undefined
+            ? {}
+            : {
+                  warmup: Object.freeze({
+                      offset: freezeWarmupExpr(args.warmup.offset),
+                      complete: args.warmup.complete,
+                  }),
+              }),
         ...(args.overlay === undefined ? {} : { overlay: args.overlay }),
         ...(args.maxDrawings === undefined
             ? {}

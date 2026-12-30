@@ -55,7 +55,7 @@ runner.dispose();
 `createSeriesRunner(opts)` builds the same runner in producer mode (see
 [Script chains](#script-chains)). Calls are serialized internally, so
 concurrent calls run one after another.
-Bars are plain `{ time, open, high, low, close, volume, closeTime? }`; the
+Bars are plain `{ time, open, high, low, close, volume, vwap?, closeTime? }`; the
 runner derives `hl2` / `hlc3` / `ohlc4` / `hlcc4`, `symbol` and `interval`.
 
 ## Events
@@ -101,13 +101,33 @@ on its own.
 
 ## Warm-up
 
-`requiredHistory()` is the largest of `manifest.maxLookback + 1`,
-`manifest.maxBarsBack`, `manifest.seriesCapacities.dynamicFallback` (5,000
-when the script indexes a series by a value the compiler cannot bound) and
-`minWarmUpBars` (default `DEFAULT_MIN_WARM_UP_BARS`, 1,000). The floor exists
-because `maxLookback` counts provable series indexing (`close[20]`) only, not
-the bars a `ta.*` call needs to converge: an `ema(close, 200)` script reports
-`maxLookback: 0`.
+`requiredHistory()` is the largest of:
+
+- the history the script declares in
+  [`manifest.warmup`](../spec/manifest.md#warmup), evaluated for the runner's
+  `inputs` and limited to 5,000 bars: `ta.sma(bar.close, 1500)` needs 1,500;
+- `manifest.maxLookback + 1` and `manifest.maxBarsBack`;
+- `manifest.seriesCapacities.dynamicFallback` (5,000 when the script indexes a
+  series by a value the compiler cannot bound);
+- `minWarmUpBars` (default `DEFAULT_MIN_WARM_UP_BARS`, 1,000).
+
+A host that loads bars before it builds the runner gets the same number from
+`requiredHistoryFor(manifest, floor, inputs)`, given the same floor and inputs:
+
+```ts no-gate
+requiredHistoryFor(manifest, 0, { length: 200 }); // 200 for ta.sma(bar.close, inputs.length)
+```
+
+It does not check the inputs; run `validateAlertInputs` first. With your own
+`capabilities`, leave out inputs of a kind the bag does not list: the script
+runs with their defaults, but the size would follow the value you passed.
+
+The floor stays because the declaration can be missing (scripts compiled before
+it existed) or only a lower bound (`complete: false`), and because recursive
+averages such as `ta.ema` count their nominal length, not the bars until they
+have converged. Lowering it can change an alert's results. To see whether a
+declaration is complete or was cut at the limit, call `resolveWarmup` from
+`@invinite-org/chartlang-core`.
 
 `warmUp` pushes secondary intervals first (an expression-form
 `request.security` captures its stream on the first compute), then the main
@@ -228,6 +248,11 @@ but `restored` means "warm up". After a restore, fetch bars after
 `lastBarTime` and feed them through `onBarClose`; replayed bars at or before
 the watermark are ignored. Restore plus replay produces byte-identical events
 to a cold run over the same bars.
+
+The compiled module contains its manifest, so recompiling a script with a newer
+compiler changes `scriptHash` and `compilerVersion`: its old snapshot reports
+`key-mismatch` and the script warms up once. A stored module that is not
+recompiled keeps its identity.
 
 A manifest without `compilerVersion` (pre-1.11 output) has no complete key:
 the runner is unkeyed, `exportSnapshot()` returns `null`, and every start is

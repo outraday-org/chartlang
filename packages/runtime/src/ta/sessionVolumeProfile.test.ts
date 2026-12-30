@@ -5,6 +5,7 @@ import type { PlotEmission } from "@invinite-org/chartlang-adapter-kit";
 import type { Bar } from "@invinite-org/chartlang-core";
 import { describe, expect, it } from "vitest";
 
+import { buildTimeNamespace } from "../time-accessors/index.js";
 import { makeSymInfoView } from "../views/index.js";
 import { harness, harnessWithCtx, tick } from "./__fixtures__/runPrimitive.js";
 import { sessionVolumeProfile } from "./sessionVolumeProfile.js";
@@ -66,6 +67,39 @@ function constantBars(count: number, start = 1_700_000_000_000): Bar[] {
 function enableSession(ctx: Parameters<Parameters<typeof harness>[2]>[1], session = "0930-1600") {
     ctx.capabilities.symInfoFields.add("session");
     ctx.views.syminfo = makeSymInfoView({ session }, new Set(["session"]));
+}
+
+function enableSessionIn(ctx: Parameters<typeof enableSession>[0], session: string, tz: string) {
+    ctx.capabilities.symInfoFields.add("session");
+    ctx.capabilities.symInfoFields.add("timezone");
+    ctx.views.syminfo = makeSymInfoView(
+        { session, timezone: tz },
+        new Set(["session", "timezone"]),
+    );
+}
+
+/** One bar per instant, all at one price; bar `i` has volume `2 ** i`. */
+function barsAt(times: ReadonlyArray<number>): Bar[] {
+    return times.map((time, i) => ({ ...constantBars(1, time)[0], volume: 2 ** i }));
+}
+
+/** Per bar, the indexes of the bars its profile counts; `null` while the POC is `NaN`. */
+function countedBars(
+    times: ReadonlyArray<number>,
+    session: string,
+    tz: string,
+): Array<number[] | null> {
+    return harness(barsAt(times), times.length + 1, (_bar, ctx) => {
+        enableSessionIn(ctx, session, tz);
+        const result = sessionVolumeProfile("slot");
+        if (Number.isNaN(result.poc.current)) return null;
+        const volume = result.buckets.reduce((sum, bucket) => sum + bucket.volume, 0);
+        return times.map((_, i) => i).filter((i) => Math.floor(volume / 2 ** i) % 2 === 1);
+    });
+}
+
+function timezoneWarnings(ctx: Parameters<typeof enableSession>[0]): number {
+    return ctx.emissions.diagnostics.filter((d) => d.code === "tz-dst-unsupported").length;
 }
 
 function lastPlot(plots: ReadonlyArray<PlotEmission>): PlotEmission {
@@ -308,6 +342,157 @@ describe("ta.sessionVolumeProfile", () => {
         });
         // Deduped per slot: one diagnostic across the run, not one per bar.
         expect(out[out.length - 1]).toBe(1);
+    });
+
+    describe("with syminfo.timezone", () => {
+        const NEW_YORK = "America/New_York";
+
+        it.each([
+            ["January", Date.UTC(2026, 0, 15, 14, 30)],
+            ["July", Date.UTC(2026, 6, 15, 13, 30)],
+        ])("resets at 09:30 New York time in %s", (_month, open) => {
+            const times = [-2, -1, 0, 1, 2].map((minute) => open + minute * MINUTE_MS);
+            // The bar stamped at the start is NaN and never counted.
+            expect(countedBars(times, "0930-1600", NEW_YORK)).toEqual([
+                [0],
+                [0, 1],
+                null,
+                [3],
+                [3, 4],
+            ]);
+        });
+
+        it("counts a bar before the local start toward the previous local day", () => {
+            const times = [
+                Date.UTC(2026, 0, 14, 14, 29), // Wed 09:29, Tuesday's session
+                Date.UTC(2026, 0, 14, 14, 31), // Wed 09:31
+                Date.UTC(2026, 0, 15, 2, 0), // Wed 21:00, already Thursday in UTC
+                Date.UTC(2026, 0, 15, 14, 29), // Thu 09:29
+            ];
+            expect(countedBars(times, "0930-1600", NEW_YORK)).toEqual([
+                [0],
+                [1],
+                [1, 2],
+                [1, 2, 3],
+            ]);
+        });
+
+        it("spans the 23-hour day of 2026-03-08 from Friday to Monday", () => {
+            const times = [
+                Date.UTC(2026, 2, 6, 15, 0), // Fri 10:00 EST
+                Date.UTC(2026, 2, 7, 14, 15), // Sat 09:15 EST, Friday's session
+                Date.UTC(2026, 2, 7, 14, 45), // Sat 09:45 EST
+                Date.UTC(2026, 2, 8, 13, 29), // Sun 09:29 EDT, Saturday's session
+                Date.UTC(2026, 2, 8, 13, 31), // Sun 09:31 EDT
+                Date.UTC(2026, 2, 9, 13, 29), // Mon 09:29 EDT, Sunday's session
+                Date.UTC(2026, 2, 9, 13, 30), // Mon 09:30 EDT
+                Date.UTC(2026, 2, 9, 13, 31), // Mon 09:31 EDT
+            ];
+            expect(countedBars(times, "0930-1600", NEW_YORK)).toEqual([
+                [0],
+                [0, 1],
+                [2],
+                // 24 hours before Sunday's start is Sat 08:30, which would add bar 1.
+                [2, 3],
+                [4],
+                [4, 5],
+                null,
+                [7],
+            ]);
+        });
+
+        it("spans the 25-hour day of 2026-11-01 from Friday to Monday", () => {
+            const times = [
+                Date.UTC(2026, 9, 30, 14, 0), // Fri 10:00 EDT
+                Date.UTC(2026, 9, 31, 13, 29), // Sat 09:29 EDT, Friday's session
+                Date.UTC(2026, 9, 31, 14, 0), // Sat 10:00 EDT
+                Date.UTC(2026, 10, 1, 14, 29), // Sun 09:29 EST, Saturday's session
+                Date.UTC(2026, 10, 1, 14, 31), // Sun 09:31 EST
+                Date.UTC(2026, 10, 2, 14, 29), // Mon 09:29 EST, Sunday's session
+                Date.UTC(2026, 10, 2, 14, 30), // Mon 09:30 EST
+                Date.UTC(2026, 10, 2, 14, 31), // Mon 09:31 EST
+            ];
+            expect(countedBars(times, "0930-1600", NEW_YORK)).toEqual([
+                [0],
+                [0, 1],
+                [2],
+                // 24 hours before Sunday's start is Sat 10:30, which would drop bar 2.
+                [2, 3],
+                [4],
+                [4, 5],
+                null,
+                [7],
+            ]);
+        });
+
+        it("shifts the boundary by a fixed offset", () => {
+            const open = Date.UTC(2026, 0, 15, 4, 0); // 09:30 at +05:30
+            const times = [open - MINUTE_MS, open, open + MINUTE_MS];
+            expect(countedBars(times, "0930-1600", "+05:30")).toEqual([[0], null, [2]]);
+        });
+
+        it("starts an evening session on the local calendar day", () => {
+            const open = Date.UTC(2026, 6, 15, 22, 0); // 18:00 EDT
+            const times = [
+                open - MINUTE_MS,
+                open,
+                open + MINUTE_MS,
+                open + 3 * 60 * MINUTE_MS, // 21:00 EDT, already the next day in UTC
+                open + DAY_MS - MINUTE_MS,
+                open + DAY_MS,
+            ];
+            expect(countedBars(times, "1800-1700", NEW_YORK)).toEqual([
+                [0],
+                null,
+                [2],
+                [2, 3],
+                [2, 3, 4],
+                null,
+            ]);
+        });
+
+        it("warns once for an unlisted zone, shared with time.*, and uses UTC", () => {
+            const input = sessionBars(2);
+            const run = (tz: string) =>
+                harness(input, 16, (bar, ctx) => {
+                    enableSessionIn(ctx, "0930-1600", tz);
+                    buildTimeNamespace(ctx, () => 0).hour(bar.time);
+                    const { poc } = sessionVolumeProfile("slot");
+                    return { poc: poc.current, warnings: timezoneWarnings(ctx) };
+                });
+            const unlisted = run("Antarctica/Troll");
+            const utc = run("");
+            expect(unlisted.map((bar) => bar.poc)).toEqual(utc.map((bar) => bar.poc));
+            expect(unlisted[7].warnings).toBe(1);
+            expect(utc[7].warnings).toBe(0);
+        });
+
+        it("warns for an unlisted zone when only the profile uses it", () => {
+            const out = harness(sessionBars(2), 16, (_bar, ctx) => {
+                enableSessionIn(ctx, "0930-1600", "Antarctica/Troll");
+                sessionVolumeProfile("slot");
+                return timezoneWarnings(ctx);
+            });
+            expect(out[7]).toBe(1);
+        });
+
+        it("keeps the UTC-day fallback when the session does not parse", () => {
+            const midnight = Date.UTC(2026, 0, 15);
+            const times = [midnight - MINUTE_MS, midnight, midnight + MINUTE_MS];
+            expect(countedBars(times, "regular", NEW_YORK)).toEqual([[0], null, [2]]);
+        });
+
+        it("opts.sessionStart overrides the zone and reports nothing", () => {
+            const input = bars(3);
+            const out = harness(input, 16, (_bar, ctx) => {
+                enableSessionIn(ctx, "0930-1600", "Antarctica/Troll");
+                const { poc } = sessionVolumeProfile("slot", { sessionStart: input[1].time });
+                return { poc: poc.current, warnings: timezoneWarnings(ctx) };
+            });
+            expect(out[1].poc).toBeNaN();
+            expect(out[2].poc).toBeGreaterThan(0);
+            expect(out[2].warnings).toBe(0);
+        });
     });
 
     it("throws outside an active script step", () => {

@@ -103,6 +103,27 @@ export default defineIndicator({
 });
 `;
 
+/**
+ * Plots and alerts `ta.sma(bar.close, <length>)` on every bar, `NaN` until it
+ * is warm. `length` is source text: a literal or `inputs.length` (default 200).
+ */
+export function smaOf(length: string): string {
+    return `import { defineIndicator, input } from "@invinite-org/chartlang-core";
+
+export default defineIndicator({
+    name: "Average",
+    apiVersion: 1,
+    overlay: true,
+    inputs: { length: input.int(200, { min: 1, max: 3000 }) },
+    compute({ bar, ta, alert, plot, inputs }) {
+        const avg = ta.sma(bar.close, ${length}).current;
+        plot(avg, { title: "Average" });
+        alert("avg " + avg);
+    },
+});
+`;
+}
+
 /** Loops forever on the bar after \`time\`. */
 export function heavyAfter(time: number): string {
     return `import { defineIndicator } from "@invinite-org/chartlang-core";

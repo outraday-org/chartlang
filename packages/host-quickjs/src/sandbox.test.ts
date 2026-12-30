@@ -265,12 +265,12 @@ export default {
         });
         // `bar` is a host object, not JSON: it carries the `bar.point(...)`
         // method and — when the host supplied no venue close for this bar — an
-        // `undefined` `bar.closeTime`. The membrane rejects whichever it walks
-        // into first, before it ever reaches the bare `fn`. The offending FIELD
-        // is incidental; that a host-object capture is blocked, named by path,
-        // is the contract.
+        // `undefined` `bar.closeTime` or `bar.vwap`. The membrane rejects
+        // whichever it walks into first, before it ever reaches the bare `fn`.
+        // The offending FIELD is incidental; that a host-object capture is
+        // blocked, named by path, is the contract.
         expect(result.emissions.diagnostics[0]?.message).toMatch(
-            /^alert\.meta\.bar\.(closeTime|point)\b/,
+            /^alert\.meta\.bar\.(closeTime|vwap|point)\b/,
         );
     });
 

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Invinite. Licensed under the MIT License.
 // See the LICENSE file in the repo root for full license text.
 
+import { MAX_WARMUP_BARS } from "@invinite-org/chartlang-core";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -13,8 +14,10 @@ import {
     WITH_INPUTS,
     compiled,
     heavyAfter,
+    smaOf,
     walk,
 } from "./__fixtures__/scripts.js";
+import { DEFAULT_ALERT_RUNNER_MAX_LOOKBACK } from "./capabilities.js";
 import { AlertRunnerError } from "./errors.js";
 import { DEFAULT_MIN_WARM_UP_BARS, createAlertRunner, requiredHistoryFor } from "./runner.js";
 import type {
@@ -222,7 +225,8 @@ describe("createAlertRunner", () => {
         expect(r.requiredHistory()).toBe(DEFAULT_MIN_WARM_UP_BARS);
         r.dispose();
         const low = await runner(UP_BAR_ALERT, { minWarmUpBars: 0 });
-        expect(low.requiredHistory()).toBe(1);
+        // `ta.ema(bar.close, 5)` declares its five bars.
+        expect(low.requiredHistory()).toBe(5);
         low.dispose();
         const manifest = (await compiled(UP_BAR_ALERT)).manifest;
         expect(requiredHistoryFor({ ...manifest, maxLookback: 20 }, 0)).toBe(21);
@@ -230,6 +234,133 @@ describe("createAlertRunner", () => {
         expect(
             requiredHistoryFor({ ...manifest, seriesCapacities: { dynamicFallback: 5_000 } }, 0),
         ).toBe(5_000);
+    });
+});
+
+describe("declared warm-up", () => {
+    const LONG = walk(1_501);
+    const required = async (
+        source: string,
+        extra: Partial<CreateAlertRunnerOpts> = {},
+    ): Promise<number> => {
+        const r = await runner(source, extra);
+        const bars = r.requiredHistory();
+        r.dispose();
+        return bars;
+    };
+    /** The alert text of the first live bar after `history` warm-up bars. */
+    const firstLive = async (history: number): Promise<string | undefined> => {
+        const r = await runner(smaOf("1500"));
+        await r.warmUp(LONG.slice(1_500 - history, 1_500));
+        const [event] = await r.onBarClose(LONG[1_500] as AlertBar);
+        r.dispose();
+        return event?.message;
+    };
+
+    it("asks for more than the floor and has a value on the first live bar", async () => {
+        expect(await required(smaOf("1500"))).toBe(1_500);
+        const window = LONG.slice(1, 1_501);
+        const mean = window.reduce((sum, bar) => sum + bar.close, 0) / window.length;
+        const message = (await firstLive(1_500)) ?? "";
+        expect(Number(message.replace("avg ", ""))).toBeCloseTo(mean, 6);
+        // What the bare floor used to give.
+        expect(await firstLive(DEFAULT_MIN_WARM_UP_BARS)).toBe("avg NaN");
+    });
+
+    it("needs no floor for a short script", async () => {
+        expect(await required(smaOf("200"), { minWarmUpBars: 0 })).toBe(200);
+    });
+
+    it("follows the alert's inputs, and the caller computes the same number", async () => {
+        const source = smaOf("inputs.length");
+        const { manifest } = await compiled(source);
+        for (const [inputs, bars] of [
+            [undefined, 200],
+            [{ length: undefined }, 200],
+            [{ length: 50 }, 50],
+            [{ length: 1_500 }, 1_500],
+        ] as const) {
+            const opts = { minWarmUpBars: 0, ...(inputs === undefined ? {} : { inputs }) };
+            expect(requiredHistoryFor(manifest, 0, inputs)).toBe(bars);
+            expect(await required(source, opts)).toBe(bars);
+        }
+        expect(await required(source, { inputs: { length: 50 } })).toBe(DEFAULT_MIN_WARM_UP_BARS);
+        expect(await required(source, { inputs: { length: 1_500 } })).toBe(1_500);
+    });
+
+    it("keeps a compiled maxBarsBack", async () => {
+        const source = UP_BAR_ALERT.replace(
+            "overlay: true,",
+            "overlay: true,\n    maxBarsBack: 300,",
+        );
+        const { manifest } = await compiled(source);
+        expect(manifest.maxBarsBack).toBe(300);
+        expect(requiredHistoryFor(manifest, 0)).toBe(300);
+    });
+
+    it("gives a manifest without a declaration the number it had before", async () => {
+        const { warmup, ...stored } = (await compiled(smaOf("1500"))).manifest;
+        expect(warmup).toBeDefined();
+        expect(requiredHistoryFor(stored, 0, { length: 50 })).toBe(1);
+        expect(requiredHistoryFor(stored, DEFAULT_MIN_WARM_UP_BARS)).toBe(DEFAULT_MIN_WARM_UP_BARS);
+    });
+
+    it("uses an incomplete declaration as a lower bound, next to the floor", async () => {
+        const sometimes = (length: number): string =>
+            UP_BAR_ALERT.replace(
+                "{ close: bar.close,",
+                `{ slow: ta.sma(bar.close, ${length}).current,`,
+            );
+        const long = (await compiled(sometimes(1_200))).manifest;
+        expect(long.warmup?.complete).toBe(false);
+        expect(requiredHistoryFor(long, DEFAULT_MIN_WARM_UP_BARS)).toBe(1_200);
+        const short = (await compiled(sometimes(20))).manifest;
+        expect(short.warmup?.complete).toBe(false);
+        expect(requiredHistoryFor(short, 0)).toBe(20);
+        expect(requiredHistoryFor(short, DEFAULT_MIN_WARM_UP_BARS)).toBe(DEFAULT_MIN_WARM_UP_BARS);
+    });
+
+    it("never raises the default capability bag, so stored snapshots still restore", async () => {
+        // Equal limits: a declared need cannot exceed the advertised lookback.
+        expect(MAX_WARMUP_BARS).toBe(DEFAULT_ALERT_RUNNER_MAX_LOOKBACK);
+
+        const script = await compiled(smaOf("1500"));
+        const { warmup: _drop, ...manifest } = script.manifest;
+        const huge = { offset: 1e9, complete: true };
+        for (const variant of [manifest, script.manifest, { ...manifest, warmup: huge }]) {
+            const r = await runner(UP_BAR_ALERT, { compiled: { ...script, manifest: variant } });
+            // Recorded with the runner before it read `manifest.warmup`. A new
+            // value here makes every stored snapshot unusable.
+            expect(r.key?.capabilitiesHash).toBe(
+                "47232d9bf311d3f25904fc49998559ad9c2e8f31a6a3d522d8dd79e45b54a802",
+            );
+            r.dispose();
+        }
+    });
+
+    it("re-warms a recompiled script, whose module text embeds the declaration", async () => {
+        const source = smaOf("20");
+        const now = await compiled(source);
+        expect(now.moduleSource).toContain("warmup");
+        // The same script as an older compiler wrote it.
+        const { warmup: _drop, ...manifest } = now.manifest;
+        const before = {
+            moduleSource: now.moduleSource.replace("warmup", "ignored"),
+            manifest,
+        };
+        const first = await runner(source, { compiled: before });
+        await first.warmUp(HISTORY);
+        const snapshot = await first.exportSnapshot();
+        first.dispose();
+        for (const [script, status] of [
+            [before, "restored"],
+            [now, "key-mismatch"],
+        ] as const) {
+            const r = await runner(source, { compiled: script, snapshot });
+            expect(r.snapshotStatus).toBe(status);
+            expect(r.needsWarmUp()).toBe(status !== "restored");
+            r.dispose();
+        }
     });
 });
 

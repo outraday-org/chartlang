@@ -71,6 +71,16 @@ declare `multiTimeframe` unless `candles({ interval })` can supply
 secondary streams for every entry in `intervals`; do not declare
 `multiSymbol` unless it can supply a stream for a *different* symbol.
 
+A `Bar` may carry the feed's own `vwap`. `ta.vwap()` and `ta.anchoredVwap(anchor)`
+use it instead of `hlc3` when the script passes no `source`; omit it (or send
+`null`) when the feed has none.
+
+`symInfo.timezone` and `symInfo.session` work as a pair: with
+`timezone: "America/New_York"` and `session: "0930-1600"`,
+`ta.sessionVolumeProfile` resets at 09:30 New York time all year. A session
+without a timezone is read as UTC. List both fields in `symInfoFields`; an
+undeclared field reaches the script empty.
+
 ### `orders` — the cheapest capability to honour
 
 `orders: true` costs you **no rendering code**. A script's `order.buy` /

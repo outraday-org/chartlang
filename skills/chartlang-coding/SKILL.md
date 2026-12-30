@@ -118,6 +118,16 @@ only for missing-source bars; windowed primitives such as `ta.sma(_, n)` and
 `NaN`/`±Infinity` render as gaps, not zeroes. Each primitive's `@warmup` is in
 [`references/primitives.md`](./references/primitives.md).
 
+**No manual warmup line.** The compiler declares the history a script needs in
+`manifest.warmup`, following `ta.*` lengths, chained indicators, `series[n]`
+reads, and `input.int` / `input.float` lengths. Never write an unused read such as
+`const warmupBars = bar.close[252];` to request bars. The declaration is only a
+lower bound (`complete: false`) when the script uses a `state.*` slot other than
+`state.array`, reads another script's `.output(...)`, or calls `ta.*` behind a
+condition that changes from bar to bar. So call `ta.*` unconditionally at the top
+of `compute` and branch on the result: a skipped call also skips that bar in the
+indicator's own state.
+
 **Provably-bounded indices size precisely.** A series index the compiler
 can prove bounded at compile time — a literal (`series[1]`), a
 bounded-loop induction variable (`for (let i = 0; i < N; i++) series[i]`),
@@ -386,9 +396,13 @@ Highlights of the surface:
   t, spec, tz?)` tests membership in an `"HH:MM-HH:MM"` window.
   **`dayofweek` is Pine's `1=Sun .. 7=Sat`** (Mon–Fri is `dow >= 2
   && dow <= 6`), NOT ISO. The optional `tz` defaults to `syminfo.timezone`
-  (fallback `"UTC"`); **v1 resolves UTC + fixed-offset only** — a real
-  DST zone falls back to UTC with a one-time `tz-dst-unsupported` warning
-  (the host has no tz database and `Intl` is banned for determinism). Use
+  (fallback `"UTC"`); fixed offsets (`"+05:30"`) and the major
+  exchange zones (`"America/New_York"`, `"Europe/London"`, `"Asia/Tokyo"`, …)
+  resolve with daylight saving, any other name counts as UTC with a one-time
+  `tz-dst-unsupported` warning. `time.timestamp` moves a skipped local time
+  forward and takes the first of a repeated one. `ta.sessionVolumeProfile()`
+  resets at the start of `syminfo.session` in `syminfo.timezone` by the same
+  rules, or each UTC day when the host supplies no session. Use
   these instead of `Date`/`Intl`, which are forbidden.
 - **`Math.*` is allowed directly** (only `Math.random` is forbidden), so
   `Math.abs/pow/sqrt/floor/ceil/round/min/max/log/exp/sign(...)` need no

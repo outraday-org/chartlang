@@ -19,7 +19,7 @@ dpo[i]        = source[i − displacement] − sma[i]
 
 ## Warmup
 
-length
+length − 1
 
 ## Signature
 

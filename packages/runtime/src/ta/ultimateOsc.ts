@@ -236,7 +236,7 @@ function tickValue(slot: UltimateOscSlot, high: number, low: number, close: numb
  *           tr = max(high, prevClose) − min(low, prevClose) ;
  *           avgN = Σ bp[t − N + 1 .. t] / Σ tr[t − N + 1 .. t] ;
  *           uo = 100 · (4 · avgShort + 2 · avgMedium + avgLong) / 7
- * @warmup   longLength
+ * @warmup   longLength − 1 (a longer `shortLength` or `mediumLength` starts with a partial window)
  * @since 0.2
  * @stable
  *

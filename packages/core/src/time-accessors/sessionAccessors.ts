@@ -26,8 +26,9 @@ export const session = Object.freeze({
      * `"0930-1600"`. The window is interpreted in `tz` (default
      * `syminfo.timezone`, fallback `"UTC"`).
      *
-     * v1 resolves UTC and fixed-offset zones only; a DST zone resolves to UTC
-     * plus a one-time diagnostic (see the determinism note in the docs).
+     * Fixed offsets and the bundled exchange zones (e.g. `"America/New_York"`)
+     * resolve with daylight saving; any other name counts as UTC plus a
+     * one-time diagnostic.
      *
      * @since 1.5
      * @stable

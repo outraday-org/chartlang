@@ -110,7 +110,7 @@ function tickValue(slot: UlcerIndexSlot, src: number, maxSrc: number): number {
  * @formula  highVal[t] = max(source[t − length + 1 .. t]) ;
  *           dd[t] = 100 · (source[t] − highVal[t]) / highVal[t] ;
  *           out[t] = sqrt(mean(dd^2 over the last `length` finite bars))
- * @warmup   length − 1
+ * @warmup   length − 1 for the first value, 2 · (length − 1) for a full window
  * @since 0.2
  * @stable
  *
