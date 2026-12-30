@@ -154,6 +154,24 @@ function readScaleAxis(node: ts.Expression): ScaleAxis | undefined {
     return undefined;
 }
 
+/**
+ * The `maxBarsBack` literal that one `define*` call declares itself. The other
+ * overrides of a named export stay the default export's.
+ *
+ * @since 1.21
+ * @stable
+ * @example
+ *     // export const slow = defineIndicator({ maxBarsBack: 300, ... }) -> 300
+ *     const fn: typeof readMaxBarsBack = readMaxBarsBack;
+ *     void fn;
+ */
+export function readMaxBarsBack(defineCall: ts.CallExpression): number | undefined {
+    const [argument] = defineCall.arguments;
+    /* v8 ignore next */
+    if (argument === undefined || !ts.isObjectLiteralExpression(argument)) return undefined;
+    return extractOverrides(argument, "indicator").maxBarsBack;
+}
+
 function extractOverrides(
     argument: ts.ObjectLiteralExpression,
     kind: "indicator" | "drawing" | "alert" | "alertCondition",

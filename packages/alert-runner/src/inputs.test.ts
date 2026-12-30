@@ -110,6 +110,25 @@ describe("validateAlertInputs", () => {
         ]);
     });
 
+    it("refuses an external-series input of a named export, fed or not", () => {
+        const sig = {
+            kind: "external-series",
+            name: "sig",
+            schema: { kind: "external-series-schema" },
+        };
+        const manifest = {
+            ...MANIFEST,
+            inputs: { sig },
+            siblings: [
+                { ...MANIFEST, exportName: "a" },
+                { ...MANIFEST, exportName: "b", inputs: { sig } },
+            ],
+        } as unknown as ScriptManifest;
+        expect(validateAlertInputs(manifest, {}, { externalSeries: ["sig"] })).toEqual([
+            'input "sig" of the named export "b" is an external series, which the alert runner cannot feed',
+        ]);
+    });
+
     it("accepts the external-series inputs the caller feeds, by entry key", () => {
         const manifest = {
             ...MANIFEST,

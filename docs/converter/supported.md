@@ -704,6 +704,6 @@ forms are **not** mapped in v1 — they warn
 [`time-builtin-not-mapped`](./diagnostics.md#time-builtin-not-mapped); use the
 bare epoch with [`session.isOpen`](../primitives/session.md) /
 [`time.*`](../primitives/time.md) directly. Fixed offsets and the bundled
-exchange zones resolve with daylight saving; any other zone counts as UTC plus
+exchange zones resolve with daylight saving (until 2050); any other zone counts as UTC plus
 a one-time `tz-dst-unsupported` diagnostic (see
 [Time and sessions](../language/time-and-sessions.md)).

@@ -58,7 +58,8 @@ The `time.*` / `session.*` calendar accessors carry a **determinism
 sub-contract**: UTC, fixed offsets and a bundled set of exchange zones resolve
 without `Intl`, so output is byte-reproducible across hosts that run the same
 runtime version. The zone table is pinned to one tzdata release and covers
-1970-2050. Any other name resolves to UTC plus a one-time `tz-dst-unsupported`
+1970-2050. `time.timestamp` moves a skipped local time forward and takes the
+first of a repeated one. Any other name resolves to UTC plus a one-time `tz-dst-unsupported`
 diagnostic. Adding a zone or updating tzdata is a runtime **minor**, not a
 language change; it MAY change results for the added zone and for dates whose
 rules changed. See [Time and sessions](../language/time-and-sessions.md).

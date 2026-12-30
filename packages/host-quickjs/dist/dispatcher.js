@@ -9796,7 +9796,7 @@ function rangeWithHead(baseMin, baseMax, high, low) {
   return { priceMin: Math.min(baseMin, low), priceMax: Math.max(baseMax, high) };
 }
 function buildTally(ohlcv, length, from, rowSize) {
-  if (rowSize > VOLUME_PROFILE_MAX_BUCKETS)
+  if (!(rowSize <= VOLUME_PROFILE_MAX_BUCKETS))
     return null;
   const highs = ohlcv.high.latest(length);
   const lows = ohlcv.low.latest(length);

@@ -20,7 +20,8 @@ NaN until a session window has positive volume. The bar
 stamped exactly at the session start is not counted.
 Without a usable `syminfo.session` the profile resets each
 UTC day, whatever `syminfo.timezone` says. Covers the whole
-session, up to the latest 1,500 bars.
+session, up to the latest 1,500 bars (more when the script
+reads further back).
 
 ## Anchors
 

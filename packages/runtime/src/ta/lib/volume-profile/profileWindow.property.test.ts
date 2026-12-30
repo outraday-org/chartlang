@@ -32,7 +32,7 @@ const step = fc.record({
     skip: fc.integer({ min: 0, max: 9 }).map((n) => n === 0),
     /** Move the window start to this bar. */
     restart: fc.integer({ min: 0, max: 19 }).map((n) => n === 0),
-    rowSize: fc.constantFrom(12, 12, 12, 12, 12, 12, 7, 5_000),
+    rowSize: fc.constantFrom(12, 12, 12, 12, 12, 12, 7, 5_000, Number.NaN),
 });
 
 describe("resolveProfileWindow", () => {

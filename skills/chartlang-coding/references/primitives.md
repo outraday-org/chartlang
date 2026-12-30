@@ -140,7 +140,8 @@ volume by price, then derive POC / value-area high /
 value-area low through the shared volume-profile pipeline.
 **Warmup:** NaN through the bar at `anchor`; first bar after `anchor`
 can emit once the anchor→current window has positive volume.
-Covers the whole window, up to the latest 1,500 bars.
+Covers the whole window, up to the latest 1,500 bars (more
+when the script reads further back).
 **Since:** 0.5 · stable
 
 ### ta.anchoredVwap
@@ -856,7 +857,8 @@ shared volume-profile pipeline.
 **Warmup:** NaN before `opts.from`; a degenerate `from === to`
 one-bar window can emit on the anchor bar when it has
 finite positive volume. Covers the whole range, up to the
-latest 1,500 bars at `opts.to`.
+latest 1,500 bars at `opts.to` (more when the script reads
+further back).
 **Since:** 0.5 · stable
 
 ### ta.highest
@@ -1752,7 +1754,8 @@ pipeline.
 stamped exactly at the session start is not counted.
 Without a usable `syminfo.session` the profile resets each
 UTC day, whatever `syminfo.timezone` says. Covers the whole
-session, up to the latest 1,500 bars.
+session, up to the latest 1,500 bars (more when the script
+reads further back).
 **Since:** 0.5 · stable
 
 ### ta.sma

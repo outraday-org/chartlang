@@ -125,8 +125,9 @@ those built at script runtime. How it counts:
 
 `complete` is `false` when the script
 
-- uses a `state.*` slot other than `state.array`, another script's
-  `.output(...)`, or a `request.security` callback;
+- uses a `state.*` slot other than `state.array`, `order.position()`, a file-level
+  variable it writes to, another script's `.output(...)`, or a `request.security`
+  callback;
 - calls a primitive that waits for an event, an anchor or a session (`ta.valuewhen`,
   `ta.barssince`, `ta.zigZag`, `ta.anchoredVwap`, the pivots, `ta.adr`,
   `ta.williamsFractal`, the volume profiles);

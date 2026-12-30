@@ -185,8 +185,6 @@ async function executeCanonicalScript(args: {
             basecurrency: "USD",
             exchange: "NASDAQ",
             // The frozen independent evaluator uses UTC calendar boundaries.
-            // Supplying UTC also keeps the runtime's documented DST fallback
-            // diagnostic out of this numerical/presentation parity surface.
             timezone: "UTC",
             session: "regular",
         },

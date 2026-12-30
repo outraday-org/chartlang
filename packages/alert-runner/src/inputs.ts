@@ -88,7 +88,9 @@ export type ValidateAlertInputsOpts = Readonly<{
  * key, a value of the wrong kind, a number outside `min` / `max`, an enum
  * value outside `options`, and any `external-series` input the caller does
  * not feed are problems. Omitted keys are fine — they take the script's
- * default. Returns one human-readable line per problem, `[]` when valid.
+ * default. An `external-series` input of a named export (`manifest.siblings`)
+ * is always a problem: only the default export can be fed. Returns one
+ * human-readable line per problem, `[]` when valid.
  *
  * `opts.externalSeries` (@since 1.1) lists the external-series inputs the
  * caller feeds, by manifest input ENTRY key: those are accepted, every other
@@ -151,6 +153,15 @@ export function validateAlertInputs(
         if (!given) continue;
         const problem = problemFor(key, descriptor, inputs[key]);
         if (problem !== null) problems.push(problem);
+    }
+    // The caller can feed the default export only, so a named export would run on NaN.
+    for (const sibling of manifest.siblings ?? []) {
+        for (const [key, descriptor] of Object.entries(sibling.inputs)) {
+            if (descriptor.kind !== "external-series") continue;
+            problems.push(
+                `input "${key}" of the named export "${sibling.exportName}" is an external series, which the alert runner cannot feed`,
+            );
+        }
     }
     for (const [key, value] of Object.entries(inputs)) {
         if (value !== undefined && !Object.hasOwn(manifest.inputs, key))

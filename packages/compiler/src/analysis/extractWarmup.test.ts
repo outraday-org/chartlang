@@ -454,7 +454,7 @@ describe("extractWarmup: slots, dependencies and other clocks", () => {
                 "const a = state.array<number>(5); a.push(ta.rsi(bar.close, 14).current); a.avg();",
             ),
         ).toEqual(exact(18));
-        expect(body("const a = state.array<number>(5); a.push(a.last());")).toEqual(atLeast(4));
+        expect(body("const a = state.array<number>(5); a.push(a.last());")).toEqual(atLeast(5));
         expect(body("const a = state.array<number>(5); a.clear();")).toEqual(atLeast(4));
         expect(
             body("const a = state.array<number>(5); if (bar.close > bar.open) { a.push(1); }"),
@@ -521,6 +521,192 @@ export default defineIndicator({ name: "demo", apiVersion: 1,
         );
         expect(diagnostics.filter(({ severity }) => severity === "error")).toEqual([]);
         expect(manifest.warmup).toEqual(atLeast(29));
+    });
+});
+
+describe("extractWarmup: values the pass must not trust", () => {
+    const SMA = "ta.sma(bar.close, 20)";
+
+    it("gives up on a binding that is written after its declaration", () => {
+        expectAll([
+            [
+                "let { len } = inputs; ta.sma(bar.close, len);",
+                exact({ op: "add", args: [len, -1] }),
+            ],
+            ["let { len } = inputs; len = 100; ta.sma(bar.close, len);", atLeast(0)],
+            ["let { len } = inputs; len *= 3; ta.sma(bar.close, len);", atLeast(0)],
+            ["let { len } = inputs; len++; ta.sma(bar.close, len);", atLeast(0)],
+            ["let { len } = inputs; [len] = [100]; ta.sma(bar.close, len);", atLeast(0)],
+            ["let { len } = inputs; [...[len]] = [100]; ta.sma(bar.close, len);", atLeast(0)],
+            ["let { len } = inputs; ({ len } = { len: 9 }); ta.sma(bar.close, len);", atLeast(0)],
+            [
+                "let { ...bag } = inputs; ({ ...bag } = inputs); ta.sma(bar.close, bag.len);",
+                atLeast(0),
+            ],
+            ["let { len } = inputs; ({ a: len } = { a: 9 }); ta.sma(bar.close, len);", atLeast(0)],
+            [
+                "let { len } = inputs; for (len of [100]) { len; } ta.sma(bar.close, len);",
+                atLeast(0),
+            ],
+            [`let { on } = inputs; on = bar.close > 1; if (on) { ${SMA}; }`, atLeast(19)],
+            ["bar = { ...bar }; ta.sma(bar.close, 10);", atLeast(9)],
+        ]);
+        expect(body("len += 40; ta.sma(bar.close, len);", "{ bar, ta, inputs: { len } }")).toEqual(
+            atLeast(0),
+        );
+        expect(body("close = 1 as never; ta.sma(close, 10);", "{ ta, bar: { close } }")).toEqual(
+            atLeast(9),
+        );
+        expect(body("ctx = { ...ctx }; ta.sma(ctx.bar.close, ctx.inputs.len);", "ctx")).toEqual(
+            atLeast(0),
+        );
+    });
+
+    it("counts a state.array read before the bar's push in full", () => {
+        const slot = "const a = state.array<number>(5);";
+        expectAll([
+            [`${slot} a.push(1); a.sum(); a.capacity;`, exact(4)],
+            [`${slot} a.capacity; a.push(1);`, exact(4)],
+            [`${slot} a.last(); a.push(1);`, exact(5)],
+            [`${slot} a.push(1); const f = () => a.last(); f();`, exact(5)],
+            [`${slot} a.push(${SMA}.current); a.sum();`, exact(23)],
+            ["state.array<number>(5).push(1);", exact(4)],
+        ]);
+    });
+
+    it("gives up on a state.array that is reachable by another route", () => {
+        const slot = "const a = state.array<number>(5);";
+        expectAll([
+            [`${slot} const add = (x: typeof a) => { x.push(1); }; add(a);`, atLeast(4)],
+            [`${slot} a["push"](1);`, atLeast(4)],
+            [`${slot} const { push } = a; push(1);`, atLeast(4)],
+            [`${slot} const push = a.push; push(1);`, atLeast(4)],
+            ["let a = state.array<number>(5); a.push(1);", atLeast(4)],
+            ["const o = { a: state.array<number>(5) }; o.a.push(1);", atLeast(4)],
+        ]);
+    });
+
+    it("follows only loops that push on every bar", () => {
+        const push = (code: string) => `const a = state.array<number>(5); ${code}`;
+        const falls = "bar.close < bar.open";
+        expectAll([
+            [push("for (let i = 0; i < 2; i++) { a.push(1); }"), exact(4)],
+            [push("do { a.push(1); } while (false);"), exact(4)],
+            [
+                push(`for (let i = 0; i < 2; i++) { if (${falls}) continue; a.push(1); }`),
+                atLeast(4),
+            ],
+            [push(`for (let i = 0; i < 2; i++) { if (${falls}) break; a.push(1); }`), atLeast(4)],
+            [push(`for (let i = 0; i < 2; i++) { if (${falls}) break; } a.push(1);`), exact(4)],
+            [push(`for (let i = 0; i < 2; i++) { if (${falls}) continue; } a.push(1);`), exact(4)],
+            [push("switch (1) { case 1: break; } a.push(1);"), exact(4)],
+            [push("for (const x of [1]) { a.push(x); }"), atLeast(4)],
+        ]);
+        const loose = (code: string) => expect(unchecked(push(code))).toEqual(atLeast(4));
+        loose(`while (${falls}) { a.push(1); }`);
+        loose(`for (; ${falls}; ) { a.push(1); }`);
+        expect(unchecked(push("for (;;) { a.push(1); }"))).toEqual(exact(4));
+    });
+
+    it("resolves an index by its own binding, not by an outer one of that name", () => {
+        expectAll([
+            ["const k = 3; { const { k } = { k: 40 }; bar.close[k]; }", atLeast(0)],
+            ["const k = 3; { const [, k] = [1, 40]; bar.close[k as number]; }", atLeast(0)],
+            [
+                "const k = 3; const f = ({ k }: { k: number }) => bar.close[k]; f({ k });",
+                atLeast(0),
+            ],
+            ["const k = 3; { const f = () => bar.close[k]; let k = 40; f(); }", atLeast(0)],
+            ["const k = 3; for (const k of [40]) { bar.close[k]; } bar.close[k];", atLeast(3)],
+            ["for (let i = 0; i < 3; i++) { [i] = [40]; bar.close[i]; }", atLeast(0)],
+            [
+                "for (let i = 0; i < 3; i++) { const o = { x: 0 }; o.x = 1; bar.close[i]; }",
+                exact(2),
+            ],
+        ]);
+    });
+
+    it("counts a series among the options", () => {
+        expectAll([
+            [`ta.bb(bar.close, 20, { multiplier: ${SMA}.current });`, exact(38)],
+            [`const multiplier = ${SMA}.current; ta.bb(bar.close, 20, { multiplier });`, exact(38)],
+            ["ta.sma(ta.nz(bar.close, ta.sma(bar.close, 50).current), 10);", exact(58)],
+            ["ta.sma(bar.close, 20, { offset: 2 });", exact(19)],
+            ['ta.vwap({ source: "hl2" });', exact(0)],
+            ["const base = { offset: 2 }; ta.sma(bar.close, 20, { ...base });", atLeast(19)],
+        ]);
+    });
+
+    it("sees a history read behind another type", () => {
+        expectAll([
+            [`const s: any = ${SMA}; s[5];`, exact(24)],
+            ["(bar.close as unknown as ReadonlyArray<number>)[30];", exact(30)],
+            [`const { 5: old } = ${SMA}; plot(old);`, atLeast(19)],
+            [`const { [5]: old } = ${SMA}; plot(old);`, atLeast(19)],
+            [`const f = (s: { readonly [n: number]: number }) => s[5]; f(${SMA});`, atLeast(19)],
+            ["const f = (s: ReadonlyArray<number>) => s[5]; f([1]);", exact(0)],
+        ]);
+    });
+
+    it("sees every form of evaluation that can be skipped", () => {
+        expectAll([
+            [`let r: unknown = bar.close > bar.open; r &&= ${SMA}.current;`, atLeast(19)],
+            [`let r: unknown = bar.close > bar.open; r ||= ${SMA}.current;`, atLeast(19)],
+            [`let r: number | null = null; r ??= ${SMA}.current;`, atLeast(19)],
+            [
+                `const f = bar.close > 1 ? (x: number) => x : undefined; f?.(${SMA}.current);`,
+                atLeast(19),
+            ],
+            [
+                `const o: { a?: number } = {}; const { a = ${SMA}.current } = o; plot(a);`,
+                atLeast(19),
+            ],
+        ]);
+    });
+
+    it("accepts what runs whether or not the rest does", () => {
+        expectAll([
+            [`${SMA}.current.toString?.();`, exact(19)],
+            [
+                `const { [String(${SMA}.current)]: c } = {} as Record<string, number>; plot(c);`,
+                atLeast(19),
+            ],
+            [
+                `const { a: { b = ${SMA}.current } } = { a: {} as { b?: number } }; plot(b);`,
+                atLeast(19),
+            ],
+        ]);
+        expect(unchecked(`while (${SMA}.current > 1) { plot(1); }`)).toEqual(exact(19));
+        expect(unchecked(`for (let i = ${SMA}.current; i < 1; ) { plot(i); }`)).toEqual(exact(19));
+    });
+
+    it("treats file-level state and the order position as unbounded", () => {
+        const file = (head: string, code: string) => body(code, CONTEXT, head);
+        expect(file("let e = 0;", "e = e * 0.9 + bar.close; plot(e);")).toEqual(atLeast(0));
+        expect(file("const xs: number[] = [];", "xs.push(1); plot(xs[0]);")).toEqual(atLeast(0));
+        expect(file("const o = { v: 0 };", "o.v = 1; plot(o.v);")).toEqual(atLeast(0));
+        expect(file("const xs = [1, 2];", "plot(xs[0]);")).toEqual(exact(0));
+        expect(
+            body("plot(order.position().size); ta.sma(bar.close, 5);", "{ bar, ta, plot, order }"),
+        ).toEqual(atLeast(4));
+    });
+});
+
+describe("extractWarmup: producers of a multi-export file", () => {
+    it("raises the lower bound by a consumed producer's own calls", () => {
+        const { manifest, siblings, diagnostics } = transformAndAnalyse(
+            `${IMPORT}
+const slow = defineIndicator({ name: "slow", apiVersion: 1,
+    compute({ bar, ta, plot }) { plot(ta.sma(bar.close, 1500), { title: "x" }); } });
+export const other = defineIndicator({ name: "other", apiVersion: 1,
+    compute({ bar, ta, plot }) { plot(ta.sma(bar.close, 5)); } });
+export default defineIndicator({ name: "demo", apiVersion: 1,
+    compute({ plot }) { plot(slow.output("x").current); } });`,
+            { sourcePath: "demo.chart.ts" },
+        );
+        expect(diagnostics.filter(({ severity }) => severity === "error")).toEqual([]);
+        expect(manifest.warmup).toEqual(atLeast(1499));
+        expect(siblings?.[0]?.warmup).toEqual(exact(4));
     });
 });
 

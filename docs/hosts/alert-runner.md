@@ -111,7 +111,9 @@ on its own.
 - `manifest.seriesCapacities.dynamicFallback` (5,000 when the script indexes a
   series by a value the compiler cannot bound);
 - the same three for each named export of a multi-export file, with its default
-  inputs, because the runner delivers their alerts too;
+  inputs, because the runner delivers their alerts too. A named export cannot
+  have an `input.externalSeries`: only the default export can be fed, so
+  `validateAlertInputs` refuses such a file;
 - `minWarmUpBars` (default `DEFAULT_MIN_WARM_UP_BARS`, 1,000).
 
 A host that loads bars before it builds the runner gets the same number from
@@ -128,7 +130,10 @@ runs with their defaults, but the size would follow the value you passed.
 The floor stays because the declaration can be missing (scripts compiled before
 it existed) or only a lower bound (`complete: false`), and because recursive
 averages such as `ta.ema` count their nominal length, not the bars until they
-have converged. Lowering it can change an alert's results. To see whether a
+have converged. Lowering it can change an alert's results. Raise it for a script
+that reads another script's `.output(...)` when the producer needs more than the
+floor: lengths that come from the producer's inputs, and producers in other
+files, are not part of the number. To see whether a
 declaration is complete or was cut at the limit, call `resolveWarmup` from
 `@invinite-org/chartlang-core`.
 

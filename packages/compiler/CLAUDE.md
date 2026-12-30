@@ -183,9 +183,17 @@
     bar: behind a data-dependent `if` / `?:` / `&&`, after a conditional
     `return`, `throw` or labelled `break`, or in a helper. Its slot advances only when the call runs. Conditions over
     inputs, `syminfo`, `timeframe` and `barstate.isconfirmed` do not count.
+  - **A binding is trusted only while nothing writes to it.** `collectWrites`
+    (`analysis/scriptWrites.ts`) lists reassigned bindings (`let { len } = inputs;
+    len = 100`) and mutated containers; file-level state that a script writes to
+    makes it incomplete. `state.array` counts only as `const a = state.array(K)`
+    used through `a.<member>`: `K - 1`, or `K` when read before the bar's own push.
+    Options are traced too, because a multiplier can be a series.
   - Names resolve by checker symbol. `inputs.<key>` enters the expression only when
     it is the `compute` parameter of the export being compiled; a dependency's
-    `inputs.len` is another input.
+    `inputs.len` is another input. The calls of a same-file producer are walked
+    with its consumer, in multi-export files too: they raise the lower bound, and
+    `.output(...)` keeps the declaration incomplete.
   - Constants fold in this pass, through names up to file level.
     `collectConstNumberEnv` stays literal-only, so `maxLookback` and
     `seriesCapacities` do not change. Never derive one field from the other.
@@ -217,7 +225,9 @@
   `seriesCapacities`) and, in multi-export files, with the file-level helpers. A
   private producer has no manifest at run time, so nothing else can ask for its
   depth. `sr:` pins are never taken over from another script. The runtime then
-  takes the largest manifest of the bundle.
+  takes the largest manifest of the bundle. `maxBarsBack` is each export's own
+  (`readMaxBarsBack`), because hosts size history from `manifest.siblings`; the
+  other `define*` overrides in a named manifest are still the default export's.
 - **`extractMaxLookback` ignores the universal `opts.offset`.** `offset`
   is a presentation-only display x-shift (Option A): it rides the plot
   emission as `PlotEmission.xShift` and the adapter renders it; the

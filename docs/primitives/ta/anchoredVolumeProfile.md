@@ -17,7 +17,8 @@ value-area low through the shared volume-profile pipeline.
 
 NaN through the bar at `anchor`; first bar after `anchor`
 can emit once the anchor→current window has positive volume.
-Covers the whole window, up to the latest 1,500 bars.
+Covers the whole window, up to the latest 1,500 bars (more
+when the script reads further back).
 
 ## Anchors
 

@@ -10,6 +10,7 @@ import {
     parseBoundedForLoop,
     unwrapParens,
 } from "./loopBounds.js";
+import { isAssignmentToken } from "./scriptWrites.js";
 
 /**
  * Compile-time context for resolving a series index's upper bound.
@@ -226,9 +227,8 @@ function isLoopVarReassigned(loop: ts.ForStatement, varName: string): boolean {
         if (reassigned) return;
         if (
             ts.isBinaryExpression(node) &&
-            isAssignmentOperator(node.operatorToken.kind) &&
-            ts.isIdentifier(node.left) &&
-            node.left.text === varName
+            isAssignmentToken(node.operatorToken.kind) &&
+            writesTo(node.left, varName)
         ) {
             reassigned = true;
             return;
@@ -249,9 +249,14 @@ function isLoopVarReassigned(loop: ts.ForStatement, varName: string): boolean {
     return reassigned;
 }
 
-/** Whether a binary operator token writes to its left operand. */
-function isAssignmentOperator(kind: ts.SyntaxKind): boolean {
-    return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+/** Whether an assignment to `target`, a name or a pattern, may write `varName`. */
+function writesTo(target: ts.Expression, varName: string): boolean {
+    if (ts.isIdentifier(target)) return target.text === varName;
+    if (!ts.isArrayLiteralExpression(target) && !ts.isObjectLiteralExpression(target)) return false;
+    // Every name in a pattern counts: too many only costs the exact bound.
+    const names = (node: ts.Node): boolean =>
+        (ts.isIdentifier(node) && node.text === varName) || ts.forEachChild(node, names) === true;
+    return names(target);
 }
 
 /**
@@ -299,11 +304,15 @@ export function collectConstNumberEnv(
         // not a `var`/`let`/`const` statement `variableDeclarationsIn` scans.
         markContainerBinders(container, seen);
         for (const declaration of variableDeclarationsIn(container)) {
-            if (declaration.pos >= useSite.pos) continue;
-            if (!ts.isIdentifier(declaration.name)) continue;
+            if (!ts.isIdentifier(declaration.name)) {
+                markNames(declaration.name, seen);
+                continue;
+            }
             const name = declaration.name.text;
             if (seen.has(name)) continue;
             seen.add(name);
+            // Declared after the read, it still shadows an outer one.
+            if (declaration.pos >= useSite.pos) continue;
             const list = declaration.parent;
             if (ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.Const) !== 0) {
                 const value = readNumericLiteralInit(declaration);
@@ -318,30 +327,39 @@ export function collectConstNumberEnv(
 }
 
 /**
- * Mark every binding name a container introduces at its OWN level — a
- * `for` initializer's induction variable and a function-like's parameters
- * — as `seen`, so an outer numeric `const` of the same name cannot leak
- * past it. These binders are never numeric `const`s the resolver trusts,
- * so marking them only blocks unsound shadow leaks: a reassigned
- * `for (let i …)` index or a callback parameter (`(k) => series[k]`) that
- * collides with an outer `const i`/`const k`. Only identifier binders
- * matter here (a numeric series index is an identifier); destructured
- * parameter/loop patterns bind no numeric index and are skipped.
+ * Mark every binding name a container introduces at its OWN level (a loop
+ * header's variables and a function-like's parameters, patterns included) as
+ * `seen`, so an outer numeric `const` of the same name cannot leak past it.
+ * These binders are never numeric `const`s the resolver trusts, so marking them
+ * only blocks unsound shadow leaks: a reassigned `for (let i …)` index or a
+ * callback parameter (`(k) => series[k]`) that collides with an outer
+ * `const i`/`const k`.
  */
 function markContainerBinders(container: ts.Node, seen: Set<string>): void {
-    if (ts.isForStatement(container)) {
+    if (
+        ts.isForStatement(container) ||
+        ts.isForOfStatement(container) ||
+        ts.isForInStatement(container)
+    ) {
         const init = container.initializer;
         if (init && ts.isVariableDeclarationList(init)) {
-            for (const declaration of init.declarations) {
-                if (ts.isIdentifier(declaration.name)) seen.add(declaration.name.text);
-            }
+            for (const declaration of init.declarations) markNames(declaration.name, seen);
         }
         return;
     }
     if (ts.isFunctionLike(container)) {
-        for (const parameter of container.parameters) {
-            if (ts.isIdentifier(parameter.name)) seen.add(parameter.name.text);
-        }
+        for (const parameter of container.parameters) markNames(parameter.name, seen);
+    }
+}
+
+/** Mark `name`, or every name a destructuring pattern binds. */
+function markNames(name: ts.BindingName, seen: Set<string>): void {
+    if (ts.isIdentifier(name)) {
+        seen.add(name.text);
+        return;
+    }
+    for (const element of name.elements) {
+        if (ts.isBindingElement(element)) markNames(element.name, seen);
     }
 }
 

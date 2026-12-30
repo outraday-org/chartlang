@@ -144,7 +144,9 @@ Workspace-level tooling scripts invoked via `pnpm <name>` from the repo root.
   `Intl` comparison over 2007-2024 in
   `packages/runtime/src/time-accessors/tzOffset.property.test.ts`. Output must be
   Biome-stable. Emit plain literals, never a top-level `Object.freeze(...)`,
-  which would pin the table into bundles that do not use it.
+  which would pin the table into bundles that do not use it. Size budget of the
+  table in the QuickJS dispatcher: 40 KB (the release that added it grew the
+  dispatcher from 702,055 to 717,124 bytes, everything else in it included).
 - `gen-hover-registry.ts` walks `packages/core/src` exports into
   `packages/language-service/src/hoverRegistry.generated.ts`; `--check`
   byte-diffs it (the `hover:check` gate). It resolves

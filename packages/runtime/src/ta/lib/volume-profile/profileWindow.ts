@@ -168,7 +168,8 @@ function buildTally(
     from: number,
     rowSize: number,
 ): ProfileTally | null {
-    if (rowSize > VOLUME_PROFILE_MAX_BUCKETS) return null;
+    // Also true for a NaN row count, e.g. one computed from a cold indicator.
+    if (!(rowSize <= VOLUME_PROFILE_MAX_BUCKETS)) return null;
     const highs = ohlcv.high.latest(length);
     const lows = ohlcv.low.latest(length);
     const count = length - 1;

@@ -23,7 +23,8 @@ shared volume-profile pipeline.
 NaN before `opts.from`; a degenerate `from === to`
 one-bar window can emit on the anchor bar when it has
 finite positive volume. Covers the whole range, up to the
-latest 1,500 bars at `opts.to`.
+latest 1,500 bars at `opts.to` (more when the script reads
+further back).
 
 ## Anchors
 

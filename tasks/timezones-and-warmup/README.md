@@ -38,9 +38,8 @@ sources stay in the consumer (`docs/rfcs/0002-order-namespace.md`, option D).
 
 **Already fixed, do not redo:** a blank `input.interval` default on the chart
 symbol. The compiler retains `{ interval: "" }` in `requestedFeeds`, and
-invinite pins it in `pine-sample-fixtures.test.ts`. invinite's
-`chartlang-adapter/CLAUDE.md` and its public page
-`shared/docs/web/markets/chartlang.md` still describe the old gap (task 8).
+invinite pins it in `pine-sample-fixtures.test.ts`. The two invinite documents
+that described the old gap were corrected in task 8.
 
 ## Target State
 
@@ -135,6 +134,9 @@ Published to npm on 2026-12-30 (tasks 1-6 plus the `bar.vwap` change from
 Not part of this release: `chartlang-examples` stays at 0.6.0, `chartlang-cli` at
 1.4.1. No template sync was dispatched to invinite.
 
+Dispatcher size (task 1, budget 40 KB for the table):
+`dispatcherSource.generated.ts` went from 702,055 to 717,124 bytes with tasks 1-6.
+
 ## Code Reuse
 
 | Need | Reuse |
@@ -218,21 +220,39 @@ at `25f96f1cc8e`; only the rule is taken, not the code.
 
 ## Open Items (2026-12-30)
 
-Nothing in invinite or invinite-data-api was deployed.
+The tasks deployed nothing to production. The invinite main checkout runs `convex dev`, which publishes every saved
+`convex/` file to the shared dev deployment.
 
-- **invinite verification is partial.** No full typecheck, no `pnpm run check`,
-  test suite shards 1-7 of 8 only, no final quality grade for tasks 8, 9, 10, 14.
+- **invinite: quality fixes wait for a merge.** They are uncommitted in the
+  worktree `../invinite/.claude/worktrees/chartlang-qa` (branch
+  `chartlang-qa-fixes`): history over 1,000 daily bars in the screener (10), wrong
+  limit messages and saving an unfinished rule (14), worker session races (9),
+  events that land before their bars (12), autoscale on log panes (11).
+- **invinite verification is partial.** No full typecheck (owner's decision), no
+  `pnpm run check`, no signed-in browser check for tasks 8, 9, 11, 12 and 14.
+- **invinite list feeds** read at most one candle page too (1,000 daily bars); a
+  generated condition over a longer length would get no value.
+- **`ta.fixedRangeVolumeProfile`** forgets its frozen profile on a snapshot
+  restore and answers `NaN` when the range is older than the buffer.
 - **Data API:** rebase `openapi.json` on `e3dcda36`, rerun `gen:openapi` and
   `reference:export` before committing. Rollout: `13-data-api-rollout.md`.
-- **Second chartlang release:** follow-up fixes are uncommitted on `main`.
+- **chartlang releases:** the follow-up fixes of `2b0c02a1` are in the release of
+  pull request #80. The quality fixes after it (`.changeset/warmup-exactness.md`)
+  need another one. invinite and the Data API still pin 1.20.0 and need the latter
+  for the corrected `warmup` numbers.
 
 ### Clear cached values after the invinite deploy
 
-Dry run as written; repeat with `"dryRun":false`. Run once for each of
-`1m`, `5m`, `15m`, `30m`, `1h`, `1w`, `1mo`:
+One call handles ONE page (at most 200 rows, scanned before the filter), so a single call per interval leaves most rows
+behind. Run it for each of `1m`, `5m`, `15m`, `30m`, `1h`, `1w`, `1mo`; repeat with `"cursor"` set to the returned
+`continueCursor` until `isDone` is true. Without `"dryRun":false` it only counts. The CLI writes to the deployment
+that `CONVEX_DEPLOYMENT` names: check it first.
 
 ```bash
 npx convex run migrations/drainRowsWhere:drainRowsWhere \
-  '{"tableName":"finderIndicatorValueCache","fieldPath":"interval","match":{"kind":"equals","value":"1h"},"action":"delete"}' \
+  '{"tableName":"finderIndicatorValueCache","fieldPath":"interval","match":{"kind":"equals","value":"1h"},"action":"delete","numItems":200}' \
   --codegen disable --typecheck disable
 ```
+
+The second cache, `marketTechnicalValueCache` (task 8 calls it `marketTechnicalValues`), stays as it is: its operands are
+moving averages, RSI, ATR and beta on `1d` and `1w`, and none of them reads a time, a session or a volume profile.

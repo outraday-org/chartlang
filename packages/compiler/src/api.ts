@@ -35,6 +35,7 @@ import {
     extractWarmup,
     listProducerMounts,
     mergeHistory,
+    readMaxBarsBack,
     runForbiddenConstructs,
     runStateArrayCapacity,
     runStatefulAlias,
@@ -393,8 +394,10 @@ export function transformAndAnalyse(
     const mounts = listProducerMounts(depGraph);
     const namedManifests: ScriptManifest[] = [];
     if (isMultiExport) {
+        const { maxBarsBack: _defaultOnly, ...sharedOverrides } = structuralOverrides;
         for (const drawn of depGraph.drawn) {
             if (drawn.exportName === "default") continue;
+            const maxBarsBack = readMaxBarsBack(drawn.defineCall);
             namedManifests.push(
                 buildDrawnManifest(
                     drawn,
@@ -403,7 +406,7 @@ export function transformAndAnalyse(
                     checker,
                     sourcePath,
                     structural.kind,
-                    structuralOverrides,
+                    { ...sharedOverrides, ...(maxBarsBack === undefined ? {} : { maxBarsBack }) },
                     alertConditions.alertConditions,
                     historyFor,
                 ),

@@ -7,8 +7,9 @@ import ts from "typescript";
 import { resolveCalleeName } from "../transformers/resolveCallee.js";
 import type { ExtractedDescriptor } from "./extractInputs.js";
 import { readZoneWarmup } from "./extractMaxLookback.js";
-import { inputLoopBoundsFromDescriptors } from "./loopBounds.js";
+import { inputLoopBoundsFromDescriptors, parseBoundedForLoop } from "./loopBounds.js";
 import { collectConstNumberEnv, resolveIndexUpperBound } from "./resolveIndexBound.js";
+import { collectWrites, isAssignmentToken, isIncrementToken } from "./scriptWrites.js";
 import { TA_WARMUP, type TaArgs } from "./taWarmup.js";
 import { unwrap } from "./unwrapExpression.js";
 import { addWarmup, limitWarmup, maxWarmup, scaleWarmup } from "./warmupExpr.js";
@@ -73,6 +74,8 @@ export function extractWarmup(
         return declaration?.getSourceFile() === sourceFile ? declaration : undefined;
     }
 
+    const { assigned, mutated, references } = collectWrites(sourceFile, declarationOf);
+
     /** Follow `const` aliases, parentheses and casts to the underlying expression. */
     function origin(expr: ts.Expression): ts.Expression {
         const seen = new Set<ts.Expression>();
@@ -110,7 +113,7 @@ export function extractWarmup(
     function contextBinding(element: ts.BindingElement): ContextRef | null {
         const name = bindingKey(element);
         const owner = element.parent.parent;
-        if (name === null) return null;
+        if (name === null || assigned.has(element)) return null;
         if (ts.isParameter(owner)) return computeRef(owner, name);
         if (!ts.isVariableDeclaration(owner) || owner.initializer === undefined) return null;
         const base = origin(owner.initializer);
@@ -121,6 +124,7 @@ export function extractWarmup(
     }
 
     function computeRef(parameter: ts.ParameterDeclaration, name: string): ContextRef | null {
+        if (assigned.has(parameter)) return null;
         const call = defineCallOf(parameter.parent);
         return call === null ? null : { name, own: call === defineCall };
     }
@@ -137,7 +141,7 @@ export function extractWarmup(
         if (element === undefined || !ts.isBindingElement(element)) return null;
         const key = bindingKey(element);
         const owner = element.parent.parent;
-        if (key === null) return null;
+        if (key === null || assigned.has(element)) return null;
         if (ts.isBindingElement(owner)) return inputRefOf(contextBinding(owner), key);
         return ts.isVariableDeclaration(owner) && owner.initializer !== undefined
             ? inputOf(owner.initializer, key)
@@ -288,7 +292,7 @@ export function extractWarmup(
         if (ts.isConditionalExpression(node)) {
             return latest([node.condition, node.whenTrue, node.whenFalse].map(trace));
         }
-        if (ts.isPrefixUnaryExpression(node) && !isIncrement(node.operator)) {
+        if (ts.isPrefixUnaryExpression(node) && !isIncrementToken(node.operator)) {
             return trace(node.operand);
         }
         return isLiteral(node) ? COLD : UNKNOWN;
@@ -298,6 +302,7 @@ export function extractWarmup(
         const declaration = declarationOf(id);
         // `NaN`, `undefined`, or a name imported from core.
         if (declaration === undefined || ts.isImportSpecifier(declaration)) return COLD;
+        if (assigned.has(declaration)) return UNKNOWN;
         const initializer = constInitializer(declaration);
         if (initializer !== undefined) return trace(initializer);
         if (!ts.isBindingElement(declaration)) return UNKNOWN;
@@ -316,7 +321,7 @@ export function extractWarmup(
     function traceElement(node: ts.ElementAccessExpression): WarmupDeclaration {
         const base = trace(node.expression);
         // `ribbon["sma20"]` or `bar[inputs.source]` selects a member.
-        if (!isSeries(node.expression)) return base;
+        if (!readsHistory(node)) return base;
         const back = historyDepth(node);
         return back === null
             ? { offset: base.offset, complete: false }
@@ -357,10 +362,9 @@ export function extractWarmup(
         const rule = Object.hasOwn(TA_WARMUP, name) ? TA_WARMUP[name] : undefined;
         if (rule === undefined || node.arguments.some(ts.isSpreadElement)) return UNKNOWN;
         const sources = latest(
-            rule.sources.flatMap((index) => {
-                const source = node.arguments[index];
-                return source === undefined ? [] : [trace(source)];
-            }),
+            node.arguments.flatMap((argument, index) =>
+                rule.sources.includes(index) ? [trace(argument)] : traceOption(argument),
+            ),
         );
         let complete = rule.bounded && sources.complete;
         const known = (length: WarmupDeclaration | null, least: number): WarmupExpr => {
@@ -410,6 +414,28 @@ export function extractWarmup(
     }
 
     /**
+     * The numbers among a call's options. A multiplier or a replacement value can
+     * be a series too, and the result is no warmer than it.
+     */
+    function traceOption(argument: ts.Expression): ReadonlyArray<WarmupDeclaration> {
+        const node = origin(argument);
+        if (ts.isObjectLiteralExpression(node)) {
+            return node.properties.flatMap((property) => {
+                if (ts.isPropertyAssignment(property)) return traceOption(property.initializer);
+                return ts.isShorthandPropertyAssignment(property)
+                    ? traceOption(property.name)
+                    : [UNKNOWN];
+            });
+        }
+        if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap(traceOption);
+        // The value of an input never changes, whichever script it belongs to.
+        if (inputRef(node) !== null && !isSeries(node)) return [];
+        const { flags } = checker.getTypeAtLocation(node);
+        const isText = (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike)) !== 0;
+        return isText ? [] : [trace(argument)];
+    }
+
+    /**
      * The value of an option: `undefined` when the runtime default applies,
      * `null` when the options are not a plain inline object literal.
      */
@@ -441,10 +467,34 @@ export function extractWarmup(
         );
     }
 
+    /** A series, or an `any` that may be one. */
     function isSeries(expr: ts.Expression): boolean {
-        const type = checker.getTypeAtLocation(expr);
+        // `bar.close as unknown as number[]` is still a series.
+        return [expr, unwrap(expr)].some((node) => {
+            const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
+            return (
+                (type.flags & ts.TypeFlags.Any) !== 0 ||
+                (type.getProperty("current") !== undefined &&
+                    checker.getIndexTypeOfType(type, ts.IndexKind.Number) !== undefined)
+            );
+        });
+    }
+
+    /** `series[N]`, not a member such as `bar["close"]`. */
+    function readsHistory(node: ts.ElementAccessExpression): boolean {
+        return !ts.isStringLiteralLike(node.argumentExpression) && isSeries(node.expression);
+    }
+
+    /** `s[5]` in a helper whose `s` hides behind a type of its own. */
+    function mayReadHistory(node: ts.ElementAccessExpression): boolean {
+        const base = unwrap(node.expression);
+        const declaration = ts.isIdentifier(base) ? declarationOf(base) : undefined;
+        if (declaration === undefined || !ts.isParameter(declaration)) return false;
+        const type = checker.getTypeAtLocation(base);
         return (
-            type.getProperty("current") !== undefined &&
+            !checker.isArrayType(type) &&
+            !checker.isTupleType(type) &&
+            (type.flags & ts.TypeFlags.StringLike) === 0 &&
             checker.getIndexTypeOfType(type, ts.IndexKind.Number) !== undefined
         );
     }
@@ -463,7 +513,11 @@ export function extractWarmup(
                 if (ts.isFunctionLike(parent)) return defineCallOf(parent) !== null;
                 if (ts.isBlock(parent) && !isReachedEveryBar(parent, child)) return false;
                 if (ts.isCaseBlock(parent)) return false;
-                const condition = conditionOf(parent, child);
+                const condition =
+                    ts.isForStatement(parent) &&
+                    parseBoundedForLoop(parent, inputLoopBounds) !== null
+                        ? null
+                        : conditionOf(parent, child);
                 if (condition !== null && !isConstantCondition(condition)) return false;
                 child = parent;
             }
@@ -519,8 +573,16 @@ export function extractWarmup(
             }
             visitCall(name, node);
         } else if (ts.isElementAccessExpression(node)) {
-            if (isSeries(node.expression)) reads.add(node);
+            if (readsHistory(node)) reads.add(node);
+            else if (mayReadHistory(node)) contribute(UNKNOWN);
+        } else if (ts.isBindingElement(node)) {
+            // `const { 5: old } = ta.sma(...)` is `ta.sma(...)[5]`.
+            const key = node.propertyName;
+            if (key !== undefined && (ts.isNumericLiteral(key) || ts.isComputedPropertyName(key))) {
+                contribute(UNKNOWN);
+            }
         } else if (ts.isIdentifier(node)) {
+            if (isModuleState(node)) contribute(UNKNOWN);
             visitOutside(node);
         }
         ts.forEachChild(node, visit);
@@ -533,11 +595,12 @@ export function extractWarmup(
             return;
         }
         if (name === "state.array") {
-            contribute({ offset: arrayDepth(node), complete: true });
+            contribute({ offset: arrayDepth(node), complete: arrayUses(node) !== null });
             return;
         }
-        if (name?.startsWith("state.")) {
-            // A script can build its own recursive average in a slot.
+        if (name?.startsWith("state.") || name === "order.position") {
+            // A script can build its own recursive average in a slot, and a
+            // position depends on every earlier order.
             contribute(UNKNOWN);
             return;
         }
@@ -562,26 +625,67 @@ export function extractWarmup(
         }
     }
 
-    /** `K - 1` for `state.array(K)`; `runStateArrayCapacity` rejects a dynamic `K`. */
+    /**
+     * `K - 1` for `state.array(K)`, or `K` when the script reads it before the
+     * bar's own push. `runStateArrayCapacity` rejects a dynamic `K`.
+     */
     function arrayDepth(call: ts.CallExpression): number {
         const [capacity] = call.arguments;
         const length = capacity === undefined ? null : lengthOf(capacity);
-        return isConstant(length) ? Math.max(0, length.offset - 1) : 0;
+        if (!isConstant(length)) return 0;
+        return Math.max(0, length.offset - (readsBeforePush(call) ? 0 : 1));
     }
 
-    /** Follow a helper that is declared in the file but outside `scope`. */
+    /**
+     * The `a.<member>` nodes of `const a = state.array(...)`. `null` when the
+     * array is reachable by another route, so that a push could be missed.
+     */
+    function arrayUses(call: ts.CallExpression): ReadonlyArray<ts.PropertyAccessExpression> | null {
+        const { parent } = call;
+        if (ts.isExpressionStatement(parent) || ts.isPropertyAccessExpression(parent)) return [];
+        if (constInitializer(parent) !== call) return null;
+        const members: ts.PropertyAccessExpression[] = [];
+        /* v8 ignore next */
+        for (const use of references.get(parent as ts.VariableDeclaration) ?? []) {
+            if (use.parent === parent) continue;
+            const member = use.parent;
+            if (!ts.isPropertyAccessExpression(member)) return null;
+            if (member.name.text === "push" && !isCallee(member)) return null;
+            members.push(member);
+        }
+        return members;
+    }
+
+    function readsBeforePush(call: ts.CallExpression): boolean {
+        const uses = arrayUses(call) ?? [];
+        const push = uses.find(({ name }) => name.text === "push");
+        if (push === undefined) return false;
+        return uses.some(
+            (use) =>
+                !["push", "clear", "capacity"].includes(use.name.text) &&
+                // The arguments of `push` are read first as well, and a helper
+                // may run at any time.
+                (use.pos < push.parent.end || functionOf(use) !== functionOf(push)),
+        );
+    }
+
+    /** A file-level variable the script writes to keeps its value from bar to bar. */
+    function isModuleState(id: ts.Identifier): boolean {
+        const declaration = declarationOf(id);
+        if (declaration === undefined) return false;
+        if (!assigned.has(declaration) && !mutated.has(declaration)) return false;
+        return functionOf(declaration) === undefined;
+    }
+
+    /** Follow a helper or producer that is declared in the file but outside `scope`. */
     function visitOutside(id: ts.Identifier): void {
         const declaration = declarationOf(id);
         if (declaration === undefined || isInside(declaration, scope)) return;
         if (visitedOutside.has(declaration)) return;
         visitedOutside.add(declaration);
-        const isScript =
-            ts.isVariableDeclaration(declaration) &&
-            declaration.initializer !== undefined &&
-            ts.isCallExpression(declaration.initializer) &&
-            resolveCalleeName(declaration.initializer, checker)?.startsWith("define");
-        // Another script of the file: only its `.output(...)` matters here.
-        if (!isScript) visit(declaration);
+        // Another script of the file is walked too: `.output(...)` leaves the
+        // declaration incomplete, and the producer's own calls raise its lower bound.
+        visit(declaration);
     }
 
     visit(scope);
@@ -679,40 +783,64 @@ function conditionOf(parent: ts.Node, child: ts.Node): ts.Expression | null {
     if (ts.isConditionalExpression(parent)) {
         return child === parent.condition ? null : parent.condition;
     }
+    if (ts.isForStatement(parent)) {
+        return child === parent.statement ? (parent.condition ?? null) : null;
+    }
+    if (ts.isWhileStatement(parent) || ts.isForOfStatement(parent) || ts.isForInStatement(parent)) {
+        return child === parent.statement ? parent.expression : null;
+    }
+    // `f?.(x)` evaluates `x` only when there is an `f`.
+    if (ts.isCallChain(parent)) return child === parent.expression ? null : parent.expression;
+    // `const { a = x } = o` evaluates `x` only when there is no `o.a`.
+    if (ts.isBindingElement(parent)) return parent.initializer ?? null;
     return ts.isBinaryExpression(parent) && isShortCircuit(parent) && child === parent.right
         ? parent.left
         : null;
 }
 
-function isShortCircuit({ operatorToken: { kind } }: ts.BinaryExpression): boolean {
-    return (
-        kind === ts.SyntaxKind.AmpersandAmpersandToken ||
-        kind === ts.SyntaxKind.BarBarToken ||
-        kind === ts.SyntaxKind.QuestionQuestionToken
-    );
+const SHORT_CIRCUIT: ReadonlySet<ts.SyntaxKind> = new Set([
+    ts.SyntaxKind.AmpersandAmpersandToken,
+    ts.SyntaxKind.BarBarToken,
+    ts.SyntaxKind.QuestionQuestionToken,
+    ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+    ts.SyntaxKind.BarBarEqualsToken,
+    ts.SyntaxKind.QuestionQuestionEqualsToken,
+]);
+
+function isShortCircuit({ operatorToken }: ts.BinaryExpression): boolean {
+    return SHORT_CIRCUIT.has(operatorToken.kind);
 }
 
 /**
- * The statements in `node` that can skip what follows it: `return`, `throw` and
- * a labelled `break`, not those of functions inside it.
+ * The statements in `node` that can skip what follows it: `return`, `throw`, and
+ * a `break` or `continue` that leaves `node`, not those of functions inside it.
  */
-function exitsIn(node: ts.Node): ReadonlyArray<ts.Statement> {
+function exitsIn(node: ts.Node, inLoop = false, inSwitch = false): ReadonlyArray<ts.Statement> {
     if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) return [node];
-    if (ts.isBreakStatement(node) && node.label !== undefined) return [node];
+    if (ts.isBreakStatement(node)) {
+        return node.label === undefined && (inLoop || inSwitch) ? [] : [node];
+    }
+    if (ts.isContinueStatement(node)) return node.label === undefined && inLoop ? [] : [node];
     if (ts.isFunctionLike(node)) return [];
+    const loop = inLoop || ts.isIterationStatement(node, false);
     const found: ts.Statement[] = [];
     ts.forEachChild(node, (child) => {
-        found.push(...exitsIn(child));
+        found.push(...exitsIn(child, loop, inSwitch || ts.isSwitchStatement(node)));
     });
     return found;
 }
 
 function isAssignment({ operatorToken: { kind } }: ts.BinaryExpression): boolean {
-    return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+    return isAssignmentToken(kind);
 }
 
-function isIncrement(operator: ts.PrefixUnaryOperator): boolean {
-    return operator === ts.SyntaxKind.PlusPlusToken || operator === ts.SyntaxKind.MinusMinusToken;
+function isCallee(node: ts.Expression): boolean {
+    return ts.isCallExpression(node.parent) && node.parent.expression === node;
+}
+
+/** The innermost function around `node`, if any. */
+function functionOf(node: ts.Node): ts.Node | undefined {
+    return ts.findAncestor(node.parent, ts.isFunctionLike);
 }
 
 function isLiteral(node: ts.Expression): boolean {

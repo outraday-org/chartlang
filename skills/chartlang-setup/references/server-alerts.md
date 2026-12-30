@@ -88,7 +88,9 @@ alerts are re-validated through `validateEmission` on the way out), and
 `dispose` tears down the context and clears pending drains. Per-call
 limit overrides go in `CreateQuickJsHostOpts.limits` as a partial
 `QuickJsHostLimits` merged over `DEFAULT_QUICKJS_LIMITS`
-(`maxHeapBytes` 64 MiB, `maxStepMs` 1 ms, `maxLoadTimeoutMs` 30 s).
+(`maxHeapBytes` 64 MiB, `maxStepMs` 1 ms, `maxLoadTimeoutMs` 30 s). Raise
+`maxStepMs` for scripts with a volume profile: a bar that recomputes a window of
+1,500 bars takes a few milliseconds, and an expired budget poisons the host.
 
 When a budget expires and the runtime **cuts the call short**, the host is
 **done**: the interrupted step left the
@@ -142,7 +144,9 @@ Load `runner.requiredHistory()` bars for `warmUp`, or
 `requiredHistoryFor(manifest, floor, inputs)` when the bars are loaded before the
 runner exists; the same floor and inputs give the same number. It covers the
 history the script declares in `manifest.warmup` for those inputs (up to 5,000
-bars) and never drops below the floor (`minWarmUpBars`, default 1,000).
+bars) and never drops below the floor (`minWarmUpBars`, default 1,000). Named
+exports count too, with their default inputs. Raise the floor for a script that
+reads a producer whose length comes from an input or that lives in another file.
 Recompiling a script changes its snapshot key, so it warms up once more. See
 [`docs/hosts/alert-runner.md`](https://github.com/outraday-org/chartlang/blob/main/docs/hosts/alert-runner.md).
 

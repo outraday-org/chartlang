@@ -73,6 +73,9 @@ behave identically to the Worker host:
 Per-call overrides land in `CreateQuickJsHostOpts.limits` as a partial
 `QuickJsHostLimits` and are merged over the defaults.
 
+Set a larger `maxStepMs` for scripts with a volume profile: a bar that recomputes
+a window of 1,500 bars takes a few milliseconds. The alert runner uses 250 ms.
+
 A call the interrupt cuts short throws (or, for `push`, reports and then
 makes `drain` throw) `QuickJsStepAbortedError`, whose `reason` says which
 budget fired: `"time"` (`maxStepMs` / `maxLoadTimeoutMs`) or `"steps"`

@@ -57,6 +57,20 @@ describe("history of a multi-export file", () => {
         ]);
     });
 
+    it("keeps every export's own maxBarsBack", () => {
+        const file = (named: string, main: string) =>
+            transformAndAnalyse(
+                `${HEAD}export const a = ${indicator("A", "bar.close", named)}export default ${indicator("Main", "bar.close", main)}`,
+                { sourcePath: "demo.chart.ts" },
+            );
+        const deep = file("maxBarsBack: 300,", "");
+        expect(deep.manifest.maxBarsBack).toBeUndefined();
+        expect(deep.siblings?.[0]?.maxBarsBack).toBe(300);
+        const main = file("", "maxBarsBack: 40,");
+        expect(main.manifest.maxBarsBack).toBe(40);
+        expect(main.siblings?.[0]).not.toHaveProperty("maxBarsBack");
+    });
+
     it("adds the private producers an export consumes, chains included", () => {
         const source = `const base = ${indicator("Base", "bar.close[30]")}
 const mid = ${indicator("Mid", `base.output("v")[7]`)}

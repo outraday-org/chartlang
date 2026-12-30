@@ -405,7 +405,8 @@ Highlights of the surface:
   (fallback `"UTC"`); fixed offsets (`"+05:30"`) and the major
   exchange zones (`"America/New_York"`, `"Europe/London"`, `"Asia/Tokyo"`, …)
   resolve with daylight saving, any other name counts as UTC with a one-time
-  `tz-dst-unsupported` warning. `time.timestamp` moves a skipped local time
+  `tz-dst-unsupported` warning. Dates after 2050 see no clock change.
+  `time.timestamp` moves a skipped local time
   forward and takes the first of a repeated one. `ta.sessionVolumeProfile()`
   resets at the start of `syminfo.session` in `syminfo.timezone` by the same
   rules, or each UTC day when the host supplies no session. Use

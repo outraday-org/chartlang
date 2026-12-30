@@ -86,7 +86,8 @@ function resultForOffset(
  * @anchors  `opts.anchor: Time` — supplied by `input.time(..., { pickFromChart: true })`.
  * @warmup   NaN through the bar at `anchor`; first bar after `anchor`
  *           can emit once the anchor→current window has positive volume.
- *           Covers the whole window, up to the latest 1,500 bars.
+ *           Covers the whole window, up to the latest 1,500 bars (more
+ *           when the script reads further back).
  * @since 0.5
  * @stable
  * @example

@@ -13,6 +13,8 @@ Not deployed. Deployment needs the owner's go-ahead.
 | `ta.vwap`, `ta.anchoredVwap` | Nobody: stored `vwap` is not passed on | 0 differences on 23,136 bars |
 | TSI, PMO and SMI conditions use the chosen smoothing lengths (the generated option names did not exist, the runtime used its defaults) | `indicator` alerts created or saved again after the deploy; a stored version keeps the defaults | Only alerts with lengths other than the runtime's defaults |
 
+| Zone conditions with a long filter load more history (TRIX 30 with a zone lookback of 64: 97 bars, was 71) | Zone alerts created or saved again after the deploy; the zones can differ, and an instrument with fewer bars reports `insufficient-history` | One example measured. **Owner: please confirm** |
+
 ## Measurements
 
 Bars: 28 days of recorded BTC minutes (2025-10-20 to 2025-11-16) with real turnover, so each bar has a true VWAP. No
@@ -46,6 +48,10 @@ bars in one script failed the 250 ms budget in two of three runs under that load
 disable an alert.
 
 ## Load at deploy
+
+The number of reads and the deployed reader mode are **not measured**: both need production access. Run the query and the two
+`fly` commands below before the go-ahead. For scale, `docs/alerts-capacity.md`: 300 instruments × 2 intervals take about 2
+minutes from the provider.
 
 - Every deploy restarts the runners, and a cold start reads its history even when a snapshot exists. This release adds
   no read; discarded state only costs a replay on the CPU.
@@ -91,7 +97,13 @@ where s.snapshot -> 'key' ->> 'scriptHash' = encode(sha256(convert_to(v.compiled
   and v.source ~ '\m(session|syminfo)\M|(?<!\mbar\s*\??\.\s*)\mtime\M';
 ```
 
-The statement was run on a throwaway Postgres 18 only. Versions compiled by 1.20 stay in the database.
+The statement was run on a throwaway Postgres 18 only. Versions compiled by 1.20 stay in the database, and the old runner
+does not read their `warmup`: a `ta.sma(close, 1500)` gets 1,000 bars again and stays silent for the next 500. List them after
+a rollback (not run yet):
+
+```sql
+select id, compiler_version from alerts.script_versions where manifest ? 'warmup';
+```
 
 ## Before the commit
 

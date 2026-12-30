@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Invinite. Licensed under the MIT License.
 // See the LICENSE file in the repo root for full license text.
 
-export { runStructuralChecks } from "./structuralChecks.js";
+export { readMaxBarsBack, runStructuralChecks } from "./structuralChecks.js";
 export type { StructuralBindingInfo, StructuralCheckResult } from "./structuralChecks.js";
 export { runForbiddenConstructs } from "./forbiddenConstructs.js";
 export { runStatefulAlias } from "./statefulAlias.js";
