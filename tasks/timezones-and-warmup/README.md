@@ -105,14 +105,35 @@ execution order for the same reason; the real dependencies are in the table.
 | 4 | [Warmup manifest contract](./X-4-core-warmup-contract.md) | chartlang / core | None | Medium |
 | 5 | [Compiler warmup extraction](./X-5-compiler-warmup-extraction.md) | chartlang / compiler, conformance, runtime JSDoc | 4 | High |
 | 6 | [Alert runner uses declared warmup](./X-6-alert-runner-warmup.md) | chartlang / alert-runner | 5 | Low |
-| 7 | [Release chartlang](./7-release-chartlang.md) | chartlang | 3, 6 | Medium |
+| 7 | [Release chartlang](./X-7-release-chartlang.md) | chartlang | 3, 6 | Medium |
 | 8 | [invinite: adopt the release](./8-invinite-adopt-release.md) | invinite | 7 | Medium |
 | 9 | [invinite: supply timezone and session](./9-invinite-syminfo-timezone-session.md) | invinite | 8 | High |
 | 10 | [invinite: size history from `warmup`](./10-invinite-declared-warmup.md) | invinite | 8 | High |
-| 11 | [invinite: log scale for chartlang layers](./11-invinite-log-scale.md) | invinite | 8 | High |
+| 11 | [invinite: log scale for chartlang layers](./X-11-invinite-log-scale.md) | invinite | 8 | High |
 | 12 | [invinite: company events as series](./12-invinite-event-series.md) | invinite | 11 | High |
 | 13 | [Data API: adopt release, timezone, warmup](./13-data-api-adopt-release.md) | invinite-data-api | 7 | High |
 | 14 | [invinite: explain screener limits](./14-invinite-screener-limits-ui.md) | invinite | 10 | High |
+
+## Released versions
+
+Published to npm on 2026-12-30 (tasks 1-6 plus the `bar.vwap` change from
+`69f1b8a3`). All packages are under `@invinite-org/`. Tasks 8 and 13 pin these.
+
+| Package | Before | Released |
+|---------|--------|----------|
+| `chartlang-core` | 1.19.1 | 1.20.0 |
+| `chartlang-compiler` | 1.19.1 | 1.20.0 |
+| `chartlang-runtime` | 1.18.1 | 1.19.0 |
+| `chartlang-conformance` | 1.7.0 | 1.8.0 |
+| `chartlang-alert-runner` | 1.2.5 | 1.3.0 |
+| `chartlang-adapter-kit` | 1.14.0 | 1.14.1 |
+| `chartlang-host-worker` | 1.8.2 | 1.8.3 |
+| `chartlang-host-quickjs` | 1.11.1 | 1.11.2 |
+| `chartlang-language-service` | 1.7.1 | 1.7.2 |
+| `chartlang-editor` | 2.5.13 | 2.5.14 |
+
+Not part of this release: `chartlang-examples` stays at 0.6.0, `chartlang-cli` at
+1.4.1. No template sync was dispatched to invinite.
 
 ## Code Reuse
 

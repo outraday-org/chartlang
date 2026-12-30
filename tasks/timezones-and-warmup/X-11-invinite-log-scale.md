@@ -1,6 +1,6 @@
 # invinite: log scale for chartlang layers
 
-> **Status: TODO**
+> **Status: DONE**
 
 ## Goal
 
@@ -223,10 +223,10 @@ None.
 
 ## Acceptance Criteria
 
-- [ ] `plot(bar.close)` coincides with the candles on a log pane.
-- [ ] Built-in and chartlang EMA overlap.
-- [ ] Line drawings, rays and `fillBetween` match filled drawings.
-- [ ] Autoscale, hit testing and the magnet work in raw prices on a log pane.
-- [ ] Histogram behaviour on log panes is documented.
-- [ ] Toggling does not restart the script worker.
-- [ ] Linear rendering is unchanged.
+- [x] `plot(bar.close)` coincides with the candles on a log pane.
+- [x] Built-in and chartlang EMA overlap.
+- [x] Line drawings, rays and `fillBetween` match filled drawings.
+- [x] Autoscale, hit testing and the magnet work in raw prices on a log pane.
+- [x] Histogram behaviour on log panes is documented.
+- [x] Toggling does not restart the script worker.
+- [x] Linear rendering is unchanged.

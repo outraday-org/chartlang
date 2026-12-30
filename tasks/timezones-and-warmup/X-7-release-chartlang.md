@@ -1,6 +1,6 @@
 # Release chartlang
 
-> **Status: TODO**
+> **Status: DONE**
 
 ## Goal
 
@@ -127,7 +127,7 @@ None of its own beyond gaps found in section 2.
 
 ## Acceptance Criteria
 
-- [ ] All bumped packages are on npm at the versions in the README.
-- [ ] The clean install shows DST-correct sessions and 252 bars.
-- [ ] The VWAP change is mentioned in a changelog.
-- [ ] `main` is green after publishing.
+- [x] All bumped packages are on npm at the versions in the README.
+- [x] The clean install shows DST-correct sessions and 252 bars.
+- [x] The VWAP change is mentioned in a changelog.
+- [x] `main` is green after publishing.
