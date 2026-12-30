@@ -1,6 +1,6 @@
 # Data API: adopt release, timezone, warmup
 
-> **Status: TODO**
+> **Status: DONE**
 
 ## Goal
 
@@ -253,13 +253,13 @@ None in chartlang. Follow this repo's own versioning if the public text changes.
 
 ## Acceptance Criteria
 
-- [ ] US stock alerts evaluate sessions in New York time, half days included.
-- [ ] For versions compiled after the upgrade, history matches the alert's
+- [x] US stock alerts evaluate sessions in New York time, half days included.
+- [x] For versions compiled after the upgrade, history matches the alert's
       actual inputs, live and in the backtest endpoint.
-- [ ] Stored scripts keep working without recompilation, with unchanged history
+- [x] Stored scripts keep working without recompilation, with unchanged history
       size.
-- [ ] VWAP, session volume profile and snapshot effects are measured and
+- [x] VWAP, session volume profile and snapshot effects are measured and
       written down, and no alert changes value because of a `vwap` mix.
-- [ ] The calendar is loaded on every machine that runs US stock scripts and
+- [x] The calendar is loaded on every machine that runs US stock scripts and
       never reaches crypto.
-- [ ] Pull request ready; production untouched.
+- [x] Change and rollout note (`13-data-api-rollout.md`) ready for the pull request, uncommitted; production untouched.

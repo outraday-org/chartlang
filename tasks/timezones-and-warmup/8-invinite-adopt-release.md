@@ -1,6 +1,6 @@
 # invinite: adopt the chartlang release
 
-> **Status: TODO**
+> **Status: IMPLEMENTED; open: signed-in chart check, cache clearing after deploy (README)**
 
 ## Goal
 

@@ -1,6 +1,6 @@
 # invinite: supply timezone and session
 
-> **Status: TODO**
+> **Status: IMPLEMENTED (intraday only); open: candle stamps unmeasured, browser check, cache clearing**
 
 ## Goal
 

@@ -1,6 +1,6 @@
 # invinite: size history from `warmup`
 
-> **Status: TODO**
+> **Status: IMPLEMENTED; open: disabled DB suite needs a preview deployment**
 
 ## Goal
 

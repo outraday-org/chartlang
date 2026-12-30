@@ -111,7 +111,7 @@ execution order for the same reason; the real dependencies are in the table.
 | 10 | [invinite: size history from `warmup`](./10-invinite-declared-warmup.md) | invinite | 8 | High |
 | 11 | [invinite: log scale for chartlang layers](./X-11-invinite-log-scale.md) | invinite | 8 | High |
 | 12 | [invinite: company events as series](./12-invinite-event-series.md) | invinite | 11 | High |
-| 13 | [Data API: adopt release, timezone, warmup](./13-data-api-adopt-release.md) | invinite-data-api | 7 | High |
+| 13 | [Data API: adopt release, timezone, warmup](./X-13-data-api-adopt-release.md) | invinite-data-api | 7 | High |
 | 14 | [invinite: explain screener limits](./14-invinite-screener-limits-ui.md) | invinite | 10 | High |
 
 ## Released versions
@@ -215,3 +215,24 @@ at `25f96f1cc8e`; only the rule is taken, not the code.
 - **`chartlang-lab`**: pinned to 1.17 with a vendored adapter; upgrade when it is
   next worked on.
 - **Limit, stop and bracket orders**: still an RFC 0002 non-goal.
+
+## Open Items (2026-12-30)
+
+Nothing in invinite or invinite-data-api was deployed.
+
+- **invinite verification is partial.** No full typecheck, no `pnpm run check`,
+  test suite shards 1-7 of 8 only, no final quality grade for tasks 8, 9, 10, 14.
+- **Data API:** rebase `openapi.json` on `e3dcda36`, rerun `gen:openapi` and
+  `reference:export` before committing. Rollout: `13-data-api-rollout.md`.
+- **Second chartlang release:** follow-up fixes are uncommitted on `main`.
+
+### Clear cached values after the invinite deploy
+
+Dry run as written; repeat with `"dryRun":false`. Run once for each of
+`1m`, `5m`, `15m`, `30m`, `1h`, `1w`, `1mo`:
+
+```bash
+npx convex run migrations/drainRowsWhere:drainRowsWhere \
+  '{"tableName":"finderIndicatorValueCache","fieldPath":"interval","match":{"kind":"equals","value":"1h"},"action":"delete"}' \
+  --codegen disable --typecheck disable
+```

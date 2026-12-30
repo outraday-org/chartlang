@@ -1,6 +1,6 @@
 # invinite: explain screener limits while building a screen
 
-> **Status: TODO**
+> **Status: IMPLEMENTED; open: run over all US stocks after deploy**
 
 ## Goal
 

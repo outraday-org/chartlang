@@ -95,7 +95,12 @@ describe("request.security indicator filter warmup (production bulk-warm)", () =
         // The compiler must size capacity to retain the rsi(14) warmup window.
         expect(compiled.manifest.maxLookback).toBeGreaterThanOrEqual(14);
 
-        const host = createQuickJsHost({ capabilities: caps() });
+        const host = createQuickJsHost({
+            capabilities: caps(),
+            // Asserts warmup behaviour, not speed: the default step budget
+            // flakes on a loaded CI runner.
+            limits: { maxStepMs: 1_000 },
+        });
         await host.load({ moduleSource: compiled.moduleSource, manifest: compiled.manifest });
 
         // PRODUCTION pattern: warm ALL secondary 1h history in bulk first.
