@@ -2,6 +2,11 @@
 
 Not deployed. Deployment needs the owner's go-ahead.
 
+> **`main` of invinite-data-api contains this change (since `d89754d2`, 2026-12-31). Deploying `main`, API or
+> `invinite-alerts`, brings chartlang 1.20 live.** Until the owner approves it, deploy only a build without it. The
+> session that ships 21.4.0 (company history) plans such a build, based on `4a88f737`; commit and Fly versions follow
+> after its deploy.
+
 ## What changes for existing alerts
 
 | Change | Who is affected | Size (measured) |
@@ -13,7 +18,7 @@ Not deployed. Deployment needs the owner's go-ahead.
 | `ta.vwap`, `ta.anchoredVwap` | Nobody: stored `vwap` is not passed on | 0 differences on 23,136 bars |
 | TSI, PMO and SMI conditions use the chosen smoothing lengths (the generated option names did not exist, the runtime used its defaults) | `indicator` alerts created or saved again after the deploy; a stored version keeps the defaults | Only alerts with lengths other than the runtime's defaults |
 
-| Zone conditions with a long filter load more history (TRIX 30 with a zone lookback of 64: 97 bars, was 71) | Zone alerts created or saved again after the deploy; the zones can differ, and an instrument with fewer bars reports `insufficient-history` | One example measured. **Owner: please confirm** |
+| Zone conditions with a long filter load more history (TRIX 30 with a zone lookback of 64: 97 bars, was 71) | Zone alerts created or saved again after the deploy; the zones can differ, and an instrument with fewer bars reports `insufficient-history` | One example measured. Confirmed by the owner on 2026-12-31 |
 
 ## Measurements
 
