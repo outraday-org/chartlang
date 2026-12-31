@@ -14,7 +14,9 @@ import defaultAdapter from "./index.js";
 // The full suite compiles + runs 200+ scenarios through esbuild and the
 // runtime; under v8 coverage instrumentation it runs far past vitest's 5 s
 // default, so allow a generous per-test ceiling.
-const SUITE_TIMEOUT_MS = 300_000;
+// A hang guard, not a speed budget: a slow CI runner (ubuntu, Node 22) needs
+// 225 s to over 300 s for work a fast one does in 80 s.
+const SUITE_TIMEOUT_MS = 600_000;
 
 describe("echarts adapter conformance", () => {
     it(
