@@ -1,6 +1,6 @@
 # invinite: company events as series
 
-> **Status: IMPLEMENTED; open: signed-in browser check, Convex deploy**
+> **Status: IMPLEMENTED; browser check done 2026-12-31; open: production deploy**
 
 ## Goal
 

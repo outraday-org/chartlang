@@ -105,13 +105,13 @@ execution order for the same reason; the real dependencies are in the table.
 | 5 | [Compiler warmup extraction](./X-5-compiler-warmup-extraction.md) | chartlang / compiler, conformance, runtime JSDoc | 4 | High |
 | 6 | [Alert runner uses declared warmup](./X-6-alert-runner-warmup.md) | chartlang / alert-runner | 5 | Low |
 | 7 | [Release chartlang](./X-7-release-chartlang.md) | chartlang | 3, 6 | Medium |
-| 8 | [invinite: adopt the release](./8-invinite-adopt-release.md) | invinite | 7 | Medium |
-| 9 | [invinite: supply timezone and session](./9-invinite-syminfo-timezone-session.md) | invinite | 8 | High |
-| 10 | [invinite: size history from `warmup`](./10-invinite-declared-warmup.md) | invinite | 8 | High |
+| 8 | [invinite: adopt the release](./X-8-invinite-adopt-release.md) | invinite | 7 | Medium |
+| 9 | [invinite: supply timezone and session](./X-9-invinite-syminfo-timezone-session.md) | invinite | 8 | High |
+| 10 | [invinite: size history from `warmup`](./X-10-invinite-declared-warmup.md) | invinite | 8 | High |
 | 11 | [invinite: log scale for chartlang layers](./X-11-invinite-log-scale.md) | invinite | 8 | High |
-| 12 | [invinite: company events as series](./12-invinite-event-series.md) | invinite | 11 | High |
+| 12 | [invinite: company events as series](./X-12-invinite-event-series.md) | invinite | 11 | High |
 | 13 | [Data API: adopt release, timezone, warmup](./X-13-data-api-adopt-release.md) | invinite-data-api | 7 | High |
-| 14 | [invinite: explain screener limits](./14-invinite-screener-limits-ui.md) | invinite | 10 | High |
+| 14 | [invinite: explain screener limits](./X-14-invinite-screener-limits-ui.md) | invinite | 10 | High |
 
 ## Released versions
 
@@ -218,28 +218,25 @@ at `25f96f1cc8e`; only the rule is taken, not the code.
   next worked on.
 - **Limit, stop and bracket orders**: still an RFC 0002 non-goal.
 
-## Open Items (2026-12-30)
+## Closed on 2026-12-31, with these items open
 
-The tasks deployed nothing to production. The invinite main checkout runs `convex dev`, which publishes every saved
-`convex/` file to the shared dev deployment.
+Closed by the owner. chartlang is released (compiler 1.21.1, core 1.21.0, runtime 1.20.1, alert-runner 1.4.1,
+host-quickjs 1.12.1, host-worker 1.8.5, language-service 1.7.4, editor 2.5.16). invinite uses these versions on the local
+branch `wip-2026-12-29-3`, together with the quality fixes.
 
-- **invinite: quality fixes wait for a merge.** They are uncommitted in the
-  worktree `../invinite/.claude/worktrees/chartlang-qa` (branch
-  `chartlang-qa-fixes`): history over 1,000 daily bars in the screener (10), wrong
-  limit messages and saving an unfinished rule (14), worker session races (9),
-  events that land before their bars (12), autoscale on log panes (11).
-- **invinite verification is partial.** No full typecheck (owner's decision), no
-  `pnpm run check`, no signed-in browser check for tasks 8, 9, 11, 12 and 14.
-- **invinite list feeds** read at most one candle page too (1,000 daily bars); a
-  generated condition over a longer length would get no value.
-- **`ta.fixedRangeVolumeProfile`** forgets its frozen profile on a snapshot
-  restore and answers `NaN` when the range is older than the buffer.
-- **Data API:** rebase `openapi.json` on `e3dcda36`, rerun `gen:openapi` and
-  `reference:export` before committing. Rollout: `13-data-api-rollout.md`.
-- **chartlang releases:** the follow-up fixes of `2b0c02a1` are in the release of
-  pull request #80. The quality fixes after it (`.changeset/warmup-exactness.md`)
-  need another one. invinite and the Data API still pin 1.20.0 and need the latter
-  for the corrected `warmup` numbers.
+- **Data API:** its `main` pins 1.20.0 and contains this work; nothing of it is deployed. Next: once 21.4.0 (company
+  history) is live, move it to the versions above, run the script database suites, repeat the measurements, then ask the
+  owner for the deploy. See `13-data-api-rollout.md`.
+- **invinite:** no production deploy yet; clear the value caches with it (below). No tests or browser check ran after
+  the last version bump and no full typecheck ran (owner's decisions). The signed-in browser check before the bump passed
+  for tasks 8, 9, 10, 11, 12 and 14, except `ta.sessionVolumeProfile`: compiler 1.20.0 gave it one bar of history, 1.21.0
+  and later 1,500.
+- **invinite, scripts saved before the bump** keep the old compiled result in the browser until they are edited and saved, a
+  screener reads them, or 30 days pass. The owner accepted this.
+- **invinite list feeds** read at most one candle page (1,000 daily bars); a generated condition over a longer length
+  gets no value.
+- **`ta.fixedRangeVolumeProfile`** forgets its frozen profile on a snapshot restore and answers `NaN` when the range is
+  older than the buffer.
 
 ### Clear cached values after the invinite deploy
 

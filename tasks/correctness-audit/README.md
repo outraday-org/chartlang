@@ -14,7 +14,7 @@ fixes what they expose.
 | all three | | 22 |
 
 All task files live here, also those that change another repo (same rule as
-`tasks/timezones-and-warmup/`).
+`tasks/old/X-timezones-and-warmup/`).
 
 ## Current State
 

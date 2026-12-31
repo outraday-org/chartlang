@@ -69,7 +69,7 @@ resets. Do the same for `ta.adr` and any other primitive that groups by day
 
 If the reset is on the UTC day while a timezone is set: fix it with the helper
 that `ta.sessionVolumeProfile` uses since task 3 of
-`tasks/timezones-and-warmup/` (look in `packages/runtime/src/time-accessors/`;
+`tasks/old/X-timezones-and-warmup/` (look in `packages/runtime/src/time-accessors/`;
 do not write a second day-start function). Without a timezone, behaviour stays
 UTC. This changes output for US intraday scripts with extended-hours bars: say
 so in the changeset, re-pin goldens, and note that Data API snapshots for

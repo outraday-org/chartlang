@@ -1,6 +1,6 @@
 # invinite: adopt the chartlang release
 
-> **Status: IMPLEMENTED; open: signed-in chart check, cache clearing after deploy (README)**
+> **Status: IMPLEMENTED; browser check done 2026-12-31; open: cache clearing after deploy (README)**
 
 ## Goal
 

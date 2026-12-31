@@ -1,6 +1,6 @@
 # invinite: supply timezone and session
 
-> **Status: IMPLEMENTED (intraday only); open: candle stamps unmeasured, browser check, cache clearing**
+> **Status: IMPLEMENTED (intraday only); browser check done 2026-12-31; open: cache clearing after deploy (README)**
 
 ## Goal
 

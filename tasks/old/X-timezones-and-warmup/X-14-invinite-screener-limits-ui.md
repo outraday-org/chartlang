@@ -1,6 +1,6 @@
 # invinite: explain screener limits while building a screen
 
-> **Status: IMPLEMENTED; open: run over all US stocks after deploy**
+> **Status: IMPLEMENTED; browser check done 2026-12-31, whole market included; open: production deploy**
 
 ## Goal
 

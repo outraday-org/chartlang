@@ -69,7 +69,7 @@ Record the result as a table in `AD/CLAUDE.md`: venue × field → value.
 - **I-11**: fill `bar.symbol` and `bar.interval` on the chart in
   `chartCandleToBar`'s caller, if it does not force a worker restart per
   symbol change (the reason no ticker is passed, see
-  `chartlang/tasks/timezones-and-warmup/README.md`, decision "No `ticker` on
+  `chartlang/tasks/old/X-timezones-and-warmup/README.md`, decision "No `ticker` on
   the invinite chart"). Bars are per-push data, so this should be free; verify
   with the existing symbol-change tests.
 - **Ticker**: the decision above stands. Then a script that branches on

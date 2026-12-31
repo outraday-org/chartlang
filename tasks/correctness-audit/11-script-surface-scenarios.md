@@ -65,7 +65,7 @@ and for an override. Then, in
 |------|----------|
 | override of the wrong type (string for int) | documented: diagnostic and default, or refusal |
 | int given 14.5; `NaN`; `Infinity` | documented coercion or refusal |
-| below `min`, above `max` | the runtime does not clamp (decision in `tasks/timezones-and-warmup/README.md`); assert that, and that `resolveWarmup` uses the same value |
+| below `min`, above `max` | the runtime does not clamp (decision in `tasks/old/X-timezones-and-warmup/README.md`); assert that, and that `resolveWarmup` uses the same value |
 | enum value not in the options | refusal or default, per JSDoc |
 | unknown input key | ignored with a diagnostic |
 | `source` input for each allowed source | reads the right bar field |

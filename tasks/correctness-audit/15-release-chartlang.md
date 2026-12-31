@@ -17,7 +17,7 @@ or `deferred`.
 Releases go through changesets: a merged PR opens a "Version Packages" PR
 (`.github/workflows/ci.yml`, release job); merging that publishes. Manual
 fallback: `pnpm publish:release`. Previous run of this procedure:
-`tasks/timezones-and-warmup/X-7-release-chartlang.md`.
+`tasks/old/X-timezones-and-warmup/X-7-release-chartlang.md`.
 
 Two invinite folders also end in a chartlang release and prefer to share one:
 `../invinite/tasks-julian/todo-0/chartlang-live-bar-fixes` (task 7) and
@@ -91,7 +91,7 @@ packages or subpaths need no change there, a new package name would.
 ### 5. Record
 
 Append a "Released versions" table to this folder's `README.md` (package →
-version), as `tasks/timezones-and-warmup/README.md` does. Rename finished task
+version), as `tasks/old/X-timezones-and-warmup/README.md` does. Rename finished task
 files to `X-<n>-…` per the folder convention.
 
 ## Files to Create / Modify
