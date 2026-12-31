@@ -6,12 +6,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
     CONDITIONS,
+    CONFIRMED_ALERT,
     CROSS,
     HOUR,
     MTF,
     T0,
     UP_BAR_ALERT,
     WITH_INPUTS,
+    closeWindow,
     compiled,
     heavyAfter,
     smaOf,
@@ -515,6 +517,50 @@ describe("onPreClose", () => {
         await expect(r.onPreClose(forming, Number.NaN)).rejects.toMatchObject({
             code: "invalid-argument",
         });
+        r.dispose();
+    });
+});
+
+describe("barstate before the close", () => {
+    const MINUTE = 60_000;
+    // The script reads the real clock, so the close is set relative to now.
+    const closingIn = (bar: AlertBar | undefined, minutes: number): AlertBar => ({
+        ...(bar as AlertBar),
+        closeTime: Date.now() + minutes * MINUTE,
+    });
+
+    for (const [fidelity, source] of [
+        ["exact", closeWindow()],
+        ["lossy", closeWindow("ta.highest(bar.close, 3);")],
+    ] as const) {
+        it(`a script's own close window fires once per bar, before the close (${fidelity})`, async () => {
+            const r = await runner(source);
+            expect(r.snapshotFidelity).toBe(fidelity);
+            await r.warmUp(HISTORY);
+            // The script's state; the gate beside it does record the delivery.
+            const state = async () =>
+                JSON.stringify((await r.exportSnapshot())?.state, (field, value: unknown) =>
+                    field === "savedAt" ? 0 : value,
+                );
+            const stored = await state();
+            const fires = async (bar: AlertBar | undefined, minutes: number) =>
+                (await r.onPreClose(closingIn(bar, minutes), minutes * MINUTE)).events.length;
+
+            expect(await fires(LIVE[0], 5)).toBe(0);
+            expect(await fires(LIVE[0], 3)).toBe(1);
+            expect(await state()).toBe(stored);
+            expect(await r.onBarClose(closingIn(LIVE[0], 3))).toEqual([]);
+            // "Already alerted" was set on the copy only.
+            expect(await fires(LIVE[1], 3)).toBe(1);
+            r.dispose();
+        });
+    }
+
+    it("a script guarded by isconfirmed still fires", async () => {
+        const r = await runner(CONFIRMED_ALERT);
+        await r.warmUp(HISTORY);
+        expect((await r.onPreClose(LIVE[0] as AlertBar, MINUTE)).events).toHaveLength(1);
+        expect(await r.onBarClose(LIVE[0] as AlertBar)).toHaveLength(1);
         r.dispose();
     });
 });

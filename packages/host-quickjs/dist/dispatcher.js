@@ -3435,10 +3435,13 @@ function makeBarStateView(inputs) {
   return Object.freeze({
     isfirst: barIndex === 0,
     islast: isLastBar,
-    isnew: eventKind === "history" || eventKind === "close",
+    // Every step but a tick is the first step of its bar. That holds for
+    // `"forming"` too: no tick came before it on the throwaway copy.
+    isnew: eventKind !== "tick",
     ishistory: eventKind === "history",
-    isrealtime: eventKind === "tick",
-    isconfirmed: eventKind === "close"
+    isrealtime: eventKind === "tick" || eventKind === "forming",
+    // A forming close commits, so it counts as confirmed.
+    isconfirmed: eventKind === "close" || eventKind === "forming"
   });
 }
 
@@ -20034,6 +20037,10 @@ async function pushMainEvent(state2, event) {
       await onHistory(state2, event.bars);
       return;
     case "close":
+      if (event.forming === true) {
+        await onBarClose(state2, event.bar, "forming");
+        return;
+      }
       await onBarClose(state2, event.bar);
       await maybeSaveStateSnapshot(state2, state2.now(), state2.persistenceIntervalMs);
       return;

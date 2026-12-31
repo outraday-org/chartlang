@@ -698,6 +698,11 @@ Pine's calendar built-ins lower onto chartlang's
 | `time_close()` | `time.timeClose(bar.time)` (the host's real close for the current bar, else bar start + interval) |
 | `timenow` | `time.now()` (host-injected wall-clock epoch) |
 
+An alert window such as `time_close - timenow <= 4 * 60 * 1000 and
+barstate.isrealtime` works in a [pre-close alert](../hosts/alert-runner.md#pre-close)
+that runs inside the window. It never fires in a bar-close alert, where
+`barstate.isrealtime` is false.
+
 `dayofweek` follows Pine's `1=Sunday .. 7=Saturday` convention. The
 timezone-resolved `time(timeframe)` and `time(timeframe, session)` membership
 forms are **not** mapped in v1 — they warn

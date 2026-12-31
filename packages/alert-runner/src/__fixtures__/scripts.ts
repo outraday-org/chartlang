@@ -243,3 +243,57 @@ export default defineIndicator({
     },
 });
 `;
+
+/**
+ * The alert window of a converted TradingView script, reduced: fires once in
+ * the last four minutes before the close, by the script's own clock. `extra`
+ * is source text run on every bar.
+ */
+export function closeWindow(extra = ""): string {
+    return `import { defineIndicator } from "@invinite-org/chartlang-core";
+
+export default defineIndicator({
+    name: "Close window",
+    apiVersion: 1,
+    overlay: true,
+    compute({ bar, alert, barstate, ta, time, state }) {
+        ${extra}
+        const alerted = state.tick.bool(false);
+        const until = time.timeClose(bar.time) - time.now();
+        const win = 4 * 60 * 1000;
+        const isWindow = until <= win && until > 0 && barstate.isrealtime;
+        if (until > win) alerted.value = false;
+        if (isWindow && !alerted.value) {
+            alert("fire");
+            alerted.value = true;
+        }
+    },
+});
+`;
+}
+
+/** Alerts on confirmed bars only. */
+export const CONFIRMED_ALERT = `import { defineIndicator } from "@invinite-org/chartlang-core";
+
+export default defineIndicator({
+    name: "Confirmed",
+    apiVersion: 1,
+    overlay: true,
+    compute({ alert, barstate }) {
+        if (barstate.isconfirmed) alert("confirmed");
+    },
+});
+`;
+
+/** Plots 1 on a step with `barstate.isrealtime`, 0 otherwise. */
+export const REALTIME_PLOT = `import { defineIndicator } from "@invinite-org/chartlang-core";
+
+export default defineIndicator({
+    name: "Realtime",
+    apiVersion: 1,
+    overlay: true,
+    compute({ barstate, plot }) {
+        plot(barstate.isrealtime ? 1 : 0, { title: "Realtime" });
+    },
+});
+`;

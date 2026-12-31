@@ -4,6 +4,7 @@
 import { capabilities } from "@invinite-org/chartlang-adapter-kit";
 import type {
     AdapterSymInfo,
+    CandleEvent,
     Capabilities,
     PlotOverride,
 } from "@invinite-org/chartlang-adapter-kit";
@@ -967,5 +968,38 @@ export default ${indicator("main", `base.output("base")`)}`,
         // fact, must still take the `start + interval` fallback.
         expect(quickjs).toEqual(EXPECTED_CLOSES);
         expect(worker).toEqual(EXPECTED_CLOSES);
+    });
+
+    it("carries a close's forming flag across both host membranes into barstate", async () => {
+        const script = {
+            moduleSource: source(
+                manifest("forming"),
+                `({ barstate, plot }) => {
+                    plot("forming:1:1#0", barstate.isrealtime ? 1 : 0, {});
+                    plot("forming:2:1#0", barstate.isconfirmed ? 1 : 0, {});
+                }`,
+            ),
+            manifest: manifest("forming"),
+        };
+        const { worker, scope } = pair();
+        createWorkerBoot(scope);
+        const hosts = [
+            createWorkerHost({ capabilities: makeCapabilities(), workerLike: worker }),
+            createQuickJsHost({ capabilities: makeCapabilities() }),
+        ];
+        const [closed, forming] = bars(2) as [Bar, Bar];
+        for (const host of hosts) {
+            await host.load(script);
+            for (const [event, expected] of [
+                [{ kind: "close", bar: closed }, [0, 1]],
+                [{ kind: "close", bar: forming, forming: true }, [1, 1]],
+            ] as ReadonlyArray<[CandleEvent, number[]]>) {
+                await host.push(event);
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                const { plots } = await host.drain();
+                expect(plots.map((plot) => plot.value)).toEqual(expected);
+            }
+            host.dispose();
+        }
     });
 });

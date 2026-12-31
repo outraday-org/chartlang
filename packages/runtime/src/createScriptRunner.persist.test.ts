@@ -367,6 +367,59 @@ describe("createScriptRunner persistence", () => {
         expect(saves).toEqual([60_000]);
     });
 
+    it("a forming close computes and commits like a close, but saves nothing", async () => {
+        const run = async (forming: boolean) => {
+            let saveCount = 0;
+            const store: PersistentStateStore = {
+                key: key(),
+                async load() {
+                    return null;
+                },
+                async save() {
+                    saveCount += 1;
+                },
+                async clear() {},
+            };
+            const runner = createScriptRunner({
+                compiled: withLookback(
+                    defineIndicator({
+                        name: "forming",
+                        apiVersion: 1,
+                        compute: ({ bar, plot, state, ta }) => {
+                            const count = state.int("count:1:1#0", 0);
+                            count.value += 1;
+                            plot("plot:1:1#0", ta.ema("ema:1:1#0", bar.close, 3).current);
+                            plot("plot:2:1#0", count.value);
+                        },
+                    }),
+                ),
+                capabilities: { ...makeCapabilities(), plots: new Set(["line"]) },
+                persistentStateStore: store,
+                persistenceIntervalMs: 0,
+                now: () => 0,
+            });
+            await runner.push({ kind: "history", bars: [0, 1, 2, 3].map(makeBar) });
+            const before = saveCount;
+            await runner.push(
+                forming
+                    ? { kind: "close", bar: makeBar(4), forming: true }
+                    : { kind: "close", bar: makeBar(4) },
+            );
+            return {
+                saves: saveCount - before,
+                snapshot: JSON.stringify(runner.exportSnapshot()),
+                emissions: JSON.stringify(runner.drain()),
+            };
+        };
+        const plain = await run(false);
+        const forming = await run(true);
+        expect(plain.saves).toBe(1);
+        expect(forming.saves).toBe(0);
+        expect(plain.emissions).toContain("plot:2:1#0");
+        expect(forming.emissions).toBe(plain.emissions);
+        expect(forming.snapshot).toBe(plain.snapshot);
+    });
+
     it("dispose flushes one final snapshot", async () => {
         let saveCount = 0;
         const store: PersistentStateStore = {

@@ -749,6 +749,7 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
         // The forming bar goes in as a CLOSE — a tick would revise the last
         // committed bar and read a window one bar short. A close commits
         // (ring, `ta` accumulators, `state.*`), so it runs on a copy.
+        // `forming` makes the script see `barstate.isrealtime`.
         const scratch = await scratchCopy();
         let drained: RunnerEmissions;
         try {
@@ -756,6 +757,7 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
             drained = await step(scratch, {
                 kind: "close",
                 bar: toRuntimeBar(bar, symbol, interval),
+                forming: true,
             });
         } finally {
             scratch.host.dispose();

@@ -183,6 +183,37 @@ describe("dep/integration — diamond bundle end-to-end", () => {
         await runner.dispose();
     });
 
+    it("a dependency and a sibling see the primary's barstate on a forming close", async () => {
+        const seen: Array<Readonly<{ name: string; realtime: boolean; confirmed: boolean }>> = [];
+        const probe = (name: string) =>
+            defineIndicator({
+                name,
+                apiVersion: 1,
+                compute: ({ barstate }) => {
+                    seen.push({
+                        name,
+                        realtime: barstate.isrealtime,
+                        confirmed: barstate.isconfirmed,
+                    });
+                },
+            });
+        const runner = createScriptRunner({
+            compiled: {
+                primary: probe("primary"),
+                siblings: [{ exportName: "sibling", compiled: probe("sibling") }],
+                dependencies: [{ localId: "dep", compiled: probe("dep") }],
+            },
+            capabilities: makeCapabilities(),
+        });
+        await runner.push({ kind: "close", bar: makeBar(0) });
+        await runner.push({ kind: "close", bar: makeBar(1), forming: true });
+        expect(seen).toEqual(
+            [false, true].flatMap((realtime) =>
+                ["dep", "sibling", "primary"].map((name) => ({ name, realtime, confirmed: true })),
+            ),
+        );
+    });
+
     it("drain output is byte-identical across re-runs of the same scenario", async () => {
         const runOnce = async (): Promise<string> => {
             const runner = createScriptRunner({
