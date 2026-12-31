@@ -141,6 +141,13 @@ export type RunnerState = {
      * @since 1.10
      */
     primary?: CompiledScriptObject;
+    /**
+     * Set by a `close` with `forming: true`: the state holds a bar that is
+     * still open, so `saveStateSnapshot` never writes it to the persistent
+     * store again, `dispose` included.
+     * @since 1.21
+     */
+    holdsFormingBar?: true;
 };
 
 /**
@@ -402,6 +409,7 @@ async function pushMainEvent(state: RunnerState, event: CandleEvent): Promise<vo
         case "close":
             if (event.forming === true) {
                 // Runs on a throwaway copy; a forming bar is never persisted.
+                state.holdsFormingBar = true;
                 await onBarCloseImpl(state, event.bar, "forming");
                 return;
             }

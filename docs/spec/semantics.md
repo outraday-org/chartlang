@@ -27,7 +27,7 @@ The supported candle event kinds are:
 | Event kind | Runtime behavior |
 | --- | --- |
 | `history` | A batch of finalised main-stream bars. On a fresh runner (bar index `0`), or when the batch is a forward continuation (its first bar is strictly newer than the last closed bar), the runtime processes each bar as a close event in source order. When the batch **overlaps** already-processed history on a non-fresh runner, the `history` event is a full **re-seed** — see [History re-seed](#history-re-seed) below. |
-| `close` | A finalised main-stream bar. The runtime appends it to every main OHLCV series, refreshes runtime views, runs `compute`, commits close-persistent state, then advances the bar index. With `forming: true` the bar is still open and the event is meant for a throwaway copy of the runner: the runtime processes it the same way, but reports `barstate.isrealtime` as `true` and MUST NOT save an automatic state snapshot for it. |
+| `close` | A finalised main-stream bar. The runtime appends it to every main OHLCV series, refreshes runtime views, runs `compute`, commits close-persistent state, then advances the bar index. With `forming: true` the bar is still open and the event is meant for a throwaway copy of the runner: the runtime processes it the same way, but reports `barstate.isrealtime` as `true` and MUST NOT save an automatic state snapshot of that runner from then on, `dispose` included. |
 | `tick` | An in-progress update for the current main-stream bar. The runtime replaces the current head values for close, high, low, volume, and derived sources, refreshes runtime views, and runs `compute` without advancing the bar index. |
 
 Events MUST be processed in delivery order. Script execution is

@@ -19932,7 +19932,7 @@ function primaryOrderPositionOf(snapshot6) {
 }
 async function saveStateSnapshot(state2, savedAt) {
   const store = state2.runtimeContext.persistentStateStore;
-  if (store === void 0)
+  if (store === void 0 || state2.holdsFormingBar === true)
     return false;
   const snapshot6 = captureStateSnapshot(state2, savedAt);
   if (snapshot6 === null) {
@@ -20038,6 +20038,7 @@ async function pushMainEvent(state2, event) {
       return;
     case "close":
       if (event.forming === true) {
+        state2.holdsFormingBar = true;
         await onBarClose(state2, event.bar, "forming");
         return;
       }

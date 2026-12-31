@@ -464,7 +464,7 @@ function primaryOrderPositionOf(snapshot: StateSnapshot): OrderPosition {
  */
 export async function saveStateSnapshot(state: RunnerState, savedAt: number): Promise<boolean> {
     const store = state.runtimeContext.persistentStateStore;
-    if (store === undefined) return false;
+    if (store === undefined || state.holdsFormingBar === true) return false;
     const snapshot = captureStateSnapshot(state, savedAt);
     if (snapshot === null) {
         pushDiagnostic(state.emissions, {

@@ -405,16 +405,20 @@ describe("createScriptRunner persistence", () => {
                     ? { kind: "close", bar: makeBar(4), forming: true }
                     : { kind: "close", bar: makeBar(4) },
             );
-            return {
+            const result = {
                 saves: saveCount - before,
                 snapshot: JSON.stringify(runner.exportSnapshot()),
                 emissions: JSON.stringify(runner.drain()),
             };
+            await runner.dispose();
+            return { ...result, savesOnDispose: saveCount - before - result.saves };
         };
         const plain = await run(false);
         const forming = await run(true);
         expect(plain.saves).toBe(1);
+        expect(plain.savesOnDispose).toBe(1);
         expect(forming.saves).toBe(0);
+        expect(forming.savesOnDispose).toBe(0);
         expect(plain.emissions).toContain("plot:2:1#0");
         expect(forming.emissions).toBe(plain.emissions);
         expect(forming.snapshot).toBe(plain.snapshot);
