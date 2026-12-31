@@ -132,8 +132,8 @@ same place on every machine. The abort's `QuickJsStepAbortedError.reason` is
 alerts: `createAlertRunner({ compiled, symInfo, interval, inputs, frequency })`,
 then `warmUp(history)` (or restore a stored `snapshot`), `onBarClose(bar)` →
 delivered events, `onPreClose(bar, offsetMs)` for an evaluation before the
-close, `exportSnapshot()` to store. It validates inputs against the manifest,
-keys snapshots on every spec identity field, applies the `once` /
+close (the script sees `barstate.isrealtime` and `isconfirmed` true),
+`exportSnapshot()` to store. It validates inputs against the manifest, keys snapshots on every spec identity field, applies the `once` /
 `once_per_bar` / `once_per_bar_close` / `every_time` frequency, fails closed on
 a budget abort, and runs in `node:worker_threads`. For script chains it feeds
 `input.externalSeries` inputs (`externalSeries: { names }`, one value per bar

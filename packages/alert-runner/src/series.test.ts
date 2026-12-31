@@ -9,6 +9,7 @@ import {
     CONSUMER,
     HOUR,
     PRODUCER,
+    REALTIME_PLOT,
     RELAY,
     TWIN_FEEDS,
     UP_BAR_ALERT,
@@ -375,6 +376,16 @@ describe("createSeriesRunner", () => {
         const pre = await producer.onPreClose(LIVE[0] as AlertBar, 0);
         expect(pre.plots[fast]).toBe(reference.plots[fast]?.[100]);
         expect(producer.lastBarTime).toBe((HISTORY[99] as AlertBar).time);
+        producer.dispose();
+    });
+
+    it("a producer sees barstate.isrealtime before the close only", async () => {
+        const [slot] = slotsOf(await compiled(REALTIME_PLOT)) as [string];
+        const producer = await series(REALTIME_PLOT);
+        await producer.warmUp(HISTORY);
+        const bar = LIVE[0] as AlertBar;
+        expect((await producer.onPreClose(bar, 60_000)).plots[slot]).toBe(1);
+        expect((await producer.onBarClose(bar)).plots[slot]).toBe(0);
         producer.dispose();
     });
 

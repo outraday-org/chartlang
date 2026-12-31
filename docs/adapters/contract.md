@@ -107,7 +107,7 @@ are what `request.security` and `request.lowerTf` ask for.
 | Event kind | Meaning |
 | --- | --- |
 | `history` | Batched warmup bars in source order. The runtime processes each one as a close event. |
-| `close` | A finalised bar. The runtime advances its bar index after compute. |
+| `close` | A finalised bar. The runtime advances its bar index after compute. With `forming: true` the bar is still open: it is committed the same way, but the script sees `barstate.isrealtime`. Only for a throwaway copy, as in the alert runner's [pre-close](../hosts/alert-runner.md#pre-close). |
 | `tick` | An in-progress update for the current bar's head slot. `compute` runs but the bar index does not advance. |
 
 Every `Bar` may carry an optional `closeTime` — the venue's **actual**

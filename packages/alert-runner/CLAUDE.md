@@ -26,6 +26,9 @@ returns plot slot values, so a host can run script chains itself.
   close commits. `scratchCopy()` builds a fresh host and imports the live
   state (exact scripts) or replays the journal (lossy ones). A failure there
   (abort, failed copy) throws but never fails the runner.
+- **Only the pre-close bar carries `forming: true`**, so the script sees
+  `barstate.isrealtime` AND `isconfirmed` true. Journal replays and
+  `onBarClose` send plain closes; never put the flag on the live host.
 - **Snapshot fidelity is decided per script, conservatively.** The runtime
   snapshot carries `ta.sma` / `ta.ema` / `ta.rsi` and
   `ta.supportResistanceZones` among the `ta.*` slots

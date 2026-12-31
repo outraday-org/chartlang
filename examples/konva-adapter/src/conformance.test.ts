@@ -14,9 +14,11 @@ import { DEFAULT_ADAPTER } from "./defaultAdapter.js";
 // The suite compiles + runs every bundled scenario through the real runtime
 // (~35s), so it carries a generous per-test timeout well above vitest's 5s
 // default — matching the sibling adapters' conformance tests.
+// A hang guard, not a speed budget: a slow CI runner (ubuntu, Node 22) needs
+// 225 s to over 300 s for work a fast one does in 80 s.
 describe("konva adapter conformance", () => {
     it("passes every scenario against the default adapter's capabilities", async () => {
         const report = await runConformanceSuite(DEFAULT_ADAPTER);
         expect(report.failed).toBe(0);
-    }, 300_000);
+    }, 600_000);
 });

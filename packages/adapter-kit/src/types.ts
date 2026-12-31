@@ -54,6 +54,19 @@ export type CandleEvent =
           readonly kind: "close";
           readonly bar: Bar;
           /**
+           * The bar is still forming: evaluate and commit it like a close, but
+           * report `barstate.isrealtime`. Absent means a finished bar.
+           *
+           * Only for a run on a throwaway copy before the close (what the
+           * alert runner's `onPreClose` does): the bar is committed, so on a
+           * live runner the real close of the same bar would follow a
+           * committed bar with the same time. Main stream only; a secondary
+           * stream ignores it.
+           *
+           * @since 1.15
+           */
+          readonly forming?: true;
+          /**
            * Secondary-stream feed key. Omit for the main stream; otherwise set
            * to the composite key built by core's `feedKey(symbol, interval)` —
            * the bare interval (`"1D"`) for a higher-timeframe stream of the

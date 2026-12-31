@@ -159,6 +159,19 @@ script). External-series values for the forming bar go in the third argument
 and reach only the copy; a lossy replay re-sends each folded bar's own
 values with it.
 
+In a pre-close run the script sees `barstate.isrealtime` **and**
+`barstate.isconfirmed` true: the bar is still forming, and it is evaluated as a
+close. At the real close `isrealtime` is false. A script guarded by either one
+can therefore fire before the close.
+
+Each call is one evaluation; the host decides when it happens. A script with its
+own time window, such as
+`time.timeClose(bar.time) - time.now() <= 4 * 60 * 1000 && barstate.isrealtime`,
+needs a call inside that window: with a 4-minute window, a pre-close run 5
+minutes before the close never fires, and neither does the bar close. The script
+reads the real clock, so give the forming bar its `closeTime` and make the call
+at the time `offsetMs` names; `offsetMs` itself does not move the clock.
+
 ## External series
 
 A script that declares `input.externalSeries(...)` reads a numeric series the

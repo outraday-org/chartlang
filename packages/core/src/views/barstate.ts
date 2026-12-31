@@ -23,9 +23,16 @@ export type BarStateView = {
     readonly isnew: boolean;
     /** True if the runtime is in the historical-replay phase. */
     readonly ishistory: boolean;
-    /** True if the runtime is processing a realtime feed. */
+    /**
+     * True if the bar is still forming: on ticks, and in an alert's pre-close
+     * run. False on historical bars and on a bar's real close.
+     */
     readonly isrealtime: boolean;
-    /** True if this step is a `kind: "close"` event; false on ticks. */
+    /**
+     * True if this step is a `kind: "close"` event; false on ticks. An alert's
+     * pre-close run evaluates the forming bar as a close, so it is true there
+     * together with `isrealtime`.
+     */
     readonly isconfirmed: boolean;
 };
 

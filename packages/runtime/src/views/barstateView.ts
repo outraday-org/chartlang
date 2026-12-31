@@ -5,6 +5,8 @@ import type { BarStateView } from "@invinite-org/chartlang-core";
 
 /**
  * Candle-event kind used to derive the per-step `barstate.*` snapshot.
+ * `"forming"` is a `close` event with `forming: true`: the still-open bar,
+ * committed like a close on a throwaway copy.
  *
  * @since 0.4
  * @stable
@@ -12,7 +14,7 @@ import type { BarStateView } from "@invinite-org/chartlang-core";
  *     const kind: EventKind = "close";
  *     void kind;
  */
-export type EventKind = "history" | "close" | "tick";
+export type EventKind = "history" | "close" | "forming" | "tick";
 
 /**
  * Inputs needed to build a `barstate.*` runtime view.
@@ -51,9 +53,12 @@ export function makeBarStateView(inputs: BarStateInputs): BarStateView {
     return Object.freeze({
         isfirst: barIndex === 0,
         islast: isLastBar,
-        isnew: eventKind === "history" || eventKind === "close",
+        // Every step but a tick is the first step of its bar. That holds for
+        // `"forming"` too: no tick came before it on the throwaway copy.
+        isnew: eventKind !== "tick",
         ishistory: eventKind === "history",
-        isrealtime: eventKind === "tick",
-        isconfirmed: eventKind === "close",
+        isrealtime: eventKind === "tick" || eventKind === "forming",
+        // A forming close commits, so it counts as confirmed.
+        isconfirmed: eventKind === "close" || eventKind === "forming",
     });
 }

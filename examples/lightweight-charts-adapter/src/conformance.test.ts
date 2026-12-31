@@ -14,7 +14,9 @@ import defaultAdapter from "./index.js";
 // runtime; ~37 s standalone, but under the package's `--coverage` run the v8
 // instrumentation roughly doubles it — well past the 5 s default, so allow a
 // wide margin.
-const SUITE_TIMEOUT_MS = 300_000;
+// A hang guard, not a speed budget: a slow CI runner (ubuntu, Node 22) needs
+// 225 s to over 300 s for work a fast one does in 80 s.
+const SUITE_TIMEOUT_MS = 600_000;
 
 describe("lightweight-charts adapter conformance", () => {
     it(

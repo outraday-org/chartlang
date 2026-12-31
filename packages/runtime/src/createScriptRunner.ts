@@ -400,6 +400,11 @@ async function pushMainEvent(state: RunnerState, event: CandleEvent): Promise<vo
             await onHistoryImpl(state, event.bars);
             return;
         case "close":
+            if (event.forming === true) {
+                // Runs on a throwaway copy; a forming bar is never persisted.
+                await onBarCloseImpl(state, event.bar, "forming");
+                return;
+            }
             await onBarCloseImpl(state, event.bar);
             await maybeSaveStateSnapshot(state, state.now(), state.persistenceIntervalMs);
             return;
