@@ -1,5 +1,12 @@
 # @invinite-org/chartlang-compiler
 
+## 1.21.2
+
+### Patch Changes
+
+- Updated dependencies [780e52a]
+  - @invinite-org/chartlang-core@1.21.1
+
 ## 1.21.1
 
 ### Patch Changes

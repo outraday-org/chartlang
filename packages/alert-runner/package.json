@@ -1,6 +1,6 @@
 {
     "name": "@invinite-org/chartlang-alert-runner",
-    "version": "1.4.1",
+    "version": "1.5.0",
     "type": "module",
     "license": "MIT",
     "description": "Headless alert evaluator for compiled chartlang scripts (QuickJS, snapshots, frequencies)",
