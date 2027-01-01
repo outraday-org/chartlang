@@ -1,5 +1,59 @@
 # @invinite-org/chartlang-runtime
 
+## 1.22.0
+
+### Minor Changes
+
+- ef6986a: `barstate` is right on loaded history and on the open bar, and a host can say that its last history bar is still open.
+
+  - **Behaviour change:** `barstate.isconfirmed` is true on loaded history. Before, it was true on live closes only, so a script guarded by it did nothing during a replay. Such scripts now also count, draw and alert on old bars, and scripts that keep state on confirmed bars warm up correctly in the alert runner.
+  - **Behaviour change:** `barstate.isnew` is true on the first tick of a bar. It stays false on later ticks and true on closes, also on a close after ticks.
+  - A `history` event takes `lastBarForming: true`: its last bar runs as the first tick of that bar. Nothing of it is committed, and ticks or the close of the same bar continue it. Without the flag every bar is closed, as before. Secondary streams and both hosts support it.
+  - A pre-close run of the alert runner still reports `isrealtime` and `isconfirmed` both true.
+  - adapter-kit: `applyBarEvent(bars, event)` keeps an adapter's candle list in step with the runtime. `isTakenBack`, `putBarPoint` and `putLatest` do the same for its plots. The example adapters, and the copies `chartlang add-adapter` writes, use them. Before, a tick always overwrote their last candle, also when it belonged to a new bar, and each tick added one more point of the same bar.
+  - pine-converter: a Pine `var` that is read with `[n]` keeps its value on later ticks of the open bar.
+
+- bcbe51a: Live equals reload: a chart fed with ticks now ends up with the same closed bars as one that loads them, for every primitive, drawing, alert, order, dependency and `request.security`.
+
+  The first `tick` of a bar opens it, later ticks revise it, and the `close` with the same time confirms it. Each of these steps starts from the state before the bar. Before, a tick overwrote the last CLOSED bar, and the close after it added that bar a second time.
+
+  - A tick or close of a newer bar first closes the open one with its last values; its emissions come in the same drain. A feed without closes works.
+  - **Behaviour change:** a tick or close for a bar that is already closed is ignored and reported once as `stale-bar-event` (new diagnostic code). A host that puts the open bar into `history` and then ticks it has to send that bar as a `tick` instead.
+  - **Behaviour change:** what an earlier tick of a bar drew and a later one does not is taken back: a plot as a point with `value: null` and `colorValue: null`, a drawing as `remove` or as an `update` to what it was before the bar. An adapter of your own has to forget that point (`isTakenBack` in adapter-kit).
+  - Variables a script declares outside `compute` are not reset between ticks. Keep state in `state.*`.
+  - A snapshot taken while a bar is open holds the closed bars only. The snapshot format is unchanged.
+  - For code that drives the runtime's internals: `RuntimeContext` has `commits` and `openBar`, and `isTick` is always `false`; `DrawingSlot` is read-only; `runDepStep` / `runSiblingStep` take a step `{ commit, revises }` instead of the bar and `isTick`; `DepOutputStore` has `buffers`.
+
+  Closed bars and full replays compute the same values as before.
+
+- 1beb8f5: For script authors: three things behave differently. You do not have to change or recompile a script for them.
+
+  1. **`barstate.isconfirmed` is true on loaded bars.** Until now it was true only on bars that closed while the script was running, so a script that counts, draws or alerts on confirmed bars did nothing on history. It now does so on every loaded bar. Counters and "already in a trade" flags are therefore filled when the live bars begin. Alerts for loaded bars are not sent: the alert runner delivers only the bar it is evaluating. (If you built a host of your own: do not deliver alerts that you drain after a `history` event.)
+  2. **`barstate.isnew` is true on the first tick of a bar.** It was false on every tick. It is false on the later ticks, and true again on the close.
+  3. **A tick changes the open bar, never the last closed one.** `bar.close[1]` is the bar before the open one, and averages and counters include the open bar once. Until now the first tick overwrote the last closed bar, and the close added that bar a second time. Each tick starts from the state before the bar: what an earlier tick counted, plotted or drew is taken back. Use `state.tick.*` to keep something from tick to tick.
+
+- de09153: A runtime error can now name the line in the author's script. Compile with `sourcemap: "external"`, pass the map to `createWorkerHost(...).load()` and set the new `onScriptError`: it gets `{ message, source, line, column }`. Without it, `onWorkerError` gets every error as before. A consumer with its own worker uses the new exports `readScriptErrorPositions` and `createScriptPositionMapper`.
+
+  An error in an imported script or in a second export does not stop the script. Its `dep-error` diagnostic now names the line as `sourcePosition`, on the first bar it happens, and it waits for the next drain. For a worker of your own: `createScriptRunner` takes `locateScriptError`, and the diagnostic carries `positions`.
+
+  The compiler's sourcemap was wrong: it led to the compiler's printed text, not to the author's, and listed core's files under paths of the build machine. It now leads to the lines the author wrote, in imported `.chart` files too, and holds those files alone. `moduleSource` is unchanged, with and without a map.
+
+  The message of a worker error no longer contains the `data:` address of the module.
+
+### Patch Changes
+
+- e97c81e: `ta.fixedRangeVolumeProfile` keeps its finished profile across a state snapshot. Until now a restored runner built it again from the bars it still held, and showed an empty or partial profile once the range was older than those. Snapshots written before still restore, and older runtimes accept the new ones; in both cases the profile is rebuilt as before.
+
+  The alert runner now stores and restores scripts that use it, instead of warming them up at every start.
+
+- 435aa44: A runner that took a `close` with `forming: true` no longer writes to its persistent state store, on `dispose` either. Before, disposing such a copy saved the state of the unfinished bar. The alert runner was not affected: its copies have no store.
+- Updated dependencies [ef6986a]
+- Updated dependencies [bcbe51a]
+- Updated dependencies [1beb8f5]
+- Updated dependencies [de09153]
+  - @invinite-org/chartlang-adapter-kit@1.16.0
+  - @invinite-org/chartlang-core@1.21.2
+
 ## 1.21.0
 
 ### Minor Changes

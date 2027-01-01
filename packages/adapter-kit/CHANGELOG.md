@@ -1,5 +1,45 @@
 # @invinite-org/chartlang-adapter-kit
 
+## 1.16.0
+
+### Minor Changes
+
+- ef6986a: `barstate` is right on loaded history and on the open bar, and a host can say that its last history bar is still open.
+
+  - **Behaviour change:** `barstate.isconfirmed` is true on loaded history. Before, it was true on live closes only, so a script guarded by it did nothing during a replay. Such scripts now also count, draw and alert on old bars, and scripts that keep state on confirmed bars warm up correctly in the alert runner.
+  - **Behaviour change:** `barstate.isnew` is true on the first tick of a bar. It stays false on later ticks and true on closes, also on a close after ticks.
+  - A `history` event takes `lastBarForming: true`: its last bar runs as the first tick of that bar. Nothing of it is committed, and ticks or the close of the same bar continue it. Without the flag every bar is closed, as before. Secondary streams and both hosts support it.
+  - A pre-close run of the alert runner still reports `isrealtime` and `isconfirmed` both true.
+  - adapter-kit: `applyBarEvent(bars, event)` keeps an adapter's candle list in step with the runtime. `isTakenBack`, `putBarPoint` and `putLatest` do the same for its plots. The example adapters, and the copies `chartlang add-adapter` writes, use them. Before, a tick always overwrote their last candle, also when it belonged to a new bar, and each tick added one more point of the same bar.
+  - pine-converter: a Pine `var` that is read with `[n]` keeps its value on later ticks of the open bar.
+
+- bcbe51a: Live equals reload: a chart fed with ticks now ends up with the same closed bars as one that loads them, for every primitive, drawing, alert, order, dependency and `request.security`.
+
+  The first `tick` of a bar opens it, later ticks revise it, and the `close` with the same time confirms it. Each of these steps starts from the state before the bar. Before, a tick overwrote the last CLOSED bar, and the close after it added that bar a second time.
+
+  - A tick or close of a newer bar first closes the open one with its last values; its emissions come in the same drain. A feed without closes works.
+  - **Behaviour change:** a tick or close for a bar that is already closed is ignored and reported once as `stale-bar-event` (new diagnostic code). A host that puts the open bar into `history` and then ticks it has to send that bar as a `tick` instead.
+  - **Behaviour change:** what an earlier tick of a bar drew and a later one does not is taken back: a plot as a point with `value: null` and `colorValue: null`, a drawing as `remove` or as an `update` to what it was before the bar. An adapter of your own has to forget that point (`isTakenBack` in adapter-kit).
+  - Variables a script declares outside `compute` are not reset between ticks. Keep state in `state.*`.
+  - A snapshot taken while a bar is open holds the closed bars only. The snapshot format is unchanged.
+  - For code that drives the runtime's internals: `RuntimeContext` has `commits` and `openBar`, and `isTick` is always `false`; `DrawingSlot` is read-only; `runDepStep` / `runSiblingStep` take a step `{ commit, revises }` instead of the bar and `isTick`; `DepOutputStore` has `buffers`.
+
+  Closed bars and full replays compute the same values as before.
+
+- de09153: A runtime error can now name the line in the author's script. Compile with `sourcemap: "external"`, pass the map to `createWorkerHost(...).load()` and set the new `onScriptError`: it gets `{ message, source, line, column }`. Without it, `onWorkerError` gets every error as before. A consumer with its own worker uses the new exports `readScriptErrorPositions` and `createScriptPositionMapper`.
+
+  An error in an imported script or in a second export does not stop the script. Its `dep-error` diagnostic now names the line as `sourcePosition`, on the first bar it happens, and it waits for the next drain. For a worker of your own: `createScriptRunner` takes `locateScriptError`, and the diagnostic carries `positions`.
+
+  The compiler's sourcemap was wrong: it led to the compiler's printed text, not to the author's, and listed core's files under paths of the build machine. It now leads to the lines the author wrote, in imported `.chart` files too, and holds those files alone. `moduleSource` is unchanged, with and without a map.
+
+  The message of a worker error no longer contains the `data:` address of the module.
+
+### Patch Changes
+
+- Updated dependencies [ef6986a]
+- Updated dependencies [1beb8f5]
+  - @invinite-org/chartlang-core@1.21.2
+
 ## 1.15.0
 
 ### Minor Changes
