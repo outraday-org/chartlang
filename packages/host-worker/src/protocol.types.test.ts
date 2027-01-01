@@ -19,6 +19,7 @@ import type {
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import type { HostToWorker, WorkerToHost } from "./protocol.js";
+import type { ScriptPosition } from "./scriptError.js";
 import type { HostCompiledScript, HostLimits, WorkerPersistence } from "./types.js";
 
 describe("HostToWorker", () => {
@@ -37,7 +38,8 @@ describe("HostToWorker", () => {
 
     it("load carries compiled / capabilities / sym-info / limits", () => {
         type Load = Extract<HostToWorker, { kind: "load" }>;
-        expectTypeOf<Load["compiled"]>().toEqualTypeOf<HostCompiledScript>();
+        // The map stays on the page.
+        expectTypeOf<Load["compiled"]>().toEqualTypeOf<Omit<HostCompiledScript, "sourcemap">>();
         expectTypeOf<Load["capabilities"]>().toEqualTypeOf<Capabilities>();
         expectTypeOf<Load["symInfo"]>().toEqualTypeOf<AdapterSymInfo | undefined>();
         expectTypeOf<Load["externalSeriesFeeds"]>().toEqualTypeOf<
@@ -131,6 +133,7 @@ describe("WorkerToHost", () => {
         expectTypeOf<Fatal>().toEqualTypeOf<{
             readonly kind: "fatal";
             readonly message: string;
+            readonly positions?: ReadonlyArray<ScriptPosition>;
         }>();
     });
 

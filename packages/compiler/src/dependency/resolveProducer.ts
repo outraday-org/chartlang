@@ -7,6 +7,13 @@ import { dirname, isAbsolute, relative, resolve as resolvePath } from "node:path
 import type { ScriptManifest } from "@invinite-org/chartlang-core";
 import ts from "typescript";
 
+import {
+    type OriginPoints,
+    type ScriptOrigin,
+    findOrigin,
+    traceOrigins,
+} from "../sourceOrigins.js";
+
 /**
  * Producer compiled snapshot returned by {@link ResolveCrossFileProducer}.
  * Carries the producer's manifest, every drawn export's manifest indexed
@@ -45,6 +52,14 @@ export type ProducerCompiled = Readonly<{
      * @since 0.7
      */
     readonly transitiveProducers: ReadonlyArray<ProducerCompiled>;
+    /**
+     * Leads from `rewrittenSource` back to the producer's own file. Worked
+     * out on call, for a sourcemap only. A resolver that leaves it out still
+     * compiles; its producers have no lines in the map.
+     *
+     * @since 1.22
+     */
+    readonly traceOrigin?: () => ScriptOrigin;
 }>;
 
 /**
@@ -145,6 +160,12 @@ export type CompiledProducerArtefacts = Readonly<{
      * @since 0.7
      */
     readonly specifierToHash?: ReadonlyMap<string, string>;
+    /**
+     * Leads from `transformedSource` back to the producer's own text.
+     *
+     * @since 1.22
+     */
+    readonly tracePoints?: () => OriginPoints;
 }>;
 
 const LRU_LIMIT = 256;
@@ -233,11 +254,12 @@ export function createProducerResolver(
                 const artefacts = await compileProducer(source, absolute);
                 if (artefacts === null) return null;
                 const hash = hashSourcePath(absolute);
-                const rewrittenSource = rewriteProducerSource(
+                const rewritten = rewriteProducer(
                     artefacts.transformedSource,
                     hash,
                     artefacts.specifierToHash ?? new Map(),
                 );
+                const { tracePoints } = artefacts;
                 const drawnByExportName = new Map<string, ScriptManifest>();
                 drawnByExportName.set("default", artefacts.manifest);
                 for (const sibling of artefacts.siblings) {
@@ -250,11 +272,20 @@ export function createProducerResolver(
                     manifest: artefacts.manifest,
                     drawnByExportName,
                     moduleSource: artefacts.moduleSource,
-                    rewrittenSource,
+                    rewrittenSource: rewritten.text,
                     hash,
                     transitiveProducers: Object.freeze(
                         (artefacts.transitiveProducers ?? []).slice(),
                     ),
+                    ...(tracePoints === undefined
+                        ? {}
+                        : {
+                              traceOrigin: () => ({
+                                  sourcePath: absolute,
+                                  source,
+                                  points: traceRewrittenProducer(rewritten, tracePoints()),
+                              }),
+                          }),
                 });
             } finally {
                 ancestryByAbsolute.delete(absolute);
@@ -327,6 +358,25 @@ export function rewriteProducerSource(
     hash: string,
     specifierToHash: ReadonlyMap<string, string> = new Map(),
 ): string {
+    return rewriteProducer(source, hash, specifierToHash).text;
+}
+
+/**
+ * A rewritten producer. `bodyOrigins` names, for each statement inside the
+ * IIFE in order, the node of `printedFile` it was written from (`null`: the
+ * rewrite's own).
+ */
+type RewrittenProducer = Readonly<{
+    text: string;
+    printedFile: ts.SourceFile;
+    bodyOrigins: ReadonlyArray<ts.Node | null>;
+}>;
+
+function rewriteProducer(
+    source: string,
+    hash: string,
+    specifierToHash: ReadonlyMap<string, string>,
+): RewrittenProducer {
     const sourceFile = ts.createSourceFile(
         "producer.ts",
         source,
@@ -351,7 +401,9 @@ export function rewriteProducerSource(
     // top-level inlined producer is read from the consumer's namespace.
     const hoistedImports: string[] = [];
     const bodyLines: string[] = [];
+    const bodyOrigins: Array<ts.Node | null> = [];
     let defaultExpr: string | null = null;
+    let defaultNode: ts.Node | null = null;
     const fullText = sourceFile.text;
     for (const statement of sourceFile.statements) {
         if (ts.isImportDeclaration(statement)) {
@@ -365,6 +417,7 @@ export function rewriteProducerSource(
                 const defaultName = clause?.name?.text;
                 if (defaultName !== undefined) {
                     bodyLines.push(`const ${defaultName} = __producer_${nestedHash}__default;`);
+                    bodyOrigins.push(null);
                 }
                 continue;
             }
@@ -375,6 +428,7 @@ export function rewriteProducerSource(
         }
         if (ts.isExportDeclaration(statement)) continue;
         if (ts.isExportAssignment(statement)) {
+            defaultNode = statement.expression;
             defaultExpr = printer.printNode(
                 ts.EmitHint.Expression,
                 statement.expression,
@@ -387,16 +441,69 @@ export function rewriteProducerSource(
                 (mod) => mod.kind === ts.SyntaxKind.ExportKeyword,
             );
             if (isExported === true) {
-                bodyLines.push(rewriteVariableStatement(statement, hash, sourceFile, printer));
+                const rewritten = rewriteVariableStatement(statement, hash, sourceFile, printer);
+                bodyLines.push(rewritten.map(([line]) => line).join("\n"));
+                bodyOrigins.push(...rewritten.map(([, initializer]) => initializer));
                 continue;
             }
         }
         bodyLines.push(fullText.slice(statement.getStart(sourceFile), statement.getEnd()));
+        bodyOrigins.push(statement);
     }
+    bodyOrigins.push(defaultNode);
 
     const returnLine = defaultExpr === null ? "return undefined;" : `return ${defaultExpr};`;
     const iife = `const __producer_${hash}__default = (() => {\n${bodyLines.join("\n")}\n${returnLine}\n})();`;
-    return hoistedImports.length === 0 ? iife : `${hoistedImports.join("\n")}\n${iife}`;
+    return {
+        text: hoistedImports.length === 0 ? iife : `${hoistedImports.join("\n")}\n${iife}`,
+        printedFile: sourceFile,
+        bodyOrigins,
+    };
+}
+
+/** The places of a rewritten producer, traced through its printed text to its author's. */
+function traceRewrittenProducer(
+    { text, printedFile, bodyOrigins }: RewrittenProducer,
+    printedPoints: OriginPoints,
+): OriginPoints {
+    return traceOrigins(
+        text,
+        (file) =>
+            iifeBodyOf(file).flatMap((statement, index) => {
+                const origin = bodyOrigins[index];
+                if (origin === null) return [];
+                // A lowered export or default keeps its expression, not its statement.
+                const written =
+                    statement.kind === origin.kind ? statement : expressionOf(statement);
+                return [[written, origin] as const];
+            }),
+        (node) => {
+            const at = printedFile.getLineAndCharacterOfPosition(node.getStart(printedFile));
+            return findOrigin(printedPoints, at.line, at.character);
+        },
+    );
+}
+
+/** The statements between `(() => {` and `})()`, the only thing `rewriteProducer` writes after the imports. */
+function iifeBodyOf(file: ts.SourceFile): ReadonlyArray<ts.Statement> {
+    let node: ts.Node = file.statements[file.statements.length - 1];
+    while (!ts.isBlock(node)) {
+        // Down the last child, but into the callee of the call: it has no arguments.
+        const children: ts.Node[] = [];
+        ts.forEachChild(node, (child) => {
+            children.push(child);
+        });
+        node = children[children.length - 1];
+    }
+    return node.statements;
+}
+
+/** The expression in `return <expression>;` or `const <name> = <expression>;`. */
+function expressionOf(statement: ts.Statement): ts.Node {
+    const holder = ts.isVariableStatement(statement)
+        ? statement.declarationList.declarations[0].initializer
+        : (statement as ts.ReturnStatement).expression;
+    return holder as ts.Expression;
 }
 
 function rewriteVariableStatement(
@@ -404,18 +511,17 @@ function rewriteVariableStatement(
     hash: string,
     sourceFile: ts.SourceFile,
     printer: ts.Printer,
-): string {
-    const declarations = statement.declarationList.declarations
-        .map((decl) => {
-            const nameNode = decl.name;
-            if (!ts.isIdentifier(nameNode)) return null;
-            const initializer = decl.initializer;
-            if (initializer === undefined) return null;
-            const initText = printer.printNode(ts.EmitHint.Expression, initializer, sourceFile);
-            return `const __producer_${hash}__${nameNode.text} = ${initText};`;
-        })
-        .filter((line): line is string => line !== null);
-    return declarations.join("\n");
+): ReadonlyArray<readonly [line: string, initializer: ts.Expression]> {
+    return statement.declarationList.declarations.flatMap((decl) => {
+        const nameNode = decl.name;
+        if (!ts.isIdentifier(nameNode)) return [];
+        const initializer = decl.initializer;
+        if (initializer === undefined) return [];
+        const initText = printer.printNode(ts.EmitHint.Expression, initializer, sourceFile);
+        return [
+            [`const __producer_${hash}__${nameNode.text} = ${initText};`, initializer] as const,
+        ];
+    });
 }
 
 function resolveImportPath(

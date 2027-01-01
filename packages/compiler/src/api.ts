@@ -60,6 +60,7 @@ import type { CompileDiagnostic } from "./diagnostics.js";
 import { mapTsDiagnostic } from "./diagnostics.js";
 import { buildManifest } from "./manifest.js";
 import { createProgramForSource } from "./program.js";
+import { type ScriptOrigin, tracePrintedScript } from "./sourceOrigins.js";
 import { injectCallsiteIds } from "./transformers/callsiteIdInjection.js";
 import { rewriteDependencyAccessors } from "./transformers/rewriteDependencyAccessors.js";
 import { emitTypes } from "./typesEmit.js";
@@ -912,15 +913,31 @@ export async function compile(source: string, opts: CompileOptions): Promise<Com
         })),
     );
     const transformedSource = `${consumerSourceWithRewrittenImports}\n${depsAssignment}`;
+    const wantsMap = sourcemap !== false;
     const inlinedProducers = orderedProducers.map((p) => ({
         hash: p.hash,
         rewrittenSource: p.rewrittenSource,
+        ...(wantsMap && p.traceOrigin !== undefined
+            ? { origin: nameProducerLike(sourcePath, p.traceOrigin()) }
+            : {}),
     }));
     const bundle = await bundleModule({
         transformedSource,
         sourcePath,
         sourcemap,
         minify: opts.minify ?? false,
+        ...(wantsMap
+            ? {
+                  origin: {
+                      sourcePath,
+                      source,
+                      points: tracePrintedScript(
+                          consumerSourceWithRewrittenImports,
+                          result.transformed,
+                      ),
+                  },
+              }
+            : {}),
         ...(inlinedProducers.length === 0 ? {} : { inlinedProducers }),
         ...(opts.inMemoryModules === undefined ? {} : { inMemoryModules: opts.inMemoryModules }),
     });
@@ -1110,6 +1127,17 @@ export async function compileProject(
         ),
     );
     return Object.freeze(compiled);
+}
+
+/**
+ * The producer's path in the form the caller names its own script in: an
+ * absolute one only beside an absolute `sourcePath`, so a map carries no path
+ * of the machine it was compiled on.
+ */
+function nameProducerLike(sourcePath: string, origin: ScriptOrigin): ScriptOrigin {
+    return isAbsolute(sourcePath)
+        ? origin
+        : { ...origin, sourcePath: toPosixRelative(process.cwd(), origin.sourcePath) };
 }
 
 function toPosixRelative(cwd: string, absolute: string): string {
@@ -1368,6 +1396,8 @@ async function compileProducerArtefacts(
             siblings,
             transitiveProducers: Object.freeze(transitiveProducers),
             specifierToHash,
+            tracePoints: () =>
+                tracePrintedScript(transformedSource, transformAndAnalyseResult.transformed),
         });
         /* v8 ignore next 3 */
     } catch {

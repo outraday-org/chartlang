@@ -25,6 +25,9 @@ pnpm add @invinite-org/chartlang-host-worker
 - Oldest snapshots are evicted first when writes exceed the cap.
 - `@invinite-org/chartlang-host-worker/worker-boot` — bundled worker entry
   for Vite / bundler `new Worker(new URL(...))` patterns. Side-effect only.
+- `onScriptError` with a compile's `sourcemap` names the line an author wrote;
+  `readScriptErrorPositions` and `createScriptPositionMapper` do the same for a
+  worker of your own.
 - Types: `ScriptHost`, `HostLimits`, `WorkerLike`, `HostCompiledScript`,
   `StepOvershoot`, `HostToWorker`, `WorkerToHost`, `CreateWorkerHostOpts`.
 

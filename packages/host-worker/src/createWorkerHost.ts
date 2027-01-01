@@ -15,6 +15,11 @@ import { SnapshotError } from "@invinite-org/chartlang-core";
 import { defaultWorkerFactory } from "./defaultWorkerFactory.js";
 import { DEFAULT_LIMITS } from "./limits.js";
 import type { HostToWorker, WorkerToHost } from "./protocol.js";
+import {
+    type ScriptError,
+    type ScriptPosition,
+    createScriptPositionMapper,
+} from "./scriptError.js";
 import type {
     HostLimits,
     HostSnapshot,
@@ -60,6 +65,11 @@ import type {
  * - `onWorkerError` — called for `fatal` frames and browser Worker errors.
  *   Overshoots have their own callback so consumers never need to parse an
  *   error-message prefix to classify them.
+ * - `onScriptError` — called instead of `onWorkerError` when the SCRIPT threw,
+ *   with the line in its author's text if the script was loaded with its
+ *   `sourcemap`. A script that throws while it loads rejects `load()` as
+ *   before and is reported here too when its place is known. Without this
+ *   callback `onWorkerError` gets every error.
  *
  * @since 0.1
  * @stable
@@ -82,6 +92,7 @@ export type CreateWorkerHostOpts = {
     readonly limits?: Partial<HostLimits>;
     readonly onStepOvershoot?: (overshoot: StepOvershoot) => void;
     readonly onWorkerError?: (message: string) => void;
+    readonly onScriptError?: (error: ScriptError) => void;
 };
 
 function hasTerminate(w: WorkerLike): w is WorkerLike & { terminate: () => void } {
@@ -142,6 +153,18 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
     // refuses to wait on a dead worker (no `loaded` reply will ever arrive).
     let fatalError: string | null = null;
 
+    let toSource: ReturnType<typeof createScriptPositionMapper> | null = null;
+
+    /** Whether the error was the script's and somebody took it. */
+    function reportScriptError(
+        message: string,
+        positions: ReadonlyArray<ScriptPosition> | undefined,
+    ): boolean {
+        if (opts.onScriptError === undefined || positions === undefined) return false;
+        opts.onScriptError({ message, ...toSource?.(positions) });
+        return true;
+    }
+
     function clearLoadTimeout(): void {
         if (loadTimeoutHandle !== null) {
             clearTimeout(loadTimeoutHandle);
@@ -168,6 +191,7 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
             }
             case "loadError": {
                 failLoad(new Error(msg.message));
+                reportScriptError(msg.message, msg.positions);
                 break;
             }
             case "emissions": {
@@ -214,7 +238,9 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
                 break;
             }
             case "fatal": {
-                opts.onWorkerError?.(msg.message);
+                if (!reportScriptError(msg.message, msg.positions)) {
+                    opts.onWorkerError?.(msg.message);
+                }
                 break;
             }
         }
@@ -248,6 +274,7 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
                     reject(new Error("load() already in flight"));
                     return;
                 }
+                toSource = createScriptPositionMapper(compiled);
                 loadedResolve = resolve;
                 loadedReject = reject;
                 loadTimeoutHandle = setTimeout(() => {
