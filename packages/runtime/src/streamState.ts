@@ -13,7 +13,7 @@ import type {
 } from "@invinite-org/chartlang-core";
 
 import { resolveBarPoint } from "./barPoint.js";
-import { finiteOrNull } from "./bufferSnapshot.js";
+import { type Checkpoint, captureCheckpoint } from "./checkpoint.js";
 import { Float64RingBuffer } from "./ringBuffer.js";
 import { makeSeriesView } from "./seriesView.js";
 
@@ -44,20 +44,16 @@ function deriveBarSources(rawBar: Bar): DerivedBarValues {
  * `timeClose` into an arbitrary timestamp, and it must never throw inside the
  * feed path.
  *
- * `barTime` is passed separately because the tick path validates against the
- * LIVE bar start (`onBarTick` does not touch `time`), not against the tick
- * payload's own `time`.
- *
  * @since 1.13
  * @example
- *     // resolveHostCloseTime({ ...bar, closeTime: 5 }, 0); // 5
- *     // resolveHostCloseTime({ ...bar, closeTime: 0 }, 0); // undefined
+ *     // resolveHostCloseTime({ ...bar, time: 0, closeTime: 5 }); // 5
+ *     // resolveHostCloseTime({ ...bar, time: 0, closeTime: 0 }); // undefined
  */
-function resolveHostCloseTime(rawBar: Bar, barTime: number): number | undefined {
+function resolveHostCloseTime(rawBar: Bar): number | undefined {
     const { closeTime } = rawBar;
     if (closeTime === undefined) return undefined;
     if (!Number.isFinite(closeTime)) return undefined;
-    return closeTime > barTime ? closeTime : undefined;
+    return closeTime > rawBar.time ? closeTime : undefined;
 }
 
 /**
@@ -163,27 +159,15 @@ export type BarView = {
 };
 
 /**
- * The still-open bar at the head of a stream's rings. `time` is its start;
- * `closedTime` is the start of the last closed bar before it, `NaN` when it is
- * the stream's first bar (a one-slot ring cannot answer that any more).
+ * The still-open bar at the head of a stream's rings: its latest values, with the
+ * `time` and `open` of the tick that opened it; the start of the last closed bar
+ * before it (`NaN` when there is none); and the clock's state before it.
  *
  * @since 1.22
  * @example
- *     const forming: FormingBar = { time: 120_000, closedTime: 60_000 };
- *     void forming;
+ *     // const openSince = stream.forming?.bar.time;
  */
-export type FormingBar = Readonly<{ time: number; closedTime: number }>;
-
-/**
- * What a bar event does to the rings. `advance` appends a bar, otherwise the
- * head is replaced. `commit` closes the bar, otherwise it stays open.
- *
- * @since 1.22
- * @example
- *     const openingTick: BarStep = { advance: true, commit: false };
- *     void openingTick;
- */
-export type BarStep = Readonly<{ advance: boolean; commit: boolean }>;
+export type FormingBar = Readonly<{ bar: Bar; closedTime: number; before: Checkpoint }>;
 
 /**
  * Where a tick or close lands: it `opens` a new bar, `revises` the open one,
@@ -386,7 +370,6 @@ export function createStreamState(args: {
         taSlots: new Map<string, unknown>(),
         forming: null,
         serialiseSnapshot(): StreamSnapshot {
-            const { forming } = stream;
             const close = ohlcv.close.serialiseSnapshotBuffer();
             const buffers = rawBuffers(ohlcv);
             return Object.freeze({
@@ -401,17 +384,11 @@ export function createStreamState(args: {
                     close: close.values,
                     volume: buffers.volume.serialiseSnapshotBuffer().values,
                 }),
-                ...(forming === null
-                    ? {}
-                    : {
-                          forming: Object.freeze({
-                              time: forming.time,
-                              closedTime: finiteOrNull(forming.closedTime),
-                          }),
-                      }),
             });
         },
         restoreFromSnapshot(snapshot: StreamSnapshot): void {
+            stream.forming?.before.release();
+            stream.forming = null;
             const buffers = rawBuffers(ohlcv);
             for (const key of rawBufferKeys) {
                 buffers[key].restoreFromSnapshotBuffer({
@@ -434,13 +411,6 @@ export function createStreamState(args: {
             // The next feed event re-supplies it.
             bar.closeTime = undefined;
             bar.vwap = undefined;
-            stream.forming =
-                snapshot.forming === undefined
-                    ? null
-                    : {
-                          time: snapshot.forming.time,
-                          closedTime: snapshot.forming.closedTime ?? Number.NaN,
-                      };
         },
     };
     return stream;
@@ -478,75 +448,7 @@ export function appendBarToStream(stream: StreamState, rawBar: Bar): void {
     bar.symbol = rawBar.symbol;
     bar.interval = rawBar.interval;
     bar.vwap = vwap;
-    bar.closeTime = resolveHostCloseTime(rawBar, rawBar.time);
-}
-
-/**
- * Replace the head of every OHLCV ring buffer in a stream and write
- * every field of the `BarView`, `time` and `open` included. Used by the
- * close that confirms a bar opened by a tick.
- *
- * @since 0.5
- * @example
- *     // replaceStreamHead(stream, rawBar);
- */
-export function replaceStreamHead(stream: StreamState, rawBar: Bar): void {
-    const values = deriveBarSources(rawBar);
-    const vwap = resolveHostVwap(rawBar);
-    const { ohlcv, bar } = stream;
-    ohlcv.time.replaceHead(rawBar.time);
-    ohlcv.open.replaceHead(rawBar.open);
-    ohlcv.high.replaceHead(rawBar.high);
-    ohlcv.low.replaceHead(rawBar.low);
-    ohlcv.close.replaceHead(rawBar.close);
-    ohlcv.volume.replaceHead(rawBar.volume);
-    ohlcv.vwap.replaceHead(vwap ?? Number.NaN);
-    ohlcv.hl2.replaceHead(values.hl2);
-    ohlcv.hlc3.replaceHead(values.hlc3);
-    ohlcv.ohlc4.replaceHead(values.ohlc4);
-    ohlcv.hlcc4.replaceHead(values.hlcc4);
-    // See appendBarToStream — the OHLCV/derived views read the head live.
-    bar.time = rawBar.time;
-    bar.symbol = rawBar.symbol;
-    bar.interval = rawBar.interval;
-    bar.vwap = vwap;
-    bar.closeTime = resolveHostCloseTime(rawBar, rawBar.time);
-}
-
-/**
- * Replace the head of the close-side OHLCV ring buffers (close, high,
- * low, volume, derived sources) for a tick within the in-progress bar.
- * `time` and `open` are intentionally untouched: the tick that opened the bar
- * set them. Mirrors the partial `BarView` update.
- *
- * @since 0.5
- * @example
- *     // replaceTickHead(stream, tickBar);
- */
-export function replaceTickHead(stream: StreamState, rawBar: Bar): void {
-    const values = deriveBarSources(rawBar);
-    const vwap = resolveHostVwap(rawBar);
-    const { ohlcv, bar } = stream;
-    ohlcv.close.replaceHead(rawBar.close);
-    ohlcv.high.replaceHead(rawBar.high);
-    ohlcv.low.replaceHead(rawBar.low);
-    ohlcv.volume.replaceHead(rawBar.volume);
-    ohlcv.vwap.replaceHead(vwap ?? Number.NaN);
-    ohlcv.hl2.replaceHead(values.hl2);
-    ohlcv.hlc3.replaceHead(values.hlc3);
-    ohlcv.ohlc4.replaceHead(values.ohlc4);
-    ohlcv.hlcc4.replaceHead(values.hlcc4);
-    // The close-side / derived `bar.*` fields are the series views over these
-    // buffers, so replacing the buffer head is the whole update — no scalar
-    // copy. `time` / `open` are intentionally untouched (tick invariant).
-    // The close fact is neither, so a tick MAY revise the in-progress bar's
-    // real close — validated against the live bar start, which the tick did not
-    // move. `symbol` / `interval` are the same bar's, but a restored stream does
-    // not know them until an event says so.
-    bar.symbol = rawBar.symbol;
-    bar.interval = rawBar.interval;
-    bar.vwap = vwap;
-    bar.closeTime = resolveHostCloseTime(rawBar, bar.time);
+    bar.closeTime = resolveHostCloseTime(rawBar);
 }
 
 /**
@@ -570,34 +472,58 @@ export function lastClosedTime(stream: StreamState): number {
 export function placeBarEvent(stream: StreamState, time: number): BarPlacement {
     const { forming } = stream;
     if (forming !== null) {
-        if (time === forming.time) return "revises";
-        return time > forming.time ? "supersedes" : "stale";
+        if (time === forming.bar.time) return "revises";
+        return time > forming.bar.time ? "supersedes" : "stale";
     }
     if (stream.ohlcv.time.length === 0) return "opens";
     return time > stream.ohlcv.time.at(0) ? "opens" : "stale";
 }
 
 /**
- * Write one bar into a stream's rings. A tick that revises the open bar keeps
- * its `time` and `open`; the close that confirms it replaces the whole bar.
+ * Write one bar at the head of a stream. Every write is an append: if the bar is
+ * already open, the clock first goes back to its state before that bar, so a step
+ * never sees what an earlier step of the same bar left behind. `commit` closes
+ * the bar, otherwise it stays open.
+ *
+ * `clockState` names the state besides the stream's own that lives on the same
+ * clock. It is asked for only when a bar opens.
+ *
+ * A tick that revises the open bar keeps its `open`; the close replaces it.
  *
  * @since 1.22
  * @example
- *     // applyBarToStream(stream, bar, { advance: true, commit: false });
+ *     // writeBar(stream, bar, false); // opens or revises
+ *     // writeBar(stream, bar, true);  // closes
  */
-export function applyBarToStream(stream: StreamState, rawBar: Bar, step: BarStep): void {
-    if (step.advance) {
-        const closedTime = lastClosedTime(stream);
+export function writeBar(
+    stream: StreamState,
+    rawBar: Bar,
+    commit: boolean,
+    clockState?: () => ReadonlyArray<unknown>,
+): void {
+    const { forming } = stream;
+    if (commit) {
+        if (forming !== null) {
+            forming.before.rewind();
+            forming.before.release();
+            stream.forming = null;
+        }
         appendBarToStream(stream, rawBar);
-        stream.forming = step.commit ? null : { time: rawBar.time, closedTime };
         return;
     }
-    if (!step.commit) {
-        replaceTickHead(stream, rawBar);
+    if (forming === null) {
+        const closedTime = stream.ohlcv.time.at(0);
+        const own = [stream.ohlcv, stream.bar, stream.taSlots];
+        const before = captureCheckpoint([...own, ...(clockState?.() ?? [])]);
+        appendBarToStream(stream, rawBar);
+        stream.forming = { bar: rawBar, closedTime, before };
         return;
     }
-    replaceStreamHead(stream, rawBar);
-    stream.forming = null;
+    const { open } = forming.bar;
+    const bar = rawBar.open === open ? rawBar : { ...rawBar, open };
+    forming.before.rewind();
+    appendBarToStream(stream, bar);
+    stream.forming = { ...forming, bar };
 }
 
 /**

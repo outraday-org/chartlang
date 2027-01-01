@@ -6,8 +6,9 @@ import type { CompiledScriptObject, SessionCalendar } from "@invinite-org/chartl
 
 import type { RunnerState } from "../createScriptRunner.js";
 import { pushDiagnostic } from "../emit/emissionsQueue.js";
+import { settleOpenBarStep } from "../emit/openBar.js";
 import { resolveDefaultPane, resolveScriptPane } from "../emit/paneResolver.js";
-import { resetBarEmissions, runComputeBody } from "../execution/runComputeStep.js";
+import { type BarStep, resetBarEmissions, runComputeBody } from "../execution/runComputeStep.js";
 import {
     advanceExternalSeriesFeeds,
     createExternalSeriesSlots,
@@ -17,7 +18,7 @@ import {
 import { resolveInputs } from "../inputs/resolveInputs.js";
 import { FLAT_ORDER_POSITION, type MutableRunnerEmissions } from "../runtimeContext.js";
 import { inMemoryStateStore } from "../stateStore.js";
-import type { BarStep, StreamState } from "../streamState.js";
+import type { StreamState } from "../streamState.js";
 import { createRuntimeViews } from "../views/index.js";
 import type { EventKind } from "../views/index.js";
 import type { DepOutputStore } from "./DepOutputStore.js";
@@ -221,6 +222,7 @@ function buildSubRunnerState(
             isTick: false,
             commits: false,
             drawingSlots: new Map(),
+            openBar: null,
             drawingSubIdCounters: new Map(),
             drawingBucketCounters: {
                 lines: 0,
@@ -375,15 +377,16 @@ async function executeSubStep(
         state.runtimeContext.externalSeriesSlots,
         state.runtimeContext.externalSeriesFeeds,
         state.barIndex,
-        !step.advance,
     );
     resetBarEmissions(state);
     try {
         const outcome = await runComputeBody({ state, eventKind, ...step });
+        settleOpenBarStep(state.runtimeContext, step.commit);
         return outcome.kind === "halt"
             ? { halted: true, message: outcome.message }
             : { halted: false, message: "" };
     } catch (err) {
+        settleOpenBarStep(state.runtimeContext, step.commit);
         const message = err instanceof Error ? err.message : String(err);
         return { halted: true, message };
     }
@@ -431,12 +434,7 @@ export async function runDepStep(
     if (step.commit) {
         dep.state.barIndex += 1;
     }
-    applyDepEmissionPolicy(
-        depRunnerLike(dep),
-        parentState.emissions,
-        parentState.depOutputStore,
-        step.advance,
-    );
+    applyDepEmissionPolicy(depRunnerLike(dep), parentState.emissions, parentState.depOutputStore);
 }
 
 /**
@@ -481,6 +479,5 @@ export async function runSiblingStep(
         siblingRunnerLike(sibling),
         parentState.emissions,
         parentState.depOutputStore,
-        step.advance,
     );
 }

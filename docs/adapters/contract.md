@@ -116,6 +116,10 @@ open one with its last values, so a feed that never sends closes still works. An
 event for a bar that is already closed is ignored and reported as
 `stale-bar-event`.
 
+A later tick can take something back: a plot point comes as `value: null` with
+`colorValue: null`, a drawing as `remove`. An adapter that keeps the last emission
+per `(slotId, bar)` and per drawing handle needs no extra code.
+
 `history` means closed bars. Do not put the still-open bar into `history` and
 then tick it: those ticks would be stale. Send it as the first `tick`.
 

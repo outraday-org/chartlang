@@ -14,16 +14,7 @@ import {
     type RuntimeContext,
 } from "../runtimeContext.js";
 import { inMemoryStateStore } from "../stateStore.js";
-import {
-    type BarStep,
-    appendBarToStream,
-    applyBarToStream,
-    createStreamState,
-} from "../streamState.js";
-
-const CLOSES: BarStep = { advance: true, commit: true };
-const OPENS: BarStep = { advance: true, commit: false };
-const REVISES: BarStep = { advance: false, commit: false };
+import { appendBarToStream, createStreamState, writeBar } from "../streamState.js";
 import { ema } from "../ta/ema.js";
 import { sma } from "../ta/sma.js";
 import { createRuntimeViews } from "../views/index.js";
@@ -152,7 +143,7 @@ function pushHtfClose(ctx: RuntimeContext, time: number, close: number): void {
     if (stream === undefined) throw new Error("missing secondary stream");
     const bar = htfBar(time, close);
     appendBarToStream(stream, bar);
-    driveSecurityExpressions(ctx, HTF, CLOSES, bar);
+    driveSecurityExpressions(ctx, HTF, bar, true);
 }
 
 function pushMainClose(ctx: RuntimeContext, time: number, close: number): void {
@@ -365,17 +356,17 @@ describe("driveSecurityExpressions + makeSecurityExprSeries", () => {
         [10, 12, 11].forEach((c, i) => pushHtfClose(ctx, i * 86_400_000, c));
         const closedHead = runner.output.at(0);
 
-        const push = (close: number, step: BarStep): void => {
+        const push = (close: number): void => {
             const bar = htfBar(3 * 86_400_000, close);
-            applyBarToStream(secondary, bar, step);
-            driveSecurityExpressions(ctx, HTF, step, bar);
+            writeBar(secondary, bar, false);
+            driveSecurityExpressions(ctx, HTF, bar, false);
         };
-        push(20, OPENS);
+        push(20);
         expect(runner.output.length).toBe(4);
         expect(runner.output.at(1)).toBe(closedHead);
         const opened = runner.output.at(0);
 
-        push(30, REVISES);
+        push(30);
         expect(runner.output.length).toBe(4);
         expect(runner.output.at(1)).toBe(closedHead);
         expect(runner.output.at(0)).not.toBe(opened);
@@ -389,15 +380,15 @@ describe("driveSecurityExpressions + makeSecurityExprSeries", () => {
             emaCallback("expr#x"),
             ctx.secondaryStreams.get(HTF) ?? runner.foldStream,
         );
-        driveSecurityExpressions(ctx, "1W", CLOSES, htfBar(0, 10));
+        driveSecurityExpressions(ctx, "1W", htfBar(0, 10), true);
         expect(runner.output.length).toBe(0);
     });
 
     it("skips runners whose callback is not captured yet", () => {
         const ctx = makeContext();
         const runner = mountRunner(ctx, "expr#nocb");
-        driveSecurityExpressions(ctx, HTF, CLOSES, htfBar(0, 10));
-        driveSecurityExpressions(ctx, HTF, REVISES, htfBar(0, 11));
+        driveSecurityExpressions(ctx, HTF, htfBar(0, 10), true);
+        driveSecurityExpressions(ctx, HTF, htfBar(0, 11), false);
         expect(runner.output.length).toBe(0);
         expect(runner.processedHtfCount).toBe(0);
     });
@@ -617,7 +608,7 @@ describe("makeSecurityExprSeries — finer secondary (lower-than-main interval)"
         if (stream === undefined) throw new Error("missing secondary stream");
         const bar: Bar = { ...htfBar(time, close), interval: FINER_SECONDARY };
         appendBarToStream(stream, bar);
-        driveSecurityExpressions(ctx, FINER_SECONDARY, CLOSES, bar);
+        driveSecurityExpressions(ctx, FINER_SECONDARY, bar, true);
     }
 
     it("samples the last CLOSED sub-bar at/before each main bar's close", () => {

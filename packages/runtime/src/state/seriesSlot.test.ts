@@ -9,7 +9,6 @@ import {
     commitSeriesSlot,
     createSeriesSlot,
     makeSeriesSlotView,
-    resetSeriesSlotHead,
     restoreSeriesSlot,
 } from "./seriesSlot.js";
 
@@ -95,7 +94,7 @@ describe("restoreSeriesSlot", () => {
     });
 });
 
-describe("advance / commit / resetHead", () => {
+describe("advance / commit", () => {
     it("advances with a NaN head, sliding the prior head to index 1", () => {
         const slot = createSeriesSlot(new Float64RingBuffer(8), 1);
         slot.view.value = 10;
@@ -107,16 +106,10 @@ describe("advance / commit / resetHead", () => {
         expect(slot.view.length).toBe(2);
     });
 
-    it("commit captures the live head; resetHead restores it for a tick", () => {
+    it("commit records the live head", () => {
         const slot = createSeriesSlot(new Float64RingBuffer(8), 0);
         slot.view.value = 4;
         commitSeriesSlot(slot);
         expect(slot.committedHead).toBe(4);
-
-        // A tick re-writes the head, then resetHead undoes it back to committed.
-        slot.view.value = 99;
-        expect(slot.view[0]).toBe(99);
-        resetSeriesSlotHead(slot);
-        expect(slot.view[0]).toBe(4);
     });
 });

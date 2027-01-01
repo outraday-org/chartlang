@@ -16,11 +16,7 @@ import type { JsonValue } from "../types.js";
  * through `JSON.stringify`. `headIndex` and `filled` mirror the ring-buffer's
  * internal state at snapshot time.
  *
- * `forming` is present while the ring head is a bar that is still open: its
- * start and the start of the last closed bar before it (`null` when none).
- * Absence means every bar in the rings is closed.
- *
- * @since 0.5 — `forming` added in 1.22
+ * @since 0.5
  * @stable
  * @example
  *     const s: StreamSnapshot = {
@@ -43,7 +39,6 @@ export type StreamSnapshot = Readonly<{
         close: ReadonlyArray<number | null>;
         volume: ReadonlyArray<number | null>;
     }>;
-    forming?: Readonly<{ time: number; closedTime: number | null }>;
 }>;
 
 /**
@@ -100,11 +95,8 @@ export type RunnerSnapshot = Readonly<{
  * any bar closed. Unlike a stream's `filled` count it stays exact once a
  * ring has wrapped, which is why it is carried explicitly.
  *
- * `snapshotVersion` is `2` when every bar in the snapshot is closed and `3`
- * when a stream carries {@link StreamSnapshot.forming}, so a runtime that does
- * not know a forming bar refuses the payload instead of reading the open bar
- * as a closed one. `lastBarTime` and `barIndex` name the last CLOSED bar in
- * both. Version-1 payloads (which predate `barIndex`) are rejected by the
+ * `snapshotVersion: 2` is the only currently-supported wire version;
+ * version-1 payloads (which predate `barIndex`) are rejected by the
  * runtime validator and replayed from scratch. The 0.7 per-runner
  * widening is additive — the validator accepts both the legacy flat
  * `slots:` shape (loaded as primary-only) and the structured
@@ -113,7 +105,7 @@ export type RunnerSnapshot = Readonly<{
  * keeps the version at `2`: an absent field restores the flat position.
  *
  * @since 0.5 — widened to per-runner sections in 0.7, `barIndex` added in 1.11,
- *     `taSlotScope` in 1.21, version `3` in 1.22
+ *     `taSlotScope` in 1.21
  * @stable
  * @example
  *     const s: StateSnapshot = {
@@ -131,7 +123,7 @@ export type StateSnapshot = Readonly<{
     barIndex: number;
     streams: Readonly<Record<string, StreamSnapshot>>;
     savedAt: number;
-    snapshotVersion: 2 | 3;
+    snapshotVersion: 2;
     primary: RunnerSnapshot;
     siblings?: Readonly<Record<string, RunnerSnapshot>>;
     dependencies?: Readonly<Record<string, RunnerSnapshot>>;

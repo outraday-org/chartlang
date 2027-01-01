@@ -100,28 +100,21 @@ function isValidOffset(offset: unknown): boolean {
 }
 
 /**
- * Advance every external-series slot to `barIndex`. Close/history calls append
- * a new head; tick calls replace the current head so indexing semantics stay
- * aligned with the primary OHLCV buffers.
+ * Advance every external-series slot to `barIndex`, once per step, like the
+ * primary OHLCV buffers.
  *
  * @since 1.9
  * @stable
  * @example
- *     // advanceExternalSeriesFeeds(slots, feeds, 0, false);
+ *     // advanceExternalSeriesFeeds(slots, feeds, 0);
  */
 export function advanceExternalSeriesFeeds(
     slots: ReadonlyMap<string, ExternalSeriesSlot>,
     feeds: ExternalSeriesFeedMap,
     barIndex: number,
-    isTick: boolean,
 ): void {
     for (const slot of slots.values()) {
-        const value = valueAt(feeds, slot.feedName, barIndex);
-        if (isTick) {
-            slot.buffer.replaceHead(value);
-        } else {
-            slot.buffer.append(value);
-        }
+        slot.buffer.append(valueAt(feeds, slot.feedName, barIndex));
     }
 }
 

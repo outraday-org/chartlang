@@ -43,17 +43,10 @@ function isBufferArray(value: unknown): value is ReadonlyArray<number | null> {
     );
 }
 
-function isFormingBar(value: unknown): boolean {
-    if (!isRecord(value) || !isSnapshotNumber(value.time)) return false;
-    const { closedTime } = value;
-    return closedTime === null || (isSnapshotNumber(closedTime) && closedTime < value.time);
-}
-
 function isStreamSnapshot(value: unknown): value is StreamSnapshot {
     if (!isRecord(value)) return false;
     if (typeof value.interval !== "string") return false;
     if (!Number.isInteger(value.headIndex) || !Number.isInteger(value.filled)) return false;
-    if (value.forming !== undefined && !isFormingBar(value.forming)) return false;
     const buffers = value.buffers;
     if (!isRecord(buffers)) return false;
     return bufferKeys.every((key) => isBufferArray(buffers[key]));
@@ -173,8 +166,7 @@ function isRunnerSnapshotMap(value: unknown): boolean {
 /**
  * Validate a PLAN §6.9 persistent state snapshot before restore/save.
  *
- * Accepted are `snapshotVersion: 2` (every bar closed) and `3` (at least one
- * stream carries `forming`, its still-open bar). Version-1 payloads predate the
+ * Only `snapshotVersion: 2` is accepted. Version-1 payloads predate the
  * required `barIndex` field and are rejected outright (no migration): a
  * rejected snapshot means the host replays from scratch, which is what a
  * rejection has always meant. `barIndex` must be an integer `>= -1`, the
@@ -203,16 +195,11 @@ function isRunnerSnapshotMap(value: unknown): boolean {
  */
 export function validateSnapshot(snap: unknown): snap is StateSnapshot {
     if (!isRecord(snap)) return false;
-    if (snap.snapshotVersion !== 2 && snap.snapshotVersion !== 3) return false;
+    if (snap.snapshotVersion !== 2) return false;
     if (!isBarIndex(snap.barIndex)) return false;
     if (!isSnapshotNumber(snap.lastBarTime) || !isSnapshotNumber(snap.savedAt)) return false;
     if (!isRecord(snap.streams)) return false;
-    const streams = Object.values(snap.streams);
-    if (!streams.every((stream) => isStreamSnapshot(stream))) return false;
-    // The version says whether a bar is open; a payload that disagrees with
-    // itself is refused, not guessed at.
-    const holdsOpenBar = streams.some((stream) => stream.forming !== undefined);
-    if (holdsOpenBar !== (snap.snapshotVersion === 3)) return false;
+    if (!Object.values(snap.streams).every((stream) => isStreamSnapshot(stream))) return false;
 
     if ("primary" in snap) {
         if (!isRunnerSnapshot(snap.primary)) return false;

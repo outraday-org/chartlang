@@ -616,6 +616,14 @@ plot hashes, alert counts, and diagnostic codes.
 
 ## Warmup audit
 
+- **`src/liveParity.test.ts` proves "live equals reload" for the whole registry.**
+  Every `ta.*` call of `src/__fixtures__/taReads.ts` (shared with the warmup audit)
+  and every scenario, plus `src/__fixtures__/liveScenarios.ts` for scripts whose
+  ticks do something else than their closes, runs as closes only, ticks and close,
+  ticks only, and a mix with late events; the remaining picture must be identical.
+  A registry entry without a script fails the suite, so a new primitive needs a
+  call in `taReads.ts` or a scenario. Left out on purpose: `state.tick.*`, and
+  `draw-handle-remove`, which keeps a handle in a module variable.
 - **`src/warmupAudit.test.ts` proves the compiler's warmup rules against the
   runtime.** It compiles many reads as exports of one file, so each has its own
   `manifest.warmup`, runs the file over 400 golden bars, and compares first values

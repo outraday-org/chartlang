@@ -28,7 +28,7 @@ The supported candle event kinds are:
 | --- | --- |
 | `history` | A batch of finalised main-stream bars. On a fresh runner (bar index `0`), or when the batch is a forward continuation (its first bar is strictly newer than the last closed bar), the runtime processes each bar as a close event in source order, taking the batch as given. When the batch **overlaps** already-processed history on a non-fresh runner, the `history` event is a full **re-seed** — see [History re-seed](#history-re-seed) below. |
 | `close` | A finalised main-stream bar. The runtime appends it to every main OHLCV series, or replaces the forming bar with it if ticks opened that bar, refreshes runtime views, runs `compute`, commits close-persistent state, then advances the bar index. With `forming: true` the bar is still open and the event is meant for a throwaway copy of the runner: the runtime processes it the same way, but reports `barstate.isrealtime` as `true` and MUST NOT save an automatic state snapshot of that runner from then on, `dispose` included. |
-| `tick` | An update of the bar that is still open (the *forming bar*). The first tick of a bar appends it to every main OHLCV series; later ticks replace its close, high, low, volume, and derived sources and leave `time` and `open` alone. The runtime refreshes runtime views and runs `compute`. Nothing commits and the bar index does not advance. |
+| `tick` | An update of the bar that is still open (the *forming bar*). The first tick of a bar appends it to every main OHLCV series; later ticks start again from the state before the bar and keep its `time` and `open`. The runtime refreshes runtime views and runs `compute`. Nothing commits and the bar index does not advance. |
 
 ### The forming bar
 
@@ -38,10 +38,10 @@ closed yet. Where a `tick` or `close` lands depends on its bar time alone:
 | Event | Bar time | Series | State | Bar index |
 | --- | --- | --- | --- | --- |
 | `tick` | newer than the last closed bar, nothing forming | append | not committed | same |
-| `tick` | the forming bar's | replace the head | not committed | same |
+| `tick` | the forming bar's | as if the earlier ticks had not been | not committed | same |
 | `tick` | newer than the forming bar | close the forming bar first, then append | the forming bar's commits | + 1 |
 | `close` | newer than the last closed bar, nothing forming | append | committed | + 1 |
-| `close` | the forming bar's | replace the head, `open` included | committed | + 1 |
+| `close` | the forming bar's | as if the ticks had not been, `open` included | committed | + 1 |
 | `close` | newer than the forming bar | close the forming bar first, then append | both commit | + 2 |
 | `tick` or `close` | a closed bar's, or older than the forming bar | ignored | unchanged | same |
 
@@ -52,8 +52,24 @@ those of the event that caused it, before them.
 An ignored event runs no compute step. The runtime MUST emit `stale-bar-event`
 for it, at most once per stream and bar time.
 
-The result is that any order of these events gives the same bar index, series
-and state on every closed bar as one `history` batch of the same bars.
+**Every step of a bar starts from the state before that bar.** Before a later
+tick, and before the close that confirms the bar, the runtime MUST put back
+everything that moves with the clock: series, TA state, `state.*` slots (a slot
+first used on a tick is set up again), dependency outputs, drawing slots and
+their budget. So the last step alone decides what a bar looks like, and any order
+of these events leaves the same closed bars as one `history` batch of them. Not
+put back are `state.tick.*`, and variables a script declares outside `compute`:
+the runtime cannot see those, and a script that counts in one counts every tick.
+
+A later step takes back what an earlier step of the same bar showed and it does
+not: a plot point as an emission with `value: null` and `colorValue: null`, a
+drawing as `remove`, or as `update` with its state before the bar. Alerts, orders
+and logs are events and cannot be taken back; the ones of the bar's last step are
+those of a replay.
+
+With several streams this holds per stream. What a main bar reads from another
+stream depends on which of their events came first, so a host that wants reload
+equality delivers a bar's `close` before the next bar of a faster or equal stream.
 
 A `history` batch that arrives while a bar is forming confirms or closes that
 bar in the same way. Its bars that lie between the last closed bar and the
@@ -237,15 +253,13 @@ A persistent store key MUST contain these identity fields:
 
 A snapshot contains:
 
-- `snapshotVersion`: `2` when every bar in the snapshot is closed, `3` when a
-  stream holds a forming bar.
+- `snapshotVersion`, currently `2`.
 - `lastBarTime`, the time of the last closed main-stream bar.
 - `barIndex`, the absolute index of the last bar folded into the snapshot
   (`-1` when none), so a host resumes at bar `barIndex + 1`.
 - `streams`, including main and registered secondary stream ring-buffer state.
-  A stream whose newest bar is forming says so with `forming`: that bar's
-  `time`, and the `closedTime` of the bar before it (`null` when none). The next
-  tick or close of that bar continues it.
+  Only closed bars: a snapshot taken while a bar forms is the one taken before
+  it. After a restore the host sends each stream's open bar again.
 - `slots`, including script state slots and TA state slots.
 - `savedAt`, the host-provided save timestamp.
 - `taSlotScope: "runner"`, only for a file with several exports or with

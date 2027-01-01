@@ -7,9 +7,8 @@ import { describe, expect, it } from "vitest";
 import {
     appendBarToStream,
     createStreamState,
-    replaceStreamHead,
-    replaceTickHead,
     updateFallbackViewport,
+    writeBar,
 } from "./streamState.js";
 
 describe("createStreamState", () => {
@@ -306,30 +305,30 @@ describe("streamState — host-supplied bar close", () => {
         expect(stream.bar.closeTime).toBeUndefined();
     });
 
-    it("replaceStreamHead stores the close fact", () => {
+    it("the close of an open bar stores the close fact", () => {
         const stream = daily();
-        appendBarToStream(stream, dailyBar());
-        replaceStreamHead(stream, dailyBar(REGULAR_CLOSE));
+        writeBar(stream, dailyBar(), false);
+        writeBar(stream, dailyBar(REGULAR_CLOSE), true);
         expect(stream.bar.closeTime).toBe(REGULAR_CLOSE);
     });
 
-    it("replaceTickHead revises the fact without moving time or open", () => {
+    it("a tick revises the fact without moving time or open", () => {
         const stream = daily();
-        appendBarToStream(stream, dailyBar(REGULAR_CLOSE));
+        writeBar(stream, dailyBar(REGULAR_CLOSE), false);
         const early = Date.UTC(2024, 10, 27, 18);
-        replaceTickHead(stream, { ...dailyBar(early), close: 101, high: 102 });
+        writeBar(stream, { ...dailyBar(early), open: 7, close: 101, high: 102 }, false);
         expect(stream.bar.closeTime).toBe(early);
         expect(stream.bar.time).toBe(DAY_START);
         expect(stream.bar.open.current).toBe(100);
         expect(stream.ohlcv.close.length).toBe(1);
     });
 
-    it("replaceTickHead validates against the live bar start, not the tick payload", () => {
+    it("drops a close fact that is not after the bar start", () => {
         const stream = daily();
-        appendBarToStream(stream, dailyBar(REGULAR_CLOSE));
+        writeBar(stream, dailyBar(REGULAR_CLOSE), false);
         // A tick that restates the bar with a close at the bar start is not
         // forward, so the fact is dropped rather than trusted.
-        replaceTickHead(stream, { ...dailyBar(DAY_START), close: 101 });
+        writeBar(stream, { ...dailyBar(DAY_START), close: 101 }, false);
         expect(stream.bar.closeTime).toBeUndefined();
     });
 
@@ -372,18 +371,19 @@ describe("streamState — host-supplied bar vwap", () => {
         }
     });
 
-    it("replaceStreamHead and replaceTickHead update bar.vwap and ohlcv.vwap", () => {
+    it("every step of an open bar updates bar.vwap and ohlcv.vwap", () => {
         const stream = daily();
-        appendBarToStream(stream, barWithVwap(100.25));
-        replaceStreamHead(stream, barWithVwap(101.5));
+        writeBar(stream, barWithVwap(100.25), false);
+        writeBar(stream, barWithVwap(101.5), false);
         expect(stream.bar.vwap).toBe(101.5);
         expect(stream.ohlcv.vwap.at(0)).toBe(101.5);
 
-        replaceTickHead(stream, barWithVwap(102.75));
+        writeBar(stream, barWithVwap(102.75), false);
         expect(stream.bar.vwap).toBe(102.75);
         expect(stream.ohlcv.vwap.at(0)).toBe(102.75);
 
-        replaceTickHead(stream, barWithVwap(null));
+        writeBar(stream, barWithVwap(null), true);
+        expect(stream.ohlcv.vwap.length).toBe(1);
         expect(stream.bar.vwap).toBeUndefined();
         expect(stream.ohlcv.vwap.at(0)).toBeNaN();
     });

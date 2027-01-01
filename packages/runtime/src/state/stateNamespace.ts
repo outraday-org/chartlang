@@ -115,7 +115,12 @@ function getOrAllocate<T>(
     }
 
     const stored = ctx.stateStore.get<StoredStateSlot<T>>(key);
-    const slot = new StateSlot<T>(stored?.committed ?? init, tickPersistent);
+    const slot = new StateSlot<T>(
+        stored?.committed ?? init,
+        tickPersistent,
+        {},
+        !tickPersistent && !ctx.commits && stored === undefined,
+    );
     ctx.stateSlots.set(key, slot as StateSlot<unknown>);
     return asMutableSlot(slot);
 }

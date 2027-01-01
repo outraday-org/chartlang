@@ -4,7 +4,12 @@
 import { buildComputeContext } from "../buildComputeContext.js";
 import type { RunnerState } from "../createScriptRunner.js";
 import { resetSubIdCounters } from "../emit/draw/index.js";
-import { foldConfirmedOrders, isRuntimeErrorHalt, pushDiagnostic } from "../emit/index.js";
+import {
+    beginOpenBarStep,
+    foldConfirmedOrders,
+    isRuntimeErrorHalt,
+    pushDiagnostic,
+} from "../emit/index.js";
 import { ACTIVE_RUNTIME_CONTEXT } from "../runtimeContext.js";
 import {
     advanceObjectSeriesSlots,
@@ -15,13 +20,10 @@ import {
     commitSeriesSlots,
     commitStateSlots,
     flushStateSlots,
-    resetObjectSeriesHeads,
-    resetSeriesHeads,
     resetTentativeArraySlots,
     resetTentativeMapSlots,
     resetTentativeStateSlots,
 } from "../state/index.js";
-import type { BarStep } from "../streamState.js";
 import { type EventKind, refreshRuntimeViews } from "../views/index.js";
 
 /**
@@ -41,15 +43,24 @@ export type RunComputeStepOutcome =
     | Readonly<{ kind: "halt"; readonly message: string }>;
 
 /**
+ * One step of a bar. `commit` closes the bar. `revises` says an earlier step of
+ * the same bar ran before; the clock's state is back to before the bar by then.
+ *
+ * @since 1.22
+ * @example
+ *     const openingTick: BarStep = { commit: false, revises: false };
+ *     void openingTick;
+ */
+export type BarStep = Readonly<{ commit: boolean; revises: boolean }>;
+
+/**
  * Configuration for {@link runComputeBody}. `eventKind` reaches the
- * runtime views so `barstate.*` picks up the right snapshot. `advance` is the
- * first step of a bar, `commit` the one that closes it; the first tick of a bar
- * only advances, and the close after ticks only commits.
+ * runtime views so `barstate.*` picks up the right snapshot.
  *
  * @since 0.7
  * @stable
  * @example
- *     const args = { state, eventKind: "close" as const, advance: true, commit: true };
+ *     const args = { state, eventKind: "close" as const, commit: true, revises: false };
  *     void args;
  */
 export type RunComputeStepArgs = Readonly<{
@@ -111,6 +122,22 @@ export function resetBarEmissions(state: RunnerState): void {
     state.runtimeContext.logBudgetExceededDiagnosed = false;
 }
 
+/**
+ * Forget what the last tick wrote to the `state.*` slots. Runs before every step
+ * that follows a tick, and before a snapshot, which holds closed bars only.
+ *
+ * @since 1.22
+ * @example
+ *     // discardTentativeState(state);
+ */
+export function discardTentativeState(state: RunnerState): void {
+    if (state.hasTentativeState !== true) return;
+    resetTentativeStateSlots(state.runtimeContext);
+    resetTentativeArraySlots(state.runtimeContext);
+    resetTentativeMapSlots(state.runtimeContext);
+    state.hasTentativeState = false;
+}
+
 function commitSlots(state: RunnerState): void {
     const ctx = state.runtimeContext;
     commitStateSlots(ctx);
@@ -141,35 +168,25 @@ function commitSlots(state: RunnerState): void {
  * @since 0.7
  * @stable
  * @example
- *     // const outcome = await runComputeBody({ state, eventKind: "close", advance: true, commit: true });
+ *     // const outcome = await runComputeBody({ state, eventKind: "close", commit: true, revises: false });
  *     // void outcome;
  */
 export async function runComputeBody(args: RunComputeStepArgs): Promise<RunComputeStepOutcome> {
-    const { state, eventKind, advance, commit } = args;
+    const { state, eventKind, commit } = args;
     ACTIVE_RUNTIME_CONTEXT.current = state.runtimeContext;
-    state.runtimeContext.isTick = !advance;
     state.runtimeContext.commits = commit;
     let outcome: RunComputeStepOutcome = { kind: "ok" };
     try {
         resetSubIdCounters(state.runtimeContext);
-        // Writes of a tick never reach the next step.
-        if (state.hasTentativeState === true) {
-            resetTentativeStateSlots(state.runtimeContext);
-            resetTentativeArraySlots(state.runtimeContext);
-            resetTentativeMapSlots(state.runtimeContext);
-        }
+        discardTentativeState(state);
         state.hasTentativeState = !commit;
-        if (advance) {
-            // Advance every already-allocated series ring with a fresh
-            // sentinel head (NaN for numeric, `false`/`""` for non-numeric)
-            // BEFORE compute, so a slot first allocated mid-compute (it
-            // already holds its seeded head) is not double-advanced.
-            advanceSeriesSlots(state.runtimeContext);
-            advanceObjectSeriesSlots(state.runtimeContext);
-        } else {
-            resetSeriesHeads(state.runtimeContext);
-            resetObjectSeriesHeads(state.runtimeContext);
-        }
+        beginOpenBarStep(state.runtimeContext, args);
+        // Advance every already-allocated series ring with a fresh
+        // sentinel head (NaN for numeric, `false`/`""` for non-numeric)
+        // BEFORE compute, so a slot first allocated mid-compute (it
+        // already holds its seeded head) is not double-advanced.
+        advanceSeriesSlots(state.runtimeContext);
+        advanceObjectSeriesSlots(state.runtimeContext);
         refreshRuntimeViews(state, eventKind);
         try {
             await Promise.resolve(state.compute(buildComputeContext(state)));
@@ -191,7 +208,6 @@ export async function runComputeBody(args: RunComputeStepArgs): Promise<RunCompu
         // always reached the next bar, and a live bar after it must start from
         // the same values as a replayed one.
         if (commit) commitSlots(state);
-        state.runtimeContext.isTick = false;
         ACTIVE_RUNTIME_CONTEXT.current = null;
     }
     // THE confirmed-step fold seam (RFC 0002 §7). Runs per runner — primary,

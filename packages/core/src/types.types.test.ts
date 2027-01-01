@@ -171,7 +171,7 @@ describe("public type surface", () => {
     });
 
     it("public snapshot types resolve through the root export", () => {
-        expectTypeOf<StateSnapshot["snapshotVersion"]>().toEqualTypeOf<2 | 3>();
+        expectTypeOf<StateSnapshot["snapshotVersion"]>().toEqualTypeOf<2>();
         expectTypeOf<StateSnapshot["barIndex"]>().toEqualTypeOf<number>();
         expectTypeOf<StateSnapshot["streams"]>().toEqualTypeOf<
             Readonly<Record<string, StreamSnapshot>>

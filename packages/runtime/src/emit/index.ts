@@ -24,6 +24,12 @@ export {
 export { hashStringStable } from "./hash.js";
 export { hline } from "./hline.js";
 export { buildRuntimeNamespace, emitLog } from "./logEmission.js";
+export {
+    beginOpenBarStep,
+    type OpenBarOutput,
+    setDrawingSlot,
+    settleOpenBarStep,
+} from "./openBar.js";
 export { ORDER_NAMESPACE as order } from "./order.js";
 export {
     ORDER_LABEL_SLOT_SUFFIX,

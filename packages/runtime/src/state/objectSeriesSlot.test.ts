@@ -9,7 +9,6 @@ import {
     commitObjectSeriesSlot,
     createObjectSeriesSlot,
     makeObjectSeriesSlotView,
-    resetObjectSeriesSlotHead,
     restoreObjectSeriesSlot,
 } from "./objectSeriesSlot.js";
 
@@ -108,7 +107,7 @@ describe("restoreObjectSeriesSlot", () => {
     });
 });
 
-describe("advance / commit / resetHead", () => {
+describe("advance / commit", () => {
     it("advances with a default head, sliding the prior head to index 1", () => {
         const slot = createObjectSeriesSlot(
             new ObjectRingBuffer<boolean>(8, false),
@@ -124,7 +123,7 @@ describe("advance / commit / resetHead", () => {
         expect(slot.view.length).toBe(2);
     });
 
-    it("commit captures the live head; resetHead restores it for a tick", () => {
+    it("commit records the live head", () => {
         const slot = createObjectSeriesSlot(
             new ObjectRingBuffer<string>(8, ""),
             "",
@@ -133,10 +132,5 @@ describe("advance / commit / resetHead", () => {
         slot.view.value = "close";
         commitObjectSeriesSlot(slot);
         expect(slot.committedHead).toBe("close");
-
-        slot.view.value = "tick";
-        expect(slot.view[0]).toBe("tick");
-        resetObjectSeriesSlotHead(slot);
-        expect(slot.view[0]).toBe("close");
     });
 });

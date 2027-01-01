@@ -2,12 +2,8 @@
 // See the LICENSE file in the repo root for full license text.
 
 import type { RuntimeContext } from "../runtimeContext.js";
-import {
-    advanceObjectSeriesSlot,
-    commitObjectSeriesSlot,
-    resetObjectSeriesSlotHead,
-} from "./objectSeriesSlot.js";
-import { advanceSeriesSlot, commitSeriesSlot, resetSeriesSlotHead } from "./seriesSlot.js";
+import { advanceObjectSeriesSlot, commitObjectSeriesSlot } from "./objectSeriesSlot.js";
+import { advanceSeriesSlot, commitSeriesSlot } from "./seriesSlot.js";
 
 /**
  * Persisted representation for a runtime state slot. Keys use
@@ -29,7 +25,8 @@ export type StateSlotSnapshot<T> = {
 };
 
 /**
- * Reset all non-`state.tick.*` tentative values before tick compute.
+ * Reset all non-`state.tick.*` tentative values before the step after a tick, and
+ * forget the slots that tick was the first to use.
  *
  * @since 0.4
  * @stable
@@ -39,8 +36,9 @@ export type StateSlotSnapshot<T> = {
  *     void called;
  */
 export function resetTentativeStateSlots(ctx: RuntimeContext): void {
-    for (const slot of ctx.stateSlots.values()) {
-        slot.onBarTick();
+    for (const [key, slot] of ctx.stateSlots) {
+        if (slot.provisional) ctx.stateSlots.delete(key);
+        else slot.onBarTick();
     }
 }
 
@@ -141,8 +139,7 @@ export function advanceSeriesSlots(ctx: RuntimeContext): void {
 
 /**
  * Commit every `state.series` live head as its bar-close value after
- * close compute, so the next advance retains it and a tick can reset to
- * it.
+ * close compute. Only snapshots read it.
  *
  * @since 0.9
  * @stable
@@ -158,28 +155,10 @@ export function commitSeriesSlots(ctx: RuntimeContext): void {
 }
 
 /**
- * Reset every `state.series` live head to its last committed value before
- * tick compute, so a re-write refines from the committed baseline and a
- * tick without a write reads the committed head. Does NOT advance length.
- *
- * @since 0.9
- * @stable
- * @example
- *     // resetSeriesHeads(ctx);
- *     const reset = true;
- *     void reset;
- */
-export function resetSeriesHeads(ctx: RuntimeContext): void {
-    for (const slot of ctx.seriesSlots.values()) {
-        resetSeriesSlotHead(slot);
-    }
-}
-
-/**
  * Roll every `state.array` slot's tentative ring back to its committed ring
  * before tick compute, so a head-replacing tick discards in-progress pushes
  * (and a tick without a push reads the committed collection). Runs once per
- * tick, before compute, next to {@link resetSeriesHeads}. There is no advance —
+ * tick, before compute. There is no advance —
  * the array changes only when the author pushes.
  *
  * @since 1.3
@@ -272,7 +251,7 @@ export function advanceObjectSeriesSlots(ctx: RuntimeContext): void {
 
 /**
  * Commit every non-numeric series live head as its bar-close value after close
- * compute, so the next advance retains it and a tick can reset to it. The
+ * compute. The
  * non-numeric analogue of {@link commitSeriesSlots}.
  *
  * @since 1.5
@@ -285,23 +264,5 @@ export function advanceObjectSeriesSlots(ctx: RuntimeContext): void {
 export function commitObjectSeriesSlots(ctx: RuntimeContext): void {
     for (const slot of ctx.objectSeriesSlots.values()) {
         commitObjectSeriesSlot(slot);
-    }
-}
-
-/**
- * Reset every non-numeric series live head to its last committed value before
- * tick compute. The non-numeric analogue of {@link resetSeriesHeads}; does NOT
- * advance length.
- *
- * @since 1.5
- * @stable
- * @example
- *     // resetObjectSeriesHeads(ctx);
- *     const reset = true;
- *     void reset;
- */
-export function resetObjectSeriesHeads(ctx: RuntimeContext): void {
-    for (const slot of ctx.objectSeriesSlots.values()) {
-        resetObjectSeriesSlotHead(slot);
     }
 }

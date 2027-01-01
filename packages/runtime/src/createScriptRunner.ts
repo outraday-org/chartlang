@@ -61,7 +61,6 @@ import { validateSnapshot } from "./persistentStateStore.validate.js";
 import {
     buildSecurityExprRunners,
     driveSecurityExpressions,
-    finalizeSecurityExpressions,
 } from "./request/securityExprRunner.js";
 import {
     FLAT_ORDER_POSITION,
@@ -69,12 +68,7 @@ import {
     type RuntimeContext,
 } from "./runtimeContext.js";
 import { type StateStore, inMemoryStateStore } from "./stateStore.js";
-import {
-    type StreamState,
-    applyBarToStream,
-    createStreamState,
-    placeBarEvent,
-} from "./streamState.js";
+import { type StreamState, createStreamState, placeBarEvent, writeBar } from "./streamState.js";
 import { type AdapterSymInfo, createRuntimeViews, makeSymInfoView } from "./views/index.js";
 
 /**
@@ -489,13 +483,13 @@ function stepSecondaryBar(
         reportStaleBarEvent(state, stream, streamKey, bar.time);
         return;
     }
-    if (placement === "supersedes") {
-        stream.forming = null;
-        finalizeSecurityExpressions(ctx, streamKey);
+    if (placement === "supersedes" && stream.forming !== null) {
+        const openBar = stream.forming.bar;
+        writeBar(stream, openBar, true);
+        driveSecurityExpressions(ctx, streamKey, openBar, true);
     }
-    const step = { advance: placement !== "revises", commit: kind !== "tick" };
-    applyBarToStream(stream, bar, step);
-    driveSecurityExpressions(ctx, streamKey, step, bar);
+    writeBar(stream, bar, kind !== "tick");
+    driveSecurityExpressions(ctx, streamKey, bar, kind !== "tick");
 }
 
 function primaryOf(compiled: CompiledScriptObject | CompiledScriptBundle): CompiledScriptObject {
@@ -606,6 +600,7 @@ function buildPrimaryState(
             isTick: false,
             commits: false,
             drawingSlots: new Map(),
+            openBar: null,
             drawingSubIdCounters: new Map(),
             drawingBucketCounters: {
                 lines: 0,

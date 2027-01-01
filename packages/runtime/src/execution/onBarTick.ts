@@ -4,16 +4,15 @@
 import type { Bar } from "@invinite-org/chartlang-core";
 
 import type { RunnerState } from "../createScriptRunner.js";
-import { type BarStep, applyBarToStream, placeBarEvent } from "../streamState.js";
-import { finalizeFormingBar, reportStaleBarEvent, runMainStep } from "./mainStep.js";
-
-const OPENS: BarStep = Object.freeze({ advance: true, commit: false });
-const REVISES: BarStep = Object.freeze({ advance: false, commit: false });
+import { placeBarEvent } from "../streamState.js";
+import { reportStaleBarEvent, runMainStep, supersedeFormingBar } from "./mainStep.js";
 
 /**
  * §6.7 tick path: an update of the bar that is still open. The first tick of a
- * bar appends it to the rings; later ticks replace the head, `time` and `open`
- * excepted. Nothing commits, and `state.barIndex` stays at the open bar's index.
+ * bar opens it. Every later one starts again from the state before the bar, so
+ * the last tick alone decides what the bar looks like; only its `time` and `open`
+ * are the first tick's. Nothing commits, and `state.barIndex` stays at the open
+ * bar's index.
  *
  * A tick of a newer bar first closes the open one with its last values. A tick
  * of a closed bar is ignored and reported as `stale-bar-event`.
@@ -32,12 +31,10 @@ export async function onBarTick(state: RunnerState, rawBar: Bar): Promise<boolea
         reportStaleBarEvent(state, stream, null, rawBar.time);
         return false;
     }
-    const step = placement === "revises" ? REVISES : OPENS;
-    if (placement === "supersedes") {
-        await finalizeFormingBar(state, rawBar, "tick", step);
+    if (placement === "supersedes" && stream.forming !== null) {
+        await supersedeFormingBar(state, stream.forming.bar, rawBar, "tick", false);
         return true;
     }
-    applyBarToStream(stream, rawBar, step);
-    await runMainStep(state, "tick", step);
+    await runMainStep(state, rawBar, "tick", false);
     return false;
 }

@@ -4,17 +4,14 @@
 import type { Bar } from "@invinite-org/chartlang-core";
 
 import type { RunnerState } from "../createScriptRunner.js";
-import { type BarStep, applyBarToStream, placeBarEvent } from "../streamState.js";
+import { placeBarEvent } from "../streamState.js";
 import type { EventKind } from "../views/index.js";
-import { finalizeFormingBar, reportStaleBarEvent, runMainStep } from "./mainStep.js";
-
-const CLOSES_NEW: BarStep = Object.freeze({ advance: true, commit: true });
-const CONFIRMS: BarStep = Object.freeze({ advance: false, commit: true });
+import { reportStaleBarEvent, runMainStep, supersedeFormingBar } from "./mainStep.js";
 
 /**
- * §6.7 main step: closes a bar. Without a tick before it the bar is appended;
- * the close of the open bar replaces the head, `open` included. `barIndex`
- * advances exactly once per closed bar. Errors thrown by `compute` propagate;
+ * §6.7 main step: closes a bar. The close of an open bar starts from the state
+ * before that bar, like a close without ticks, and takes the whole bar from the
+ * event, `open` included. `barIndex` advances exactly once per closed bar. Errors thrown by `compute` propagate;
  * the host (Task 9) owns containment.
  *
  * A close of a newer bar first closes the open one with its last values. A
@@ -39,12 +36,10 @@ export async function onBarClose(
         reportStaleBarEvent(state, stream, null, rawBar.time);
         return false;
     }
-    const step = placement === "revises" ? CONFIRMS : CLOSES_NEW;
-    if (placement === "supersedes") {
-        await finalizeFormingBar(state, rawBar, eventKind, step);
-        return true;
+    if (placement === "supersedes" && stream.forming !== null) {
+        await supersedeFormingBar(state, stream.forming.bar, rawBar, eventKind, true);
+    } else {
+        await runMainStep(state, rawBar, eventKind, true);
     }
-    applyBarToStream(stream, rawBar, step);
-    await runMainStep(state, eventKind, step);
     return true;
 }

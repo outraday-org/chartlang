@@ -46,6 +46,11 @@ export class StateSlot<T> {
         init: T,
         public readonly tickPersistent: boolean,
         private readonly serialisers: StateSlotSerialisers<T> = {},
+        /**
+         * First seen on a tick: `init` is that tick's, so the slot goes away
+         * with it and the bar's next step sets it up again. @since 1.22
+         */
+        public readonly provisional = false,
     ) {
         this.committed = init;
         this.tentative = init;

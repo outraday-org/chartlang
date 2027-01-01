@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Invinite. Licensed under the MIT License.
 // See the LICENSE file in the repo root for full license text.
 
+import type { OpenBarOutput } from "./emit/openBar.js";
 import type {
     AlertConditionEmission,
     AlertEmission,
@@ -67,13 +68,13 @@ import type { RuntimeViews } from "./views/index.js";
  *     //     removed: false,
  *     // };
  */
-export type DrawingSlot = {
-    readonly handleId: string;
-    readonly kind: DrawingKind;
+export type DrawingSlot = Readonly<{
+    handleId: string;
+    kind: DrawingKind;
     state: DrawingState;
     z: number;
     removed: boolean;
-};
+}>;
 
 /**
  * Mutable counterpart of `RunnerEmissions` (from adapter-kit) that the
@@ -154,11 +155,11 @@ export const FLAT_ORDER_POSITION: OrderPosition = Object.freeze({
  * series, slot store, capability bag, emission destination, and bar
  * index without an explicit argument.
  *
- * `isTick` means "replace the head": the bar of this step is already in the
- * rings. Stateful primitives use it to swap append vs replace-head behaviour.
- * `commits` means "this step closes its bar". The two are independent: the
- * first tick of a bar is neither (it appends and does not commit), and the
- * close after ticks is both.
+ * `commits` means "this step closes its bar"; on a tick it is `false`. Few
+ * primitives need it: the runtime puts the state back to before the open bar
+ * ahead of every later step, so a primitive always appends and never knows that
+ * the bar was seen before. `isTick` ("replace the head") is from the time before
+ * that. The runtime never sets it; the older primitives still branch on it.
  *
  * `stateSlots` stores Phase-4 `state.*` / `state.tick.*` slots keyed by
  * `${slotId}:state`; values flush into `stateStore` at close/dispose.
@@ -187,18 +188,20 @@ export type RuntimeContext = {
     readonly capabilities: Capabilities;
     readonly emissions: MutableRunnerEmissions;
     readonly barIndex: () => number;
-    /** This step replaces the head of the bar before it. See the type's doc. */
+    /** Always `false` under the runtime. See the type's doc. */
     isTick: boolean;
     /** This step closes its bar. See the type's doc. @since 1.22 */
     commits: boolean;
     /**
      * Per-handle drawing slot store keyed by `slotId#subId`. Allocated
-     * on first `op: "create"`; mutated by `update(patch)` to merge the
-     * patch into the slot's `state`; flagged `removed: true` on
-     * `remove()`. Cleared on `dispose`. Persists across bars.
+     * on first `op: "create"`; replaced by `update(patch)` with the
+     * patch merged into `state`; flagged `removed: true` on
+     * `remove()`. Written only through `emit/openBar.ts:setDrawingSlot`. Cleared on `dispose`. Persists across bars.
      * @since 0.3
      */
     readonly drawingSlots: Map<string, DrawingSlot>;
+    /** The open bar's output so far; `null` while every bar is closed. @since 1.22 */
+    openBar: OpenBarOutput | null;
     /**
      * Per-callsite per-bar sub-id counter. Each `draw.<kind>(...)` call
      * inside a bar reads `nextSubId(ctx, slotId)`; the counter resets

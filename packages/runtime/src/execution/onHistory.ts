@@ -10,7 +10,7 @@ import { onBarClose } from "./onBarClose.js";
 function overlapsProcessedBars(state: RunnerState, time: number): boolean {
     if (state.barIndex > 0) return time <= lastClosedTime(state.mainStream);
     const { forming } = state.mainStream;
-    return forming !== null && time < forming.time;
+    return forming !== null && time < forming.bar.time;
 }
 
 /**

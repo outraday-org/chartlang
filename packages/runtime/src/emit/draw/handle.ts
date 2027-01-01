@@ -8,6 +8,7 @@ import {
     type DrawingSlot,
     type RuntimeContext,
 } from "../../runtimeContext.js";
+import { setDrawingSlot } from "../openBar.js";
 import { pushDrawing } from "./pushDrawing.js";
 
 const OUTSIDE_CTX_MESSAGE = "draw called outside an active script step";
@@ -143,21 +144,32 @@ export function createDrawingHandle(
     let op: "create" | "update";
     if (existing === undefined) {
         slot = { handleId, kind, state: initial.state, z: initial.z, removed: false };
-        ctx.drawingSlots.set(handleId, slot);
         op = "create";
     } else {
         // Cross-bar re-entry. Merge initialState into the existing slot
         // (script-author may pass new anchors / style); resurrect if it
         // was previously removed. A re-specified `z` (non-default)
         // overrides the retained one; an omitted/`0` `z` keeps the last.
-        existing.state = mergeState(existing.state, initial.state);
-        if (initial.z !== 0) existing.z = initial.z;
-        existing.removed = false;
-        slot = existing;
+        slot = {
+            ...existing,
+            state: mergeState(existing.state, initial.state),
+            z: initial.z === 0 ? existing.z : initial.z,
+            removed: false,
+        };
         op = "update";
     }
+    setDrawingSlot(ctx, slot);
 
     emit(ctx, handleId, kind, op, slot.state, slot.z);
+
+    // A script may keep the handle in a module variable. If a tick made the
+    // drawing, the bar's next step starts without its slot but still holds the
+    // handle, so the first touch makes it again.
+    const liveSlot = (liveCtx: RuntimeContext): { slot: DrawingSlot; isNew: boolean } | null => {
+        const s = liveCtx.drawingSlots.get(handleId);
+        if (s !== undefined) return s.removed ? null : { slot: s, isNew: false };
+        return liveCtx.openBar?.slotsBefore.has(handleId) ? { slot, isNew: true } : null;
+    };
 
     return {
         id: handleId,
@@ -169,29 +181,33 @@ export function createDrawingHandle(
             // in-step `update` will fire.
             const liveCtx = ACTIVE_RUNTIME_CONTEXT.current;
             if (liveCtx === null) return;
-            const s = liveCtx.drawingSlots.get(handleId);
-            if (s === undefined || s.removed) return;
+            const live = liveSlot(liveCtx);
+            if (live === null) return;
+            const { slot: s, isNew } = live;
             // A patch may re-specify `z` inside `style`; split it out so
             // it never merges into `state.style`. A re-specified
             // non-default `z` overrides; an omitted/`0` `z` retains the
             // slot's last value.
             const split = splitZ(mergeState(s.state, patch));
-            s.state = split.state;
-            if (split.z !== 0) s.z = split.z;
-            emit(liveCtx, handleId, kind, "update", s.state, s.z);
+            const z = split.z === 0 ? s.z : split.z;
+            setDrawingSlot(liveCtx, { ...s, state: split.state, z });
+            emit(liveCtx, handleId, kind, isNew ? "create" : "update", split.state, z);
         },
         remove(): void {
             const liveCtx = ACTIVE_RUNTIME_CONTEXT.current;
             if (liveCtx === null) return;
-            const s = liveCtx.drawingSlots.get(handleId);
-            if (s === undefined || s.removed) return;
+            const live = liveSlot(liveCtx);
+            if (live === null) return;
+            const { slot: s, isNew } = live;
             // Flag-before-emit is safe: capabilities are invariant
             // mid-run, so a previously-created handle's "remove" always
             // reaches `pushDrawing`. The slot stays flagged even if a
             // future drop path swallows the emission — a removed handle
             // must never re-emit. `remove` carries the last-known `z`
             // (harmless — no render).
-            s.removed = true;
+            setDrawingSlot(liveCtx, { ...s, removed: true });
+            // Never made as far as this step goes; what a tick showed is taken back.
+            if (isNew) return;
             emit(liveCtx, handleId, kind, "remove", s.state, s.z);
         },
     };

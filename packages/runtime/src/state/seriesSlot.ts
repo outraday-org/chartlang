@@ -10,13 +10,13 @@ import { makeSeriesView } from "../seriesView.js";
  * Runtime slot behind a script-facing `state.series(init)` handle. The
  * `buffer` is the history ring (index 0 = live head); the `view` is the
  * identity-stable {@link NumberSeriesSlot} the script reads and writes;
- * `committedHead` is what the head goes back to before a later step of the same
- * bar: the value the bar STARTED with (`NaN`, or `init` on the allocation bar)
- * while it is open, its final value once it is closed.
+ * `committedHead` is the head as of the last bar close, a field of the snapshot
+ * payload that no step reads.
  *
  * Unlike the scalar `StateSlot`, there is no tentative/committed value
- * split — the head IS the tentative value and everything behind it is
- * committed.
+ * split — the head IS the tentative value and history IS committed (a bar
+ * advances the ring on its first step). What a tick wrote is undone with the
+ * ring itself, by the open bar's checkpoint.
  *
  * @since 0.9
  * @stable
@@ -114,9 +114,8 @@ export function restoreSeriesSlot(buffer: Float64RingBuffer, committedHead: numb
 }
 
 /**
- * Advance the ring for a new bar: append a fresh `NaN` head so the prior
- * committed head slides to index 1, and make `NaN` the value a later step of
- * this bar starts from. Runs once per bar, on its first step, before the
+ * Advance the ring for a new close bar: append a fresh `NaN` head so the
+ * prior committed head slides to index 1. Runs once per close, before the
  * script's compute, for every already-allocated slot.
  *
  * @since 0.9
@@ -126,12 +125,11 @@ export function restoreSeriesSlot(buffer: Float64RingBuffer, committedHead: numb
  */
 export function advanceSeriesSlot(slot: SeriesSlot): void {
     slot.buffer.append(Number.NaN);
-    slot.committedHead = Number.NaN;
 }
 
 /**
- * Commit the live head as the bar-close value. Runs once per closed bar, after
- * compute.
+ * Record the live head as the bar-close value for the snapshot. Runs once per
+ * close, after compute.
  *
  * @since 0.9
  * @stable
@@ -140,18 +138,4 @@ export function advanceSeriesSlot(slot: SeriesSlot): void {
  */
 export function commitSeriesSlot(slot: SeriesSlot): void {
     slot.committedHead = slot.buffer.at(0);
-}
-
-/**
- * Put the live head back to the value the open bar started with, before every
- * later step of that bar, so the step computes what a replay would. Does NOT
- * advance length.
- *
- * @since 0.9
- * @stable
- * @example
- *     // resetSeriesSlotHead(slot); // slot.view[0] = slot.committedHead
- */
-export function resetSeriesSlotHead(slot: SeriesSlot): void {
-    slot.buffer.replaceHead(slot.committedHead);
 }

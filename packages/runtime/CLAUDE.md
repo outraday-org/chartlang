@@ -105,25 +105,35 @@
   retaining the last finite recurrence value. The persisted slot shape is
   `alpha`, `length`, `outBuffer`, `closedEma`, `priorClosedEma`; obsolete
   `seedSum` / `seedCount` / `prevEma` / `prevClosedEma` snapshots are rejected
-  rather than read under different semantics. Tentative ticks always recompute
-  from `priorClosedEma`, so replacing a live head cannot seed a later close.
+  rather than read under different semantics. `priorClosedEma`
+  only matters to the dead replace-head branch, but the payload keeps it.
 - **A stream knows its FORMING bar, and the bar time decides every step.**
   `StreamState.forming` is the open bar at the ring head. `placeBarEvent` says
   where a tick or close lands (opens / revises / supersedes / stale) and
-  `applyBarToStream` writes it; the main stream, secondary streams and the
-  expression folds all go through these two. A step has two independent halves,
-  `advance` (append, the bar's first step) and `commit` (close the bar): the
-  opening tick only advances, the close after ticks only commits. A newer bar
-  finalizes the open one first (`execution/mainStep.ts:finalizeFormingBar`), and
-  both steps' emissions share the drain. A stale event runs nothing and reports
+  `writeBar` writes it; the main stream, secondary streams and the expression
+  folds all go through these two. A newer bar closes the open one first
+  (`execution/mainStep.ts:supersedeFormingBar`), and both steps' emissions share
+  the drain. A stale event runs nothing and reports
   `stale-bar-event` once per stream and time. History batches are taken as given.
-- **`ctx.isTick` means "replace the head", `ctx.commits` means "this step closes
-  the bar". Never read one for the other.** The opening tick has `isTick: false`
-  and the confirming close `isTick: true`. Readers outside `ta/`: `isTick` — the
-  external rings; `commits` — `barIndex` (primary, dep, sibling), the slot
-  commits, the order fold, `ta.supportResistanceZones` (close-only). `ta.*`
-  primitives read `isTick`; a slot that keeps a closed value only in its append
-  branch drifts after a bar that ticks opened.
+- **Every step is an APPEND from the state before its bar.** When a tick opens a
+  bar, `captureCheckpoint` (`checkpoint.ts`) saves what moves with that clock;
+  `writeBar` rewinds it before every later step of the bar. So no `ta.*`
+  primitive, slot or ring knows that a bar was seen before, and live equals
+  reload by construction. New mutable state on the main clock MUST be reachable
+  from `mainClockState` or the stream; state in a closure, a private field or an
+  object inside an array is invisible to the walk (replace such objects). Rings
+  rewind in constant time through `mark` / `rewind`; drawings keep their own
+  journal (`emit/openBar.ts:setDrawingSlot`, the one writer of `drawingSlots`);
+  `state.*` keeps its committed / tentative pair, `state.tick.*` is never put
+  back. `packages/conformance/src/liveParity.test.ts` holds it for the whole
+  registry and fails for a primitive without a script.
+- **A step takes back what the bar's earlier step showed and it does not**
+  (`emit/openBar.ts:settleOpenBarStep`, after the queues are final): a plot as a
+  null point, a drawing as `remove` or an `update` to its state before the bar.
+- **`ctx.isTick` is always `false` under the runtime.** The "replace the head"
+  branches of the older primitives are unreachable leftovers; do not write new
+  ones. `ctx.commits` says whether the step closes its bar; its one reader in
+  `ta/` is `ta.supportResistanceZones` (close-only).
 - **`RunnerState.barIndex` counts CLOSED bars**, so it is also the open bar's
   index. A committing step increments it. `RuntimeContext.barIndex` is a
   `() => number` closure over `state.barIndex` so primitives always
@@ -167,8 +177,7 @@
 - **`ACTIVE_RUNTIME_CONTEXT.current` is set inside try/finally
   around every `compute` invocation.** Both `onBarClose` and
   `onBarTick` reset it to `null` in `finally` so a throwing
-  compute body cannot leak the slot. `onBarTick` additionally
-  resets `state.runtimeContext.isTick = false` in `finally`.
+  compute body cannot leak the slot.
 - **`time` and `session` are frozen namespaces bound to the mount's
   `RuntimeContext`, built in `buildComputeContext.ts`, NOT module-level
   constants like `ta`.**
@@ -249,20 +258,15 @@
   (`request/streamBars.ts`) gives each materialised secondary bar a
   `point` anchored at its own `age` (`resolveBarPoint(..., offset - age,
   …)`). Drawing anchors are still ONLY `WorldPoint { time, price }`.
-- **A tick that revises the open bar does NOT touch `time` / `open`** on the
-  OHLCV buffers or the `BarView`: the bar's first tick set them. The close that
-  confirms it replaces the whole bar.
-  Only close-side and derived sources change — plus `closeTime`, which is
-  neither (see below).
+- **A tick that revises the open bar keeps its `time` / `open`**: the bar's first
+  tick set them. The close that confirms it replaces the whole bar.
 - **The host's real bar close is a SCALAR on the live `BarView`, never a
   series.** `Bar.closeTime` enters through the ONE validator
   `streamState.ts:resolveHostCloseTime`, which accepts it only when it is
   finite AND strictly after the bar it belongs to and otherwise resolves to
   `undefined` — malformed host data must never be able to turn `timeClose` into
-  an arbitrary timestamp, and it never throws on the feed path. All three write
-  paths set it (`appendBarToStream` / `replaceStreamHead` validate against
-  `rawBar.time`; `replaceTickHead` validates against the LIVE `bar.time`,
-  because a tick did not move it), so a tick may REVISE the in-progress bar's
+  an arbitrary timestamp, and it never throws on the feed path. `appendBarToStream`, the one
+  write path, sets it, so a tick may REVISE the in-progress bar's
   close without committing a bar. It is deliberately absent from
   `StreamSnapshot` and `restoreFromSnapshot` CLEARS it: it is a fact about the
   live bar, not persisted lookback, and the next feed event re-supplies it.
@@ -276,7 +280,7 @@
   mount to a stable `Series<number>` view backed by an external feed
   `Float64RingBuffer` keyed by the script input key; the host feed map is keyed
   by descriptor `name`. Close/history appends `feeds[name].values[barIndex]`
-  on a bar's first step, a later step replaces the head at the same cursor, and missing,
+  on every step (a later step of a bar after the rewind), and missing,
   short, or non-finite values write `NaN`. `setExternalSeries(feeds)` atomically
   replaces the whole feed map for subsequent computes and never merges partial
   keys. A feed's optional `offset` (1.15) is the absolute bar index of
@@ -320,8 +324,8 @@
   emitted stream and the reported position disagreeing; host idempotency is
   `dedupeKey`'s job, and because that key is payload-derived, two byte-identical
   intents in one bar deliberately share it. The sites are
-  `runComputeStep.resetBarEmissions`, the `runtime.error()` halt, both
-  `clearVisualEmissions` dep-error paths (`onBarClose` / `onBarTick`),
+  `runComputeStep.resetBarEmissions`, the `runtime.error()` halt and
+  the dep-error path in `runMainStep` (both through `clearRenderableEmissions`),
   `drain`, **`onHistory`'s accumulator** (the easiest to miss — omit it and a
   1000-bar backfill reports only the LAST bar's orders), `emissionFilter`, and
   `DepRunner.freshEmissions`. `pushOrder` returns whether it queued, which is
@@ -415,11 +419,10 @@
   `execution/runComputeStep.ts:runComputeBody` (next to the `state.*`
   hooks), so it runs once **per runner** (primary + each dep + each
   sibling) and once on the HTF expression fold ctx (`securityExprRunner.ts
-  :evaluate`) — NOT in `onBarClose`/`onBarTick`. First step of a bar: `advanceSeriesSlots`
-  (`append(NaN)`, `committedHead = NaN`) **before** compute; later steps:
-  `resetSeriesHeads` (`replaceHead(committedHead)`), so they start from what the
-  bar started with, as a replay does; a committing step ends with
-  `commitSeriesSlots` (`committedHead = at(0)`). **Order
+  :evaluate`) — NOT in `onBarClose`/`onBarTick`. Every step:
+  `advanceSeriesSlots` (`append(NaN)`) **before** compute, on rings that the
+  checkpoint has rewound. A committing step ends with `commitSeriesSlots`
+  (`committedHead = at(0)`), a field only snapshots read. **Order
   invariant:** advance-before-compute means a slot first allocated
   mid-compute on bar K is not present at advance time, so its seeded head
   (`createSeriesSlot` does `append(init)`) is not double-advanced — the
@@ -451,8 +454,8 @@
   (Pine v6), `""` for string. **Ring sizing mirrors the numeric series exactly**
   (`new ObjectRingBuffer(ctx.stream.ohlcv.close.capacity, default)`), and the
   lifecycle is byte-for-byte the numeric one — `advanceObjectSeriesSlots`
-  (append the default head) before a bar's first compute, `resetObjectSeriesHeads`
-  before its later ones, `commitObjectSeriesSlots` after the committing one — all driven from `runComputeStep.ts:runComputeBody` next to the
+  (append the default head) before every compute, `commitObjectSeriesSlots` after
+  the committing one — all driven from `runComputeStep.ts:runComputeBody` next to the
   numeric `*SeriesSlots` hooks. **Snapshots are deterministic with NO host
   variance:** bool/string `values` + `committedHead` ride verbatim (no
   `NaN`→`null` mapping the numeric buffer needs); the empty-map spread yields
@@ -566,9 +569,10 @@
   snapshot's own `StateSnapshot.barIndex` (the last bar folded in, `-1`
   when none) — exact for wrapped rings too, where the stream's `filled`
   count saturates at the ring capacity. Never re-derive the cursor from
-  `filled`. A snapshot taken while a bar is open stores it as
-  `streams[key].forming` and is version 3 (the rings and `ta.*` slots already hold
-  that bar); `lastBarTime` / `barIndex` still name the last CLOSED bar. A tick
+  `filled`. A snapshot holds closed bars only: for the
+  time of a capture `captureStateSnapshot` swaps each open bar's checkpoint in, so
+  the payload is the one from before the bar and its format does not know open
+  bars. After a restore the host sends each stream's open bar again. A tick
   that finalized a bar saves on the close cadence. Restore is `max`-guarded so it cannot rewind a runner that
   already holds more bars than the snapshot. `ScriptRunner.exportSnapshot()`
   / `importSnapshot()` are the STORE-FREE half of the same machinery —
@@ -683,11 +687,12 @@
   sampled value per HTF bar). `ta.*` inside the callback read/write
   `foldStream.taSlots`, so they accumulate on the HTF clock — the whole
   point of the feature. `pushSecondaryEvent` calls
-  `driveSecurityExpressions(ctx, streamKey, step, bar)` (where
+  `driveSecurityExpressions(ctx, streamKey, bar, commit)` (where
   `streamKey` is the composite `feedKey` the event carries) right
-  after stepping the real secondary stream: a step that **advances** appends the
-  bar + one output and increments `processedHtfCount`; any other replaces both
-  heads. The callback is captured **lazily** on the
+  after stepping the real secondary stream: the bar and one output go to the heads
+  of the fold stream and the output ring, and `processedHtfCount` counts bars, not
+  steps. Each fold stream has its own checkpoint, because catch-up can fold an open
+  bar that the secondary stream opened long before. The callback is captured **lazily** on the
   first `request.security(slotId, opts, expr)` in the main compute (the
   manifest only says "slotId X is an expression on interval I"); on capture,
   `captureAndCatchUp` replays the already-buffered real secondary stream
@@ -1000,8 +1005,8 @@
   (clearing the parent's queues), then iterate `state.depRunners`
   followed by `state.siblingRunners`, then drive the primary via
   `runComputeBody` (NOT `runComputeStep` — that resets again).
-  `DepOutputStore.beginBar()` runs after the parent reset; its rings append on a
-  bar's first step and replace the head on later ones. Single-
+  `DepOutputStore.beginBar()` runs after the parent reset; its rings are part of the
+  main clock's checkpoint. Single-
   script runners pass through with empty `depRunners`/`siblingRunners`
   arrays and a `null` store. Dep halts flip `state.depErroredThisBar`
   which clears the primary's plots/drawings/alerts/alertConditions/

@@ -5,40 +5,60 @@ import type { Bar } from "@invinite-org/chartlang-core";
 
 import type { RunnerState } from "../createScriptRunner.js";
 import { runDepStep, runSiblingStep } from "../dep/index.js";
-import { pushDiagnostic } from "../emit/index.js";
+import { pushDiagnostic, settleOpenBarStep } from "../emit/index.js";
 import { advanceExternalSeriesFeeds } from "../inputs/externalSeriesFeeds.js";
 import type { MutableRunnerEmissions } from "../runtimeContext.js";
 import {
-    type BarStep,
     type StreamState,
-    applyBarToStream,
     lastClosedTime,
     updateFallbackViewport,
+    writeBar,
 } from "../streamState.js";
 import type { EventKind } from "../views/index.js";
-import { clearRenderableEmissions, resetBarEmissions, runComputeBody } from "./runComputeStep.js";
+import {
+    type BarStep,
+    clearRenderableEmissions,
+    resetBarEmissions,
+    runComputeBody,
+} from "./runComputeStep.js";
+
+/** Everything besides the stream that moves with the main clock. */
+function mainClockState(state: RunnerState): ReadonlyArray<unknown> {
+    const runners = [state, ...[...state.depRunners, ...state.siblingRunners].map((r) => r.state)];
+    return [
+        ...(state.depOutputStore?.buffers() ?? []),
+        ...runners.flatMap(({ runtimeContext: ctx }) => [
+            ctx.seriesSlots,
+            ctx.objectSeriesSlots,
+            ctx.externalSeriesSlots,
+            ctx.drawingBucketCounters,
+        ]),
+    ];
+}
 
 /**
- * Run one step of the main stream over the bar its rings already hold:
- * external feeds, deps and siblings (none for single-script callers), then the
- * primary's `compute`. If a dep halted, the primary's renderable queues are
- * dropped (diagnostics stay). `barIndex` advances when the step commits, and
- * only then. Errors thrown by `compute` propagate; the host owns containment.
+ * Run one step of the main stream: write the bar, advance the external feeds, run
+ * deps and siblings (none for single-script callers), then the primary's
+ * `compute`. If a dep halted, the primary's renderable queues are dropped
+ * (diagnostics stay). `barIndex` advances when the step commits, and only then.
+ * Errors thrown by `compute` propagate; the host owns containment.
  *
  * @since 1.22
  * @example
- *     // await runMainStep(state, "tick", { advance: true, commit: false });
+ *     // await runMainStep(state, bar, "tick", false);
  */
 export async function runMainStep(
     state: RunnerState,
+    rawBar: Bar,
     eventKind: EventKind,
-    step: BarStep,
+    commit: boolean,
 ): Promise<void> {
+    const step: BarStep = { commit, revises: state.mainStream.forming !== null };
+    writeBar(state.mainStream, rawBar, commit, () => mainClockState(state));
     advanceExternalSeriesFeeds(
         state.runtimeContext.externalSeriesSlots,
         state.runtimeContext.externalSeriesFeeds,
         state.barIndex,
-        !step.advance,
     );
     updateFallbackViewport(state.mainStream);
 
@@ -58,7 +78,8 @@ export async function runMainStep(
     if (state.depErroredThisBar) {
         clearRenderableEmissions(state);
     }
-    if (step.commit) state.barIndex += 1;
+    settleOpenBarStep(state.runtimeContext, commit);
+    if (commit) state.barIndex += 1;
 }
 
 /**
@@ -69,20 +90,19 @@ export async function runMainStep(
  *
  * @since 1.22
  * @example
- *     // await finalizeFormingBar(state, newerBar, "tick", step);
+ *     // await supersedeFormingBar(state, openBar, newerBar, "tick", false);
  */
-export async function finalizeFormingBar(
+export async function supersedeFormingBar(
     state: RunnerState,
+    openBar: Bar,
     newerBar: Bar,
     eventKind: EventKind,
-    step: BarStep,
+    commit: boolean,
 ): Promise<void> {
-    state.mainStream.forming = null;
-    await runMainStep(state, "close", { advance: false, commit: true });
+    await runMainStep(state, openBar, "close", true);
     const closed: MutableRunnerEmissions = { ...state.emissions };
 
-    applyBarToStream(state.mainStream, newerBar, step);
-    await runMainStep(state, eventKind, step);
+    await runMainStep(state, newerBar, eventKind, commit);
     const now = state.emissions;
     now.plots = [...closed.plots, ...now.plots];
     now.drawings = [...closed.drawings, ...now.drawings];
@@ -114,7 +134,7 @@ export function reportStaleBarEvent(
     const where = streamKey === null ? "the main stream" : `secondary stream "${streamKey}"`;
     const reason =
         stream.forming !== null && !(time <= stream.forming.closedTime)
-            ? `the forming bar is ${stream.forming.time}`
+            ? `the forming bar is ${stream.forming.bar.time}`
             : `the last closed bar is ${lastClosedTime(stream)}`;
     pushDiagnostic(state.emissions, {
         kind: "diagnostic",

@@ -18,7 +18,6 @@ import {
     createScriptRunner,
 } from "../createScriptRunner.js";
 import type { PersistentStateStore } from "../persistentStateStore.js";
-import { validateSnapshot } from "../persistentStateStore.validate.js";
 
 const MINUTE = 60_000;
 const CAPABILITIES: Capabilities = {
@@ -552,7 +551,7 @@ describe("forming bar: history", () => {
             tick(bar(1, 7, "1D"), "1D"),
             tick(bar(2, 8, "1D"), "1D"),
         ]);
-        expect(runner.exportSnapshot()?.streams["1D"]?.filled).toBe(4);
+        expect(runner.exportSnapshot()?.streams["1D"]?.filled).toBe(3);
         expect(await play(runner, [history([bar(0, 10), bar(1, 20)])])).toEqual({
             "daily@0": 6,
             "daily@1": 7,
@@ -596,44 +595,35 @@ describe("forming bar: snapshots", () => {
             await play(before, events.slice(0, cut), picture);
             const after = mount({ compiled: persisted });
             after.importSnapshot(clone(before.exportSnapshot()));
-            expect(await play(after, events.slice(cut), picture)).toEqual(uninterrupted);
+            // A snapshot holds closed bars, so the host sends each open bar again.
+            const open = new Map(events.slice(0, cut).map((event) => [event.streamKey, event]));
+            const again = ["1D", undefined].flatMap((key) => open.get(key) ?? []);
+            const resumed = [...again.filter(({ kind }) => kind === "tick"), ...events.slice(cut)];
+            expect(await play(after, resumed, picture)).toEqual(uninterrupted);
         }
     });
 
-    it("names the last closed bar and is version 3 only while a bar is open", async () => {
+    it("holds closed bars only: the same snapshot before and during an open bar", async () => {
+        const events = securityEvents("closes").slice(0, 9);
+        const runner = mount({ compiled: persisted });
+        await play(runner, events);
+        const before = JSON.stringify(runner.exportSnapshot());
+        for (const [i, close_] of [70, 1, 44].entries()) {
+            await play(runner, [tick(bar(20, close_, "1D"), "1D"), tick(bar(20, close_ + i))]);
+            expect(JSON.stringify(runner.exportSnapshot())).toBe(before);
+        }
+        // Taking it disturbs nothing: the open bar goes on.
+        expect(await play(runner, [close(bar(20, 50))])).toMatchObject({ "daily@6": 44 });
+    });
+
+    it("has no bar while the first one is open", async () => {
         const runner = mount({ compiled: README });
         await play(runner, [tick(bar(5, 10))]);
         expect(runner.exportSnapshot()).toMatchObject({
-            snapshotVersion: 3,
+            snapshotVersion: 2,
             lastBarTime: 0,
             barIndex: -1,
-            streams: { "1m": { forming: { time: 5 * MINUTE, closedTime: null } } },
         });
-        await play(runner, [close(bar(5, 10)), tick(bar(6, 20))]);
-        expect(runner.exportSnapshot()).toMatchObject({
-            snapshotVersion: 3,
-            lastBarTime: 5 * MINUTE,
-            barIndex: 0,
-            streams: { "1m": { forming: { time: 6 * MINUTE, closedTime: 5 * MINUTE } } },
-        });
-        await play(runner, [close(bar(6, 20))]);
-        const closed = runner.exportSnapshot();
-        expect(closed).toMatchObject({ snapshotVersion: 2, lastBarTime: 6 * MINUTE });
-        expect(closed?.streams["1m"]).not.toHaveProperty("forming");
-    });
-
-    it("refuses a snapshot whose version and open bar disagree", async () => {
-        const runner = mount({ compiled: README });
-        await play(runner, [close(bar(5, 10)), tick(bar(6, 20))]);
-        const open = clone(runner.exportSnapshot());
-        const stream = open.streams["1m"];
-        expect(validateSnapshot(open)).toBe(true);
-        expect(validateSnapshot({ ...open, snapshotVersion: 2 })).toBe(false);
-        for (const forming of [undefined, null, { time: "6" }, { time: 1, closedTime: 1 }]) {
-            expect(validateSnapshot({ ...open, streams: { "1m": { ...stream, forming } } })).toBe(
-                false,
-            );
-        }
     });
 
     it("commits once: a forming close on a copy, the real close on the original", async () => {
@@ -689,7 +679,7 @@ describe("forming bar: snapshots", () => {
         expect(saved).toEqual([]);
         await runner.onBarTick(bar(1, 20));
         expect(saved.map((s) => [s.lastBarTime, s.barIndex, s.snapshotVersion])).toEqual([
-            [0, 0, 3],
+            [0, 0, 2],
         ]);
         await runner.push(close(bar(0, 10)));
         expect(saved).toHaveLength(1);

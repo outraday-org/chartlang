@@ -11,7 +11,7 @@ import type {
 } from "@invinite-org/chartlang-core";
 
 import type { RunnerState } from "./createScriptRunner.js";
-import { finiteOrNull } from "./bufferSnapshot.js";
+import { discardTentativeState } from "./execution/runComputeStep.js";
 import { pushDiagnostic } from "./emit/index.js";
 import { validateSnapshot } from "./persistentStateStore.validate.js";
 import { type StreamState, createStreamState } from "./streamState.js";
@@ -118,13 +118,6 @@ function captureDependencies(
     return Object.freeze(out);
 }
 
-// The start of the last closed bar; `0`, like a fresh `BarView`, before one.
-function confirmedBarTime(stream: StreamState): number {
-    return stream.forming === null
-        ? stream.bar.time
-        : (finiteOrNull(stream.forming.closedTime) ?? 0);
-}
-
 /**
  * Capture the runner's current stream + per-runner state-slot snapshot.
  *
@@ -141,9 +134,9 @@ function confirmedBarTime(stream: StreamState): number {
  * what `StateSnapshot.barIndex` carries, hence `-1` on a runner that has
  * not closed a bar yet.
  *
- * While a bar is open the rings and the `ta.*` slots already hold it, so it is
- * stored as `streams[key].forming` and the snapshot is version 3; the next tick
- * or close of that bar continues where this runner was.
+ * Nothing of an open bar is in the snapshot: for the time of the capture its
+ * clock is put back to before that bar. A restored runner takes the bar up again
+ * with the next tick or close of it.
  *
  * @since 0.5 — widened to per-runner sections in 0.7, stamps `barIndex` in 1.10.
  * @internal
@@ -153,16 +146,28 @@ function confirmedBarTime(stream: StreamState): number {
  *     void captured;
  */
 export function captureStateSnapshot(state: RunnerState, savedAt: number): StateSnapshot | null {
+    const streams = [state.mainStream, ...state.runtimeContext.secondaryStreams.values()];
+    const open = streams.flatMap(({ forming }) => (forming === null ? [] : [forming.before]));
+    const runners = [...state.depRunners, ...state.siblingRunners].map((runner) => runner.state);
+    for (const runner of [state, ...runners]) discardTentativeState(runner);
+    for (const before of open) before.swap();
+    try {
+        return captureClosedBars(state, savedAt);
+    } finally {
+        for (const before of open) before.swap();
+    }
+}
+
+function captureClosedBars(state: RunnerState, savedAt: number): StateSnapshot | null {
     const streams = captureStreams(state);
     const siblings = captureSiblings(state);
     const dependencies = captureDependencies(state);
-    const holdsOpenBar = Object.values(streams).some((stream) => stream.forming !== undefined);
     const candidate: StateSnapshot = {
-        lastBarTime: confirmedBarTime(state.mainStream),
+        lastBarTime: state.mainStream.bar.time,
         barIndex: state.barIndex - 1,
         streams,
         savedAt,
-        snapshotVersion: holdsOpenBar ? 3 : 2,
+        snapshotVersion: 2,
         primary: {
             slots: primarySectionSlots(state),
             ...orderPositionSection(state.runtimeContext),
@@ -372,7 +377,7 @@ export function restoreStateSnapshot(state: RunnerState, snapshot: StateSnapshot
                 ) {
                     throw new SnapshotError("support-resistance-snapshot-stream-mismatch");
                 }
-            if (confirmedBarTime(stagedMain) !== snapshot.lastBarTime)
+            if (stagedMain.bar.time !== snapshot.lastBarTime)
                 throw new SnapshotError("support-resistance-snapshot-clock-mismatch");
             for (const [key, secondary] of state.runtimeContext.secondaryStreams) {
                 const secondarySnapshot = snapshot.streams[key];
@@ -404,7 +409,8 @@ export function restoreStateSnapshot(state: RunnerState, snapshot: StateSnapshot
         runner.state.barIndex = state.barIndex;
         runner.state.hasTentativeState = true;
     }
-    // Whatever the snapshot's last step left uncommitted stays out of the next.
+    // Runtimes before 1.22 could save in the middle of a bar, with the tentative
+    // `state.*` values of its last tick; the next step must not see them.
     state.hasTentativeState = true;
     if (stream !== undefined) {
         state.mainStream.restoreFromSnapshot(stream);

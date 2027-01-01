@@ -37,9 +37,8 @@ export type ObjectSeriesSlotView<T> = MutableSlot<T> & Series<T>;
  * `state.stringSeries(init)` handle — the non-numeric analogue of
  * {@link SeriesSlot}. The `buffer` is an {@link ObjectRingBuffer} (index 0 =
  * live head, out-of-range reads return the element default); the `view` is the
- * identity-stable writable+indexable handle; `committedHead` snapshots the head
- * as of the last bar close so a tick can reset the live head before the script
- * refines it. Mirrors the numeric series lifecycle exactly — only the element
+ * identity-stable writable+indexable handle; `committedHead` is the head
+ * as of the last bar close, a snapshot field that no step reads. Mirrors the numeric series lifecycle exactly — only the element
  * type and the out-of-range default differ.
  *
  * @since 1.5
@@ -156,14 +155,11 @@ export function restoreObjectSeriesSlot<T>(
  */
 export function advanceObjectSeriesSlot<T>(slot: ObjectSeriesSlot<T>): void {
     slot.buffer.append(slot.buffer.defaultValue);
-    slot.committedHead = slot.buffer.defaultValue;
 }
 
 /**
- * Commit the live head as the bar-close value, so the next close's
- * {@link advanceObjectSeriesSlot} retains it and a subsequent tick's
- * {@link resetObjectSeriesSlotHead} restores it. Runs once per close, after
- * compute.
+ * Record the live head as the bar-close value for the snapshot. Runs once per
+ * close, after compute.
  *
  * @since 1.5
  * @stable
@@ -172,18 +168,4 @@ export function advanceObjectSeriesSlot<T>(slot: ObjectSeriesSlot<T>): void {
  */
 export function commitObjectSeriesSlot<T>(slot: ObjectSeriesSlot<T>): void {
     slot.committedHead = slot.buffer.at(0);
-}
-
-/**
- * Reset the live head to the last committed value at the start of a tick, so a
- * tick that re-writes refines from the committed baseline and a tick that does
- * not write reads the committed head. Does NOT advance length.
- *
- * @since 1.5
- * @stable
- * @example
- *     // resetObjectSeriesSlotHead(slot); // slot.view[0] = slot.committedHead
- */
-export function resetObjectSeriesSlotHead<T>(slot: ObjectSeriesSlot<T>): void {
-    slot.buffer.replaceHead(slot.committedHead);
 }

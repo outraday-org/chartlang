@@ -60,7 +60,7 @@ const arbBar = fc.record({
     interval: fc.constantFrom("1m", "5m"),
 });
 
-describe("onBarTick — head replacement (no length advance)", () => {
+describe("onBarTick — one bar, however many ticks", () => {
     it("replaces head slot but does not advance length on close-side buffers", async () => {
         const beforeTick: Record<string, number> = {};
         const afterTick: Record<string, number> = {};
@@ -90,7 +90,8 @@ describe("onBarTick — head replacement (no length advance)", () => {
         });
         await runner.onBarTick(makeBar(0));
         await runner.onBarTick(makeBar(0, { close: 200 }));
-        expect(seenIsTick).toEqual([false, true]);
+        // Every step appends: the state is back to before the bar.
+        expect(seenIsTick).toEqual([false, false]);
         expect(beforeTick).toEqual(afterTick);
     });
 
