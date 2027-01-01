@@ -115,6 +115,8 @@ describe("snapshotFidelityOf", () => {
                 plot(ta.wma(bar.close, 3));
                 plot(ta.atr(3));
                 plot(ta.highest(bar.high, 3));
+                plot(ta.fixedRangeVolumeProfile({ from: 0, to: 1 }).poc);
+                plot(ta.anchoredVolumeProfile({ anchor: 0 }).poc);
             `),
                 "kinds.chart.ts",
             );
@@ -149,7 +151,7 @@ describe("snapshotFidelityOf", () => {
                 .filter(([slotKey]) => slotKey.startsWith("ta:"))
                 .map(([, value]) => (value as { kind: string }).kind)
                 .sort();
-            expect(kinds).toEqual(["ta.ema", "ta.rsi", "ta.sma"]);
+            expect(kinds).toEqual(["ta.ema", "ta.fixedRangeVolumeProfile", "ta.rsi", "ta.sma"]);
         },
         COMPILE_TIMEOUT,
     );

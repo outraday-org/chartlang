@@ -12955,19 +12955,14 @@ function fisher(slotId, length, _opts) {
   return slot.result;
 }
 
-// ../runtime/dist/ta/fixedRangeVolumeProfile.js
-function getCtx48() {
-  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
-  if (ctx === null) {
-    throw new Error("ta.fixedRangeVolumeProfile called outside an active script step");
-  }
-  return ctx;
-}
-function initSlot46(capacity) {
-  const core = createVolumeProfileCore(capacity);
+// ../runtime/dist/ta/fixed-range/slot.js
+var FIXED_RANGE_SLOT_KIND = "ta.fixedRangeVolumeProfile";
+function createFixedRangeSlot(core) {
   const slot = {
     ...core,
-    frozen: null,
+    kind: FIXED_RANGE_SLOT_KIND,
+    finished: null,
+    restored: false,
     result: Object.freeze({
       get buckets() {
         return slot.buckets;
@@ -12979,6 +12974,15 @@ function initSlot46(capacity) {
     shiftedResults: /* @__PURE__ */ new Map()
   };
   return slot;
+}
+
+// ../runtime/dist/ta/fixedRangeVolumeProfile.js
+function getCtx48() {
+  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
+  if (ctx === null) {
+    throw new Error("ta.fixedRangeVolumeProfile called outside an active script step");
+  }
+  return ctx;
 }
 function resultForOffset4(slot, offset) {
   if (offset === 0)
@@ -12996,6 +13000,9 @@ function resultForOffset4(slot, offset) {
     slot.shiftedResults.set(offset, cached);
   }
   return cached;
+}
+function isMadeFor(finished, { from, to }, { rowSize, valueAreaPct }) {
+  return finished !== null && finished.from === from && finished.to === to && finished.rowSize === rowSize && finished.valueAreaPct === valueAreaPct;
 }
 function diagnoseInvertedRange(ctx, slotId) {
   const key = `fixed-range-inverted|${slotId}`;
@@ -13015,22 +13022,27 @@ function fixedRangeVolumeProfile(slotId, opts) {
   const ctx = getCtx48();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot46(ctx.stream.ohlcv.close.capacity);
+    slot = createFixedRangeSlot(createVolumeProfileCore(ctx.stream.ohlcv.close.capacity));
     ctx.stream.taSlots.set(slotId, slot);
   }
+  const { from, to, bucketColor } = opts;
+  const config = volumeProfileConfigFromOpts(opts);
+  if (slot.restored) {
+    slot.restored = false;
+    if (!isMadeFor(slot.finished, opts, config))
+      slot.finished = null;
+  }
   let snapshot6 = emptyVolumeProfileSnapshot();
-  if (opts.from > opts.to) {
+  if (from > to) {
     diagnoseInvertedRange(ctx, slotId);
-    slot.frozen = null;
-  } else if (ctx.stream.bar.time < opts.from) {
-    slot.frozen = null;
-  } else if (ctx.stream.bar.time > opts.to && slot.frozen !== null) {
-    snapshot6 = slot.frozen;
+    slot.finished = null;
+  } else if (ctx.stream.bar.time < from) {
+    slot.finished = null;
+  } else if (ctx.stream.bar.time > to && slot.finished !== null) {
+    snapshot6 = slot.finished.profile;
   } else {
-    const { from, to, bucketColor } = opts;
     const { ohlcv, bar } = ctx.stream;
     const before = (time3) => time3 < from;
-    const config = volumeProfileConfigFromOpts(opts);
     snapshot6 = bar.time <= to ? resolveProfileWindow({
       core: slot,
       ohlcv,
@@ -13044,8 +13056,10 @@ function fixedRangeVolumeProfile(slotId, opts) {
       bucketColor,
       config
     });
-    if (ctx.stream.bar.time >= opts.to)
-      slot.frozen = snapshot6;
+    if (bar.time >= to) {
+      const { rowSize, valueAreaPct } = config;
+      slot.finished = { from, to, rowSize, valueAreaPct, profile: snapshot6 };
+    }
   }
   commitVolumeProfileSnapshot(slot, ctx.isTick, snapshot6);
   emitVolumeProfileHistogram(ctx, slotId, "Fixed Range Volume Profile", snapshot6.poc, snapshot6.buckets);
@@ -13060,7 +13074,7 @@ function getCtx49() {
   }
   return ctx;
 }
-function initSlot47(length, capacity) {
+function initSlot46(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -13099,7 +13113,7 @@ function highestbars(slotId, source, length, _opts) {
   const ctx = getCtx49();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot47(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot46(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -13120,7 +13134,7 @@ function getCtx50() {
   }
   return ctx;
 }
-function initSlot48(length, annualisationFactor, capacity) {
+function initSlot47(length, annualisationFactor, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -13232,7 +13246,7 @@ function historicalVolatility(slotId, source, length, opts) {
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     const annualisationFactor = opts?.annualisationFactor ?? DEFAULT_ANNUALISATION_FACTOR;
-    slot = initSlot48(length, annualisationFactor, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot47(length, annualisationFactor, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -13298,7 +13312,7 @@ function delayedValue(delay, displacement) {
     return Number.NaN;
   return delay.at(displacement);
 }
-function initSlot49(capacity, conversionLength, baseLength, leadingSpanBLength, displacement) {
+function initSlot48(capacity, conversionLength, baseLength, leadingSpanBLength, displacement) {
   const tenkanBuffer = new Float64RingBuffer(capacity);
   const kijunBuffer = new Float64RingBuffer(capacity);
   const senkouABuffer = new Float64RingBuffer(capacity);
@@ -13354,7 +13368,7 @@ function ichimoku(slotId, opts) {
   const bar = ctx.stream.bar;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot49(ctx.stream.ohlcv.close.capacity, conversionLength, baseLength, leadingSpanBLength, displacement);
+    slot = initSlot48(ctx.stream.ohlcv.close.capacity, conversionLength, baseLength, leadingSpanBLength, displacement);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const tenkanHi = highest(`${slotId}/tenkanHigh`, bar.high, conversionLength).current;
@@ -13400,7 +13414,7 @@ function getCtx53() {
   }
   return ctx;
 }
-function initSlot50(length, fastLength, slowLength, capacity) {
+function initSlot49(length, fastLength, slowLength, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -13450,7 +13464,7 @@ function kama(slotId, source, opts) {
   const slowLength = opts?.slowLength ?? DEFAULT_SLOW2;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot50(length, fastLength, slowLength, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot49(length, fastLength, slowLength, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -13479,7 +13493,7 @@ function getCtx54() {
   }
   return ctx;
 }
-function initSlot51(length, multiplier, maType, capacity) {
+function initSlot50(length, multiplier, maType, capacity) {
   return {
     upperBuffer: new Float64RingBuffer(capacity),
     lowerBuffer: new Float64RingBuffer(capacity),
@@ -13508,7 +13522,7 @@ function keltner(slotId, opts) {
   const maType = opts?.maType ?? DEFAULT_MA_TYPE2;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot51(length, multiplier, maType, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot50(length, multiplier, maType, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const close2 = ctx.stream.bar.close;
@@ -13553,7 +13567,7 @@ function getCtx55() {
   }
   return ctx;
 }
-function initSlot52(capacity) {
+function initSlot51(capacity) {
   const klingerBuf = new Float64RingBuffer(capacity);
   return {
     result: null,
@@ -13603,7 +13617,7 @@ function klinger(slotId, opts) {
   const signalLength = opts?.signalLength ?? DEFAULT_SIGNAL_LENGTH;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot52(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot51(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -13745,7 +13759,7 @@ function getCtx57() {
   }
   return ctx;
 }
-function initSlot53(length, capacity) {
+function initSlot52(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -13784,7 +13798,7 @@ function lowestbars(slotId, source, length, _opts) {
   const ctx = getCtx57();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot53(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot52(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -13804,7 +13818,7 @@ function getCtx58() {
   }
   return ctx;
 }
-function initSlot54(length, capacity) {
+function initSlot53(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   const xMean = (length - 1) / 2;
   let sumXX = 0;
@@ -13858,7 +13872,7 @@ function lsma(slotId, source, length, _opts) {
   const ctx = getCtx58();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot54(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot53(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -13930,7 +13944,7 @@ function getCtx60() {
   }
   return ctx;
 }
-function initSlot55(capacity, signalSeries, signalBuf) {
+function initSlot54(capacity, signalSeries, signalBuf) {
   const macdBuf = new Float64RingBuffer(capacity);
   const histBuf = new Float64RingBuffer(capacity);
   return {
@@ -13976,7 +13990,7 @@ function macd(slotId, source, opts) {
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     const emaSlot = ctx.stream.taSlots.get(signalSlotId);
-    slot = initSlot55(ctx.stream.ohlcv.close.capacity, signalSeries, emaSlot.outBuffer);
+    slot = initSlot54(ctx.stream.ohlcv.close.capacity, signalSeries, emaSlot.outBuffer);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const sig = signalSeries.current;
@@ -14001,7 +14015,7 @@ function getCtx61() {
   }
   return ctx;
 }
-function initSlot56(emaLength, sumLength, capacity) {
+function initSlot55(emaLength, sumLength, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14074,7 +14088,7 @@ function massIndex(slotId, opts) {
   if (slot === void 0) {
     const emaLength = opts?.emaLength ?? DEFAULT_EMA_LENGTH;
     const sumLength = opts?.sumLength ?? DEFAULT_SUM_LENGTH;
-    slot = initSlot56(emaLength, sumLength, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot55(emaLength, sumLength, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const range = ctx.stream.bar.high - ctx.stream.bar.low;
@@ -14099,7 +14113,7 @@ function getCtx62() {
   }
   return ctx;
 }
-function initSlot57(length, capacity) {
+function initSlot56(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14149,7 +14163,7 @@ function mcginley(slotId, source, length, _opts) {
   const ctx = getCtx62();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot57(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot56(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const value = compute3(slot, readSourceValue(source), ctx.isTick);
@@ -14168,7 +14182,7 @@ function getCtx63() {
   }
   return ctx;
 }
-function initSlot58(length, capacity) {
+function initSlot57(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14212,7 +14226,7 @@ function median(slotId, source, length, _opts) {
   const ctx = getCtx63();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot58(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot57(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -14232,7 +14246,7 @@ function getCtx64() {
   }
   return ctx;
 }
-function initSlot59(length, capacity) {
+function initSlot58(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14280,7 +14294,7 @@ function mfi(slotId, length, opts) {
   const ctx = getCtx64();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot59(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot58(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const offset = opts?.offset ?? 0;
@@ -14350,7 +14364,7 @@ function getCtx66() {
   }
   return ctx;
 }
-function initSlot60(capacity) {
+function initSlot59(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14396,7 +14410,7 @@ function netVolume(slotId, opts) {
   const ctx = getCtx66();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot60(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot59(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const offset = opts?.offset ?? 0;
@@ -14426,7 +14440,7 @@ function getCtx67() {
   }
   return ctx;
 }
-function initSlot61(capacity) {
+function initSlot60(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14473,7 +14487,7 @@ function nvi(slotId, opts) {
   const ctx = getCtx67();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot61(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot60(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const offset = opts?.offset ?? 0;
@@ -14511,7 +14525,7 @@ function getCtx68() {
   }
   return ctx;
 }
-function initSlot62(capacity) {
+function initSlot61(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14546,7 +14560,7 @@ function obv(slotId, _opts) {
   const ctx = getCtx68();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot62(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot61(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -14580,7 +14594,7 @@ function getCtx69() {
   }
   return ctx;
 }
-function initSlot63(capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength, breakRule) {
+function initSlot62(capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength, breakRule) {
   const highBuffer = new Float64RingBuffer(capacity);
   const lowBuffer = new Float64RingBuffer(capacity);
   const lastHighBuffer = new Float64RingBuffer(capacity);
@@ -14694,7 +14708,7 @@ function pivotsHighLow(slotId, opts) {
     const lowLeftLength = resolveLength(opts?.lowLeftLength, opts?.leftLength, DEFAULT_LEFT);
     const lowRightLength = resolveLength(opts?.lowRightLength, opts?.rightLength, DEFAULT_RIGHT);
     const breakRule = opts?.breakRule === "close" ? "close" : "wick";
-    slot = initSlot63(ctx.stream.ohlcv.close.capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength, breakRule);
+    slot = initSlot62(ctx.stream.ohlcv.close.capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength, breakRule);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -14841,7 +14855,7 @@ function computeLevelsFrom(prevHigh, prevLow, prevClose, system) {
   }
   return FORMULA_DISPATCH[system](prevHigh, prevLow, prevClose);
 }
-function initSlot64(capacity, system) {
+function initSlot63(capacity, system) {
   const ppBuffer = new Float64RingBuffer(capacity);
   const r1Buffer = new Float64RingBuffer(capacity);
   const s1Buffer = new Float64RingBuffer(capacity);
@@ -14975,7 +14989,7 @@ function pivotsStandard(slotId, opts) {
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     const system = opts?.system ?? DEFAULT_SYSTEM;
-    slot = initSlot64(ctx.stream.ohlcv.close.capacity, system);
+    slot = initSlot63(ctx.stream.ohlcv.close.capacity, system);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -15129,7 +15143,7 @@ function getCtx72() {
   }
   return ctx;
 }
-function initSlot65(capacity, signalSeries, signalBuf) {
+function initSlot64(capacity, signalSeries, signalBuf) {
   const ppoBuf = new Float64RingBuffer(capacity);
   const histBuf = new Float64RingBuffer(capacity);
   return {
@@ -15178,7 +15192,7 @@ function ppo(slotId, source, opts) {
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     const emaSlot = ctx.stream.taSlots.get(signalSlotId);
-    slot = initSlot65(ctx.stream.ohlcv.close.capacity, signalSeries, emaSlot.outBuffer);
+    slot = initSlot64(ctx.stream.ohlcv.close.capacity, signalSeries, emaSlot.outBuffer);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const sig = signalSeries.current;
@@ -15206,7 +15220,7 @@ function getCtx73() {
   }
   return ctx;
 }
-function initSlot66(capacity, accStart, accStep, accMax) {
+function initSlot65(capacity, accStart, accStep, accMax) {
   const sarBuffer = new Float64RingBuffer(capacity);
   const directionBuffer = new Float64RingBuffer(capacity);
   return {
@@ -15370,7 +15384,7 @@ function psar(slotId, opts) {
     const accStart = opts?.accelerationStart ?? DEFAULT_ACC_START;
     const accStep = opts?.accelerationStep ?? DEFAULT_ACC_STEP;
     const accMax = opts?.accelerationMax ?? DEFAULT_ACC_MAX;
-    slot = initSlot66(ctx.stream.ohlcv.close.capacity, accStart, accStep, accMax);
+    slot = initSlot65(ctx.stream.ohlcv.close.capacity, accStart, accStep, accMax);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const high = +ctx.stream.bar.high;
@@ -15397,7 +15411,7 @@ function getCtx74() {
   }
   return ctx;
 }
-function initSlot67(capacity) {
+function initSlot66(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -15444,7 +15458,7 @@ function pvi(slotId, opts) {
   const ctx = getCtx74();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot67(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot66(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const offset = opts?.offset ?? 0;
@@ -15478,7 +15492,7 @@ function getCtx75() {
   }
   return ctx;
 }
-function initSlot68(capacity, signalSeries, signalBuf) {
+function initSlot67(capacity, signalSeries, signalBuf) {
   const pvoBuf = new Float64RingBuffer(capacity);
   const histBuf = new Float64RingBuffer(capacity);
   return {
@@ -15527,7 +15541,7 @@ function pvo(slotId, opts) {
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     const emaSlot = ctx.stream.taSlots.get(signalSlotId);
-    slot = initSlot68(ctx.stream.ohlcv.close.capacity, signalSeries, emaSlot.outBuffer);
+    slot = initSlot67(ctx.stream.ohlcv.close.capacity, signalSeries, emaSlot.outBuffer);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const sig = signalSeries.current;
@@ -15550,7 +15564,7 @@ function getCtx76() {
   }
   return ctx;
 }
-function initSlot69(capacity) {
+function initSlot68(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -15596,7 +15610,7 @@ function pvt(slotId, opts) {
   const ctx = getCtx76();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot69(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot68(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const offset = opts?.offset ?? 0;
@@ -15625,7 +15639,7 @@ function getCtx77() {
   }
   return ctx;
 }
-function initSlot70(length, capacity) {
+function initSlot69(length, capacity) {
   const outBuffer = new RingBuffer(capacity);
   return {
     outBuffer,
@@ -15658,7 +15672,7 @@ function rising(slotId, source, length) {
   const ctx = getCtx77();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot70(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot69(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -15678,7 +15692,7 @@ function getCtx78() {
   }
   return ctx;
 }
-function initSlot71(length, capacity) {
+function initSlot70(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -15710,7 +15724,7 @@ function roc(slotId, source, length, _opts) {
   const ctx = getCtx78();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot71(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot70(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -15731,7 +15745,7 @@ function getCtx79() {
   }
   return ctx;
 }
-function initSlot72(length, capacity) {
+function initSlot71(length, capacity) {
   const rvgiBuf = new Float64RingBuffer(capacity);
   const signalBuf = new Float64RingBuffer(capacity);
   return {
@@ -15763,7 +15777,7 @@ function rvgi(slotId, opts) {
   const length = opts?.length ?? DEFAULT_LENGTH7;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot72(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot71(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -15821,7 +15835,7 @@ function getCtx80() {
   }
   return ctx;
 }
-function initSlot73(length, capacity) {
+function initSlot72(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -15924,7 +15938,7 @@ function rvi(slotId, source, length, opts) {
   const ctx = getCtx80();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot73(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot72(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -16325,7 +16339,7 @@ function getCtx81() {
   }
   return ctx;
 }
-function initSlot74(capacity) {
+function initSlot73(capacity) {
   const core = createVolumeProfileCore(capacity);
   const slot = {
     ...core,
@@ -16411,7 +16425,7 @@ function sessionVolumeProfile(slotId, opts) {
   const ctx = getCtx81();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot74(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot73(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const sessionStart = resolveSessionStart(ctx, slotId, opts);
@@ -16610,7 +16624,7 @@ function getCtx85() {
   }
   return ctx;
 }
-function initSlot75(capacity, length, multiplier) {
+function initSlot74(capacity, length, multiplier) {
   const lineBuffer = new Float64RingBuffer(capacity);
   const directionBuffer = new Float64RingBuffer(capacity);
   const bullBuffer = new Float64RingBuffer(capacity);
@@ -16700,7 +16714,7 @@ function supertrend(slotId, opts) {
   if (slot === void 0) {
     const length = opts?.length ?? DEFAULT_LENGTH8;
     const multiplier = opts?.multiplier ?? DEFAULT_MULTIPLIER7;
-    slot = initSlot75(ctx.stream.ohlcv.close.capacity, length, multiplier);
+    slot = initSlot74(ctx.stream.ohlcv.close.capacity, length, multiplier);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const atrSeries = atr(`${slotId}/atr`, slot.length);
@@ -16731,7 +16745,7 @@ function getCtx86() {
   }
   return ctx;
 }
-function initSlot76(length, capacity) {
+function initSlot75(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -16748,7 +16762,7 @@ function tema(slotId, source, length, _opts) {
   const value = Number.isFinite(e1) && Number.isFinite(e2) && Number.isFinite(e3) ? 3 * e1 - 3 * e2 + e3 : Number.NaN;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot76(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot75(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   if (ctx.isTick)
@@ -16766,7 +16780,7 @@ function getCtx87() {
   }
   return ctx;
 }
-function initSlot77(length, capacity) {
+function initSlot76(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -16857,7 +16871,7 @@ function trendStrengthIndex(slotId, source, length, opts) {
   const ctx = getCtx87();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot77(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot76(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -16878,7 +16892,7 @@ function getCtx88() {
   }
   return ctx;
 }
-function initSlot78(capacity, signalSeries) {
+function initSlot77(capacity, signalSeries) {
   const trixBuffer = new Float64RingBuffer(capacity);
   return {
     result: Object.freeze({
@@ -16923,7 +16937,7 @@ function trix(slotId, source, length, opts) {
   const trixValue = Number.isFinite(e3) && Number.isFinite(prevE3) && prevE3 !== 0 ? 100 * (e3 - prevE3) / prevE3 : Number.NaN;
   const signalSeries = ema(`${slotId}/signal`, trixValue, signalLength);
   if (slot === void 0) {
-    slot = initSlot78(ctx.stream.ohlcv.close.capacity, signalSeries);
+    slot = initSlot77(ctx.stream.ohlcv.close.capacity, signalSeries);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const signalSubSlot = ctx.stream.taSlots.get(`${slotId}/signal`);
@@ -17026,7 +17040,7 @@ function getCtx90() {
   }
   return ctx;
 }
-function initSlot79(slotId, length, capacity) {
+function initSlot78(slotId, length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -17070,7 +17084,7 @@ function ulcerIndex(slotId, source, length, _opts) {
   const ctx = getCtx90();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot79(slotId, length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot78(slotId, length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -17095,7 +17109,7 @@ function getCtx91() {
   }
   return ctx;
 }
-function initSlot80(shortLength, mediumLength, longLength, capacity) {
+function initSlot79(shortLength, mediumLength, longLength, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -17197,7 +17211,7 @@ function ultimateOsc(slotId, opts) {
   const longLength = opts?.longLength ?? DEFAULT_LONG_LENGTH;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot80(shortLength, mediumLength, longLength, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot79(shortLength, mediumLength, longLength, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -17223,7 +17237,7 @@ function getCtx92() {
 function readBoolean(condition) {
   return condition.current;
 }
-function initSlot81(occurrence, capacity) {
+function initSlot80(occurrence, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   const ringCapacity = occurrence + 1;
   return {
@@ -17269,7 +17283,7 @@ function valuewhen(slotId, condition, source, occurrence = 0, opts = {}) {
   const ctx = getCtx92();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot81(occurrence, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot80(occurrence, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const fired = readBoolean(condition);
@@ -17298,7 +17312,7 @@ function getCtx93() {
   }
   return ctx;
 }
-function initSlot82(capacity) {
+function initSlot81(capacity) {
   const core = createVolumeProfileCore(capacity);
   const slot = {
     ...core,
@@ -17335,7 +17349,7 @@ function visibleRangeVolumeProfile(slotId, opts) {
   const ctx = getCtx93();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot82(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot81(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const { fromTime, toTime } = ctx.stream.bar.viewport;
@@ -17357,7 +17371,7 @@ function getCtx94() {
   }
   return ctx;
 }
-function initSlot83(capacity) {
+function initSlot82(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return { outBuffer, series: makeSeriesView(outBuffer) };
 }
@@ -17365,7 +17379,7 @@ function vol(slotId, _opts) {
   const ctx = getCtx94();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot83(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot82(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const value = ctx.stream.bar.volume;
@@ -17390,7 +17404,7 @@ function getCtx95() {
   }
   return ctx;
 }
-function initSlot84(capacity, length, multiplier) {
+function initSlot83(capacity, length, multiplier) {
   const valueBuffer = new Float64RingBuffer(capacity);
   const directionBuffer = new Float64RingBuffer(capacity);
   return {
@@ -17493,7 +17507,7 @@ function volatilityStop(slotId, opts) {
   if (slot === void 0) {
     const length = opts?.length ?? DEFAULT_LENGTH9;
     const multiplier = opts?.multiplier ?? DEFAULT_MULTIPLIER8;
-    slot = initSlot84(ctx.stream.ohlcv.close.capacity, length, multiplier);
+    slot = initSlot83(ctx.stream.ohlcv.close.capacity, length, multiplier);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const atrSeries = atr(`${slotId}/atr`, slot.length);
@@ -17524,7 +17538,7 @@ function trueRange3(high, low, prevClose) {
     return high - low;
   return Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
 }
-function initSlot85(length, capacity) {
+function initSlot84(length, capacity) {
   const plusBuffer = new Float64RingBuffer(capacity);
   const minusBuffer = new Float64RingBuffer(capacity);
   return {
@@ -17639,7 +17653,7 @@ function vortex(slotId, length, opts) {
   const ctx = getCtx96();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot85(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot84(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -17667,7 +17681,7 @@ function getCtx97() {
   }
   return ctx;
 }
-function initSlot86(capacity) {
+function initSlot85(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -17726,7 +17740,7 @@ function vwap(slotId, opts) {
   const ctx = getCtx97();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot86(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot85(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSource2(ctx, opts?.source);
@@ -17756,7 +17770,7 @@ function getCtx98() {
   }
   return ctx;
 }
-function initSlot87(length, capacity) {
+function initSlot86(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -17810,7 +17824,7 @@ function vwma(slotId, source, length, _opts) {
   const ctx = getCtx98();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot87(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot86(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -17832,7 +17846,7 @@ function getCtx99() {
   }
   return ctx;
 }
-function initSlot88(capacity, length) {
+function initSlot87(capacity, length) {
   const upBuffer = new Float64RingBuffer(capacity);
   const downBuffer = new Float64RingBuffer(capacity);
   const lastUpBuffer = new Float64RingBuffer(capacity);
@@ -17896,7 +17910,7 @@ function williamsFractal(slotId, opts) {
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     const length = opts?.length ?? DEFAULT_LENGTH10;
-    slot = initSlot88(ctx.stream.ohlcv.close.capacity, length);
+    slot = initSlot87(ctx.stream.ohlcv.close.capacity, length);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -17982,7 +17996,7 @@ function getCtx101() {
   }
   return ctx;
 }
-function initSlot89(capacity, deviation, depth) {
+function initSlot88(capacity, deviation, depth) {
   const valueBuffer = new Float64RingBuffer(capacity);
   const directionBuffer = new Float64RingBuffer(capacity);
   return {
@@ -18150,7 +18164,7 @@ function zigZag(slotId, opts) {
   if (slot === void 0) {
     const deviation = opts?.deviation ?? DEFAULT_DEVIATION;
     const depth = opts?.depth ?? DEFAULT_DEPTH;
-    slot = initSlot89(ctx.stream.ohlcv.close.capacity, deviation, depth);
+    slot = initSlot88(ctx.stream.ohlcv.close.capacity, deviation, depth);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const close2 = +ctx.stream.bar.close;
@@ -19279,6 +19293,83 @@ function validateSnapshot(snap) {
   return isSlotsRecord(snap.slots);
 }
 
+// ../runtime/dist/ta/fixed-range/persistence.js
+function isFixedRangeSlot(slot) {
+  return isRecord(slot) && slot.kind === FIXED_RANGE_SLOT_KIND;
+}
+function serialiseFixedRangeSlot(slot) {
+  return {
+    kind: FIXED_RANGE_SLOT_KIND,
+    pocBuffer: serialiseBuffer(slot.pocBuffer),
+    valHighBuffer: serialiseBuffer(slot.valHighBuffer),
+    valLowBuffer: serialiseBuffer(slot.valLowBuffer),
+    finished: slot.finished === null ? null : serialiseFinished(slot.finished)
+  };
+}
+function serialiseFinished({ profile, from, to, rowSize, valueAreaPct }) {
+  const entry = {
+    from,
+    to,
+    rowSize,
+    valueAreaPct,
+    profile: {
+      buckets: profile.buckets.map((bucket) => ({ ...bucket })),
+      poc: finiteOrNull(profile.poc),
+      valHigh: finiteOrNull(profile.valHigh),
+      valLow: finiteOrNull(profile.valLow)
+    }
+  };
+  return readFinished(entry) === void 0 ? null : entry;
+}
+function restoreFixedRangeSlot(snapshot6) {
+  const pocBuffer = restoreRing(snapshot6.pocBuffer);
+  const valHighBuffer = restoreRing(snapshot6.valHighBuffer);
+  const valLowBuffer = restoreRing(snapshot6.valLowBuffer);
+  const finished = snapshot6.finished === null ? null : readFinished(snapshot6.finished);
+  if (pocBuffer === null || valHighBuffer === null || valLowBuffer === null || finished === void 0) {
+    return null;
+  }
+  const slot = createFixedRangeSlot({
+    buckets: [],
+    tally: null,
+    pocBuffer,
+    valHighBuffer,
+    valLowBuffer
+  });
+  slot.finished = finished;
+  slot.restored = true;
+  return slot;
+}
+function restoreRing(value) {
+  return isBufferSnapshot(value) ? restoreBuffer(value, value.values.length) : null;
+}
+var isNumber = (value) => Number.isFinite(value);
+function readFinished(value) {
+  if (!isRecord(value))
+    return void 0;
+  const { from, to, rowSize, valueAreaPct } = value;
+  const profile = readProfile(value.profile);
+  if (!isNumber(from) || !isNumber(to) || !isNumber(rowSize) || !isNumber(valueAreaPct) || profile === void 0) {
+    return void 0;
+  }
+  return { from, to, rowSize, valueAreaPct, profile };
+}
+function readProfile(value) {
+  if (!isRecord(value))
+    return void 0;
+  const poc = restoreNumber(value.poc);
+  const valHigh = restoreNumber(value.valHigh);
+  const valLow = restoreNumber(value.valLow);
+  const { buckets } = value;
+  if (poc === null || valHigh === null || valLow === null || !isBuckets(buckets)) {
+    return void 0;
+  }
+  return { buckets, poc, valHigh, valLow };
+}
+function isBuckets(value) {
+  return Array.isArray(value) && value.length <= VOLUME_PROFILE_MAX_BUCKETS && value.every((bucket) => isRecord(bucket) && isNumber(bucket.price) && isNumber(bucket.volume) && (bucket.color === void 0 || typeof bucket.color === "string"));
+}
+
 // ../runtime/dist/ta/support-resistance/persistence.js
 var MAX_SELECTOR_CAPACITY = SUPPORT_RESISTANCE_LIMITS.selectorHistory;
 var invalid = () => {
@@ -19631,6 +19722,8 @@ function restoreRsi(snapshot6) {
 function serialiseTaSlot(slot) {
   if (isSupportResistanceSlot(slot))
     return serialiseSupportResistanceSlot(slot);
+  if (isFixedRangeSlot(slot))
+    return serialiseFixedRangeSlot(slot);
   if (!isRecord(slot))
     return null;
   if (slot.kind === "ta.sma")
@@ -19652,6 +19745,8 @@ function restoreTaSlot(snapshot6) {
     return restoreEma(snapshot6);
   if (snapshot6.kind === "ta.rsi")
     return restoreRsi(snapshot6);
+  if (snapshot6.kind === FIXED_RANGE_SLOT_KIND)
+    return restoreFixedRangeSlot(snapshot6);
   return null;
 }
 function isTaSlotSnapshotKey(key) {

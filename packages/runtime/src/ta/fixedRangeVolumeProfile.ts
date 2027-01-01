@@ -11,9 +11,14 @@ import type {
 
 import { pushDiagnostic } from "../emit/index.js";
 import { ACTIVE_RUNTIME_CONTEXT, type RuntimeContext } from "../runtimeContext.js";
-import { makeSeriesView, makeShiftedSeriesView } from "../seriesView.js";
+import { makeShiftedSeriesView } from "../seriesView.js";
 import {
-    type VolumeProfileCore,
+    type FinishedProfile,
+    type FixedRangeVolumeProfileSlot,
+    createFixedRangeSlot,
+} from "./fixed-range/slot.js";
+import {
+    type ProfileConfig,
     type VolumeProfileSnapshot,
     collectProfileBars,
     commitVolumeProfileSnapshot,
@@ -25,40 +30,12 @@ import {
     volumeProfileConfigFromOpts,
 } from "./lib/volume-profile/index.js";
 
-type FixedRangeVolumeProfileSlot = VolumeProfileCore & {
-    frozen: VolumeProfileSnapshot | null;
-    readonly result: FixedRangeVolumeProfileResult;
-    readonly shiftedResults: Map<number, FixedRangeVolumeProfileResult>;
-};
-
-type MutableFixedRangeVolumeProfileSlot = Omit<FixedRangeVolumeProfileSlot, "result"> & {
-    result: FixedRangeVolumeProfileResult;
-};
-
 function getCtx(): RuntimeContext {
     const ctx = ACTIVE_RUNTIME_CONTEXT.current;
     if (ctx === null) {
         throw new Error("ta.fixedRangeVolumeProfile called outside an active script step");
     }
     return ctx;
-}
-
-function initSlot(capacity: number): FixedRangeVolumeProfileSlot {
-    const core = createVolumeProfileCore(capacity);
-    const slot: MutableFixedRangeVolumeProfileSlot = {
-        ...core,
-        frozen: null,
-        result: Object.freeze({
-            get buckets() {
-                return slot.buckets;
-            },
-            poc: makeSeriesView<number>(core.pocBuffer),
-            valHigh: makeSeriesView<number>(core.valHighBuffer),
-            valLow: makeSeriesView<number>(core.valLowBuffer),
-        }),
-        shiftedResults: new Map(),
-    };
-    return slot;
 }
 
 function resultForOffset(
@@ -79,6 +56,20 @@ function resultForOffset(
         slot.shiftedResults.set(offset, cached);
     }
     return cached;
+}
+
+function isMadeFor(
+    finished: FinishedProfile | null,
+    { from, to }: FixedRangeVolumeProfileOpts,
+    { rowSize, valueAreaPct }: ProfileConfig,
+): boolean {
+    return (
+        finished !== null &&
+        finished.from === from &&
+        finished.to === to &&
+        finished.rowSize === rowSize &&
+        finished.valueAreaPct === valueAreaPct
+    );
 }
 
 function diagnoseInvertedRange(ctx: RuntimeContext, slotId: string): void {
@@ -131,23 +122,30 @@ export function fixedRangeVolumeProfile(
     const ctx = getCtx();
     let slot = ctx.stream.taSlots.get(slotId) as FixedRangeVolumeProfileSlot | undefined;
     if (slot === undefined) {
-        slot = initSlot(ctx.stream.ohlcv.close.capacity);
+        slot = createFixedRangeSlot(createVolumeProfileCore(ctx.stream.ohlcv.close.capacity));
         ctx.stream.taSlots.set(slotId, slot);
     }
 
+    const { from, to, bucketColor } = opts;
+    const config = volumeProfileConfigFromOpts(opts);
+    if (slot.restored) {
+        slot.restored = false;
+        // A store may hand back the state of another input; the finished
+        // profile then belongs to a range nobody asks for.
+        if (!isMadeFor(slot.finished, opts, config)) slot.finished = null;
+    }
+
     let snapshot: VolumeProfileSnapshot = emptyVolumeProfileSnapshot();
-    if (opts.from > opts.to) {
+    if (from > to) {
         diagnoseInvertedRange(ctx, slotId);
-        slot.frozen = null;
-    } else if (ctx.stream.bar.time < opts.from) {
-        slot.frozen = null;
-    } else if (ctx.stream.bar.time > opts.to && slot.frozen !== null) {
-        snapshot = slot.frozen;
+        slot.finished = null;
+    } else if (ctx.stream.bar.time < from) {
+        slot.finished = null;
+    } else if (ctx.stream.bar.time > to && slot.finished !== null) {
+        snapshot = slot.finished.profile;
     } else {
-        const { from, to, bucketColor } = opts;
         const { ohlcv, bar } = ctx.stream;
         const before = (time: number): boolean => time < from;
-        const config = volumeProfileConfigFromOpts(opts);
         snapshot =
             bar.time <= to
                 ? resolveProfileWindow({
@@ -164,7 +162,10 @@ export function fixedRangeVolumeProfile(
                       bucketColor,
                       config,
                   });
-        if (ctx.stream.bar.time >= opts.to) slot.frozen = snapshot;
+        if (bar.time >= to) {
+            const { rowSize, valueAreaPct } = config;
+            slot.finished = { from, to, rowSize, valueAreaPct, profile: snapshot };
+        }
     }
 
     commitVolumeProfileSnapshot(slot, ctx.isTick, snapshot);
