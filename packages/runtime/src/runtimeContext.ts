@@ -203,6 +203,12 @@ export type RuntimeContext = {
     /** The open bar's output so far; `null` while every bar is closed. @since 1.22 */
     openBar: OpenBarOutput | null;
     /**
+     * Per drawing the last emission of a closed bar, what an adapter shows when
+     * the open bar is taken away. The primary's alone; absent before the first.
+     * @since 1.22
+     */
+    shownDrawings?: Map<string, DrawingEmission>;
+    /**
      * Per-callsite per-bar sub-id counter. Each `draw.<kind>(...)` call
      * inside a bar reads `nextSubId(ctx, slotId)`; the counter resets
      * at the top of each `onBarClose` / `onBarTick` so iteration `i` at

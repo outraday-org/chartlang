@@ -176,4 +176,30 @@ export default defineIndicator({
     },
 });`,
     ),
+    live(
+        "second-export-draws",
+        `import { defineIndicator } from "@invinite-org/chartlang-core";
+const source = defineIndicator({
+    name: "source", apiVersion: 1, overlay: true,
+    compute({ bar, plot }) {
+        if (bar.close > bar.open * 1.05) throw new Error("no value");
+        plot(bar.close, { title: "line" });
+    },
+});
+export const painter = defineIndicator({
+    name: "painter", apiVersion: 1, overlay: true,
+    compute({ bar, draw, plot }) {
+        // Its line outlives the bar: a later bar's ticks may move it, its close may not.
+        if (bar.close > bar.open) draw.line({ time: bar.time, price: 1 }, { time: bar.time, price: bar.close.current });
+        if (bar.close < bar.open) plot(bar.close, { title: "down" });
+    },
+});
+export default defineIndicator({
+    name: "reader", apiVersion: 1, overlay: true,
+    compute({ bar, draw, plot }) {
+        plot(source.output("line").current, { title: "read" });
+        if (bar.close < bar.open) draw.text({ time: bar.time, price: bar.close.current }, "down");
+    },
+});`,
+    ),
 ];

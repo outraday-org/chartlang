@@ -6,7 +6,6 @@ import type { CompiledScriptObject, SessionCalendar } from "@invinite-org/chartl
 
 import type { RunnerState } from "../createScriptRunner.js";
 import { pushDiagnostic } from "../emit/emissionsQueue.js";
-import { settleOpenBarStep } from "../emit/openBar.js";
 import { resolveDefaultPane, resolveScriptPane } from "../emit/paneResolver.js";
 import { type BarStep, resetBarEmissions, runComputeBody } from "../execution/runComputeStep.js";
 import {
@@ -145,8 +144,13 @@ function locateFirst(
     return (error, message) => {
         if (locate === undefined || seen.size >= MAX_LOCATED_ERRORS || seen.has(message)) return {};
         seen.add(message);
-        const positions = locate(error);
-        return positions.length === 0 ? {} : { positions };
+        try {
+            const positions = locate(error);
+            return positions.length === 0 ? {} : { positions };
+        } catch {
+            // The host's own function; the script's error matters more.
+            return {};
+        }
     };
 }
 
@@ -418,12 +422,13 @@ async function executeSubStep(
     resetBarEmissions(state);
     try {
         const outcome = await runComputeBody({ state, eventKind, ...step });
-        settleOpenBarStep(state.runtimeContext, step.commit);
         return outcome.kind === "halt" ? { message: outcome.message } : null;
     } catch (err) {
-        settleOpenBarStep(state.runtimeContext, step.commit);
         const message = err instanceof Error ? err.message : String(err);
         return { message, ...locateError(err, message) };
+    } finally {
+        // What the step showed is settled by the primary, over the merged queues.
+        if (step.commit) state.runtimeContext.openBar = null;
     }
 }
 

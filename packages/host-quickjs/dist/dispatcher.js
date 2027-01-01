@@ -5859,79 +5859,6 @@ function pushDiagnostic(queue, d) {
   queue.diagnostics.push(d);
 }
 
-// ../runtime/dist/emit/openBar.js
-function setDrawingSlot(ctx, slot) {
-  const before = ctx.openBar?.slotsBefore;
-  if (before !== void 0 && !before.has(slot.handleId)) {
-    before.set(slot.handleId, ctx.drawingSlots.get(slot.handleId));
-  }
-  ctx.drawingSlots.set(slot.handleId, slot);
-}
-function beginOpenBarStep(ctx, step2) {
-  if (!step2.revises) {
-    ctx.openBar = step2.commit ? null : { plots: [], drawings: [], slotsBefore: /* @__PURE__ */ new Map() };
-    return;
-  }
-  if (ctx.openBar === null)
-    return;
-  for (const [handleId, before] of ctx.openBar.slotsBefore) {
-    if (before === void 0)
-      ctx.drawingSlots.delete(handleId);
-    else
-      ctx.drawingSlots.set(handleId, before);
-  }
-}
-function emptyStyle(style) {
-  switch (style.kind) {
-    case "candle":
-    case "ohlc-bar":
-      return { ...style, open: null, high: null, low: null, close: null };
-    case "horizontal-histogram":
-      return { ...style, buckets: [] };
-    default:
-      return style;
-  }
-}
-function missing(before, now, idOf) {
-  const same = before.every((entry, i) => i < now.length && idOf(entry) === idOf(now[i]));
-  if (same)
-    return [];
-  const ids = new Set(now.map(idOf));
-  return before.filter((entry) => !ids.has(idOf(entry)));
-}
-function takeBackDrawing(ctx, last) {
-  const before = ctx.openBar?.slotsBefore.get(last.handleId);
-  const { z: _z, ...rest } = last;
-  if (before !== void 0 && !before.removed) {
-    ctx.emissions.drawings.push({
-      ...rest,
-      op: "update",
-      state: before.state,
-      ...before.z === 0 ? {} : { z: before.z }
-    });
-  } else if (last.op !== "remove") {
-    ctx.emissions.drawings.push({ ...last, op: "remove" });
-  }
-}
-function settleOpenBarStep(ctx, commit) {
-  const { openBar, emissions } = ctx;
-  if (openBar === null)
-    return;
-  const { plots, drawings } = emissions;
-  const lostPlots = missing(openBar.plots, plots, (plot3) => plot3.slotId);
-  const lostDrawings = missing(openBar.drawings, drawings, (drawing) => drawing.handleId);
-  openBar.plots = lostPlots.length === 0 ? plots : plots.slice();
-  openBar.drawings = lostDrawings.length === 0 ? drawings : drawings.slice();
-  for (const last of lostPlots) {
-    const style = emptyStyle(last.style);
-    plots.push({ ...last, style, value: null, colorValue: null });
-  }
-  for (const last of lostDrawings)
-    takeBackDrawing(ctx, last);
-  if (commit)
-    ctx.openBar = null;
-}
-
 // ../runtime/dist/emit/paneResolver.js
 var SANITISE_PANE_KEY = /[^a-zA-Z0-9_-]/g;
 function resolveScriptPane(manifest) {
@@ -6375,6 +6302,86 @@ function bgcolor2(arg1, arg2, arg3) {
   if (!ctx)
     throw new Error(OUTSIDE_CTX_MESSAGE4);
   plotImpl(ctx, arg1, Number.NaN, bgColorOpts(arg2, arg3 ?? {}), arg2);
+}
+
+// ../runtime/dist/emit/openBar.js
+function setDrawingSlot(ctx, slot) {
+  const before = ctx.openBar?.slotsBefore;
+  if (before !== void 0 && !before.has(slot.handleId)) {
+    before.set(slot.handleId, ctx.drawingSlots.get(slot.handleId));
+  }
+  ctx.drawingSlots.set(slot.handleId, slot);
+}
+function beginOpenBarStep(ctx, step2) {
+  if (!step2.revises) {
+    ctx.openBar = step2.commit ? null : { plots: [], drawings: [], slotsBefore: /* @__PURE__ */ new Map() };
+    return;
+  }
+  if (ctx.openBar === null)
+    return;
+  for (const [handleId, before] of ctx.openBar.slotsBefore) {
+    if (before === void 0)
+      ctx.drawingSlots.delete(handleId);
+    else
+      ctx.drawingSlots.set(handleId, before);
+  }
+}
+function emptyStyle(style) {
+  switch (style.kind) {
+    case "candle":
+    case "ohlc-bar":
+      return { ...style, open: null, high: null, low: null, close: null };
+    case "horizontal-histogram":
+      return { ...style, buckets: [] };
+    default:
+      return style;
+  }
+}
+function missing(before, now, idOf) {
+  const same = before.every((entry, i) => i < now.length && idOf(entry) === idOf(now[i]));
+  if (same)
+    return [];
+  const ids = new Set(now.map(idOf));
+  return before.filter((entry) => !ids.has(idOf(entry)));
+}
+function takeBackDrawing(ctx, last) {
+  const shown = ctx.shownDrawings?.get(last.handleId);
+  if (shown !== void 0) {
+    ctx.emissions.drawings.push({ ...shown, op: "update", bar: last.bar, time: last.time });
+  } else if (last.op !== "remove") {
+    ctx.emissions.drawings.push({ ...last, op: "remove" });
+  }
+}
+function rememberShownDrawings(ctx) {
+  if (ctx.emissions.drawings.length === 0)
+    return;
+  ctx.shownDrawings ?? (ctx.shownDrawings = /* @__PURE__ */ new Map());
+  for (const drawing of ctx.emissions.drawings) {
+    if (drawing.op === "remove")
+      ctx.shownDrawings.delete(drawing.handleId);
+    else
+      ctx.shownDrawings.set(drawing.handleId, drawing);
+  }
+}
+function settleOpenBarStep(ctx, commit) {
+  const { openBar, emissions } = ctx;
+  if (openBar !== null) {
+    const { plots, drawings } = emissions;
+    const lostPlots = missing(openBar.plots, plots, (plot3) => plot3.slotId);
+    const lostDrawings = missing(openBar.drawings, drawings, (drawing) => drawing.handleId);
+    openBar.plots = lostPlots.length === 0 ? plots : plots.slice();
+    openBar.drawings = lostDrawings.length === 0 ? drawings : drawings.slice();
+    for (const last of lostPlots) {
+      const style = emptyStyle(last.style);
+      plots.push({ ...last, style, value: null, colorValue: null });
+    }
+    for (const last of lostDrawings)
+      takeBackDrawing(ctx, last);
+  }
+  if (!commit)
+    return;
+  ctx.openBar = null;
+  rememberShownDrawings(ctx);
 }
 
 // ../runtime/dist/emit/draw/pushDrawing.js
@@ -18915,8 +18922,12 @@ function locateFirst(locate) {
     if (locate === void 0 || seen.size >= MAX_LOCATED_ERRORS || seen.has(message2))
       return {};
     seen.add(message2);
-    const positions = locate(error);
-    return positions.length === 0 ? {} : { positions };
+    try {
+      const positions = locate(error);
+      return positions.length === 0 ? {} : { positions };
+    } catch {
+      return {};
+    }
   };
 }
 function freshEmissions(barIndex) {
@@ -19101,12 +19112,13 @@ async function executeSubStep({ state: state2, locateError }, eventKind, step2) 
   resetBarEmissions(state2);
   try {
     const outcome = await runComputeBody({ state: state2, eventKind, ...step2 });
-    settleOpenBarStep(state2.runtimeContext, step2.commit);
     return outcome.kind === "halt" ? { message: outcome.message } : null;
   } catch (err) {
-    settleOpenBarStep(state2.runtimeContext, step2.commit);
     const message2 = err instanceof Error ? err.message : String(err);
     return { message: message2, ...locateError(err, message2) };
+  } finally {
+    if (step2.commit)
+      state2.runtimeContext.openBar = null;
   }
 }
 async function runDepStep(dep, parentState, eventKind, step2) {
@@ -19303,18 +19315,25 @@ async function runMainStep(state2, rawBar, eventKind, commit) {
   for (const sibling of state2.siblingRunners) {
     await runSiblingStep(sibling, state2, eventKind, step2);
   }
-  await runComputeBody({ state: state2, eventKind, ...step2 });
-  if (state2.depErroredThisBar) {
-    clearRenderableEmissions(state2);
+  try {
+    await runComputeBody({ state: state2, eventKind, ...step2 });
+  } finally {
+    if (state2.depErroredThisBar) {
+      clearRenderableEmissions(state2);
+    }
+    settleOpenBarStep(state2.runtimeContext, commit);
   }
-  settleOpenBarStep(state2.runtimeContext, commit);
   if (commit)
     state2.barIndex += 1;
 }
 async function supersedeFormingBar(state2, openBar, newerBar, eventKind, commit) {
-  await runMainStep(state2, openBar, "close", true);
+  const errors = [];
+  const keepError = (error) => {
+    errors.push(error);
+  };
+  await runMainStep(state2, openBar, "close", true).catch(keepError);
   const closed = { ...state2.emissions };
-  await runMainStep(state2, newerBar, eventKind, commit);
+  await runMainStep(state2, newerBar, eventKind, commit).catch(keepError);
   const now = state2.emissions;
   now.plots = [...closed.plots, ...now.plots];
   now.drawings = [...closed.drawings, ...now.drawings];
@@ -19324,6 +19343,8 @@ async function supersedeFormingBar(state2, openBar, newerBar, eventKind, commit)
   now.logs = [...closed.logs, ...now.logs];
   now.diagnostics = [...closed.diagnostics, ...now.diagnostics];
   now.fromBar = closed.fromBar;
+  if (errors.length > 0)
+    throw errors[0];
 }
 function reportStaleBarEvent(state2, stream, streamKey, time3) {
   const key = `stale-bar-event|${streamKey ?? ""}|${time3}`;
@@ -20395,13 +20416,23 @@ function resolveInitialExternalSeriesFeeds(args, manifest, inputOverrides) {
   }
   return externalSeriesFeedsFromInputOverrides2(manifest, inputOverrides);
 }
+async function keepErrorPlaces(state2, step2) {
+  const located = state2.emissions.diagnostics.filter((entry) => entry.positions !== void 0);
+  try {
+    return await step2();
+  } finally {
+    const now = state2.emissions.diagnostics;
+    now.unshift(...located.filter((entry) => !now.includes(entry)));
+  }
+}
 async function closeMainBar(state2, bar) {
-  if (!await onBarClose(state2, bar))
+  if (!await keepErrorPlaces(state2, () => onBarClose(state2, bar)))
     return;
   await maybeSaveStateSnapshot(state2, state2.now(), state2.persistenceIntervalMs);
 }
 async function tickMainBar(state2, bar) {
-  if (await onBarTick(state2, bar) !== "closed")
+  const outcome = await keepErrorPlaces(state2, () => onBarTick(state2, bar));
+  if (outcome !== "closed")
     return;
   await maybeSaveStateSnapshot(state2, state2.now(), state2.persistenceIntervalMs);
 }

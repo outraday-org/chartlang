@@ -123,6 +123,42 @@ describe("what a later step of the bar takes back", () => {
     });
 });
 
+describe("a script that throws in the middle of a step", () => {
+    const script = ({ price, plot, line }: Script): void => {
+        if (price > 5) line("a", price);
+        if (price > 5) plot("p", price);
+        if (price > 50) throw new Error("too high");
+    };
+
+    it("takes back what the failed tick had shown", async () => {
+        const runner = mount(script);
+        await tick(runner, 1, 2);
+        await expect(runner.onBarTick(bar(1, 60))).rejects.toThrow("too high");
+        // A host may still drain what came before the error.
+        const failed = runner.drain();
+        expect(ops(failed.drawings)).toEqual([["create", 60, 0]]);
+        expect(failed.plots).toHaveLength(1);
+        const { plots, drawings } = await tick(runner, 1, 2);
+        expect(ops(drawings)).toEqual([["remove", 60, 0]]);
+        expect(plots).toMatchObject([{ slotId: "p", value: null }]);
+    });
+
+    it("runs the newer bar although the bar it finishes throws", async () => {
+        const runner = mount(script);
+        await close(runner, 1, 9);
+        await expect(runner.onBarTick(bar(2, 60))).rejects.toThrow("too high");
+        await expect(runner.onBarClose(bar(3, 8))).rejects.toThrow("too high");
+        expect(ops(runner.drain().drawings)).toEqual([
+            ["update", 60, 0],
+            ["update", 8, 0],
+        ]);
+        // Bar 3 is closed: a second close of it is stale.
+        expect((await close(runner, 3, 7)).diagnostics).toMatchObject([
+            { code: "stale-bar-event" },
+        ]);
+    });
+});
+
 describe("a handle kept outside the runtime's reach", () => {
     it("makes the drawing again when a later step of its first bar updates it", async () => {
         let handle: Handle | null = null;

@@ -141,8 +141,10 @@
   a `close`, which COMMITS. Code that splits a history batch must keep the flag on
   the chunk with the last bar.
 - **A step takes back what the bar's earlier step showed and it does not**
-  (`emit/openBar.ts:settleOpenBarStep`, after the queues are final): a plot as a
-  null point, a drawing as `remove` or an `update` to its state before the bar.
+  (`emit/openBar.ts:settleOpenBarStep`, after the queues are final, after a throw
+  too): a plot as a null point, a drawing as `remove` or an `update` to its last
+  emission of a closed bar. The PRIMARY settles for the second exports: their
+  emissions are in its queues, and a failed dependency empties those.
 - **`ctx.isTick` is always `false` under the runtime.** The "replace the head"
   branches of the older primitives are unreachable leftovers; do not write new
   ones. `ctx.commits` says whether the step closes its bar; its one reader in

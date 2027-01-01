@@ -415,14 +415,29 @@ function resolveInitialExternalSeriesFeeds(
     return externalSeriesFeedsFromInputOverrides(manifest, inputOverrides);
 }
 
+/**
+ * Each step starts with empty queues. Only the first `dep-error` with a message
+ * knows its place in the module, so that one waits for the next drain.
+ */
+async function keepErrorPlaces<T>(state: RunnerState, step: () => Promise<T>): Promise<T> {
+    const located = state.emissions.diagnostics.filter((entry) => entry.positions !== undefined);
+    try {
+        return await step();
+    } finally {
+        const now = state.emissions.diagnostics;
+        now.unshift(...located.filter((entry) => !now.includes(entry)));
+    }
+}
+
 async function closeMainBar(state: RunnerState, bar: Bar): Promise<void> {
-    if (!(await onBarCloseImpl(state, bar))) return;
+    if (!(await keepErrorPlaces(state, () => onBarCloseImpl(state, bar)))) return;
     await maybeSaveStateSnapshot(state, state.now(), state.persistenceIntervalMs);
 }
 
 async function tickMainBar(state: RunnerState, bar: Bar): Promise<void> {
     // Only a tick that closed the bar before it is worth persisting.
-    if ((await onBarTickImpl(state, bar)) !== "closed") return;
+    const outcome = await keepErrorPlaces(state, () => onBarTickImpl(state, bar));
+    if (outcome !== "closed") return;
     await maybeSaveStateSnapshot(state, state.now(), state.persistenceIntervalMs);
 }
 

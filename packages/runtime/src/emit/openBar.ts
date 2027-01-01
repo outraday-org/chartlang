@@ -89,25 +89,34 @@ function missing<T>(
     return before.filter((entry) => !ids.has(idOf(entry)));
 }
 
+/** The adapter's picture of `last`'s drawing before the bar, or its removal. */
 function takeBackDrawing(ctx: RuntimeContext, last: DrawingEmission): void {
-    const before = ctx.openBar?.slotsBefore.get(last.handleId);
-    const { z: _z, ...rest } = last;
-    if (before !== undefined && !before.removed) {
-        ctx.emissions.drawings.push({
-            ...rest,
-            op: "update",
-            state: before.state,
-            ...(before.z === 0 ? {} : { z: before.z }),
-        });
+    const shown = ctx.shownDrawings?.get(last.handleId);
+    if (shown !== undefined) {
+        ctx.emissions.drawings.push({ ...shown, op: "update", bar: last.bar, time: last.time });
     } else if (last.op !== "remove") {
         ctx.emissions.drawings.push({ ...last, op: "remove" });
+    }
+}
+
+// A halted or failed step moves slots and shows nothing, so the slots cannot say
+// what the adapter holds.
+function rememberShownDrawings(ctx: RuntimeContext): void {
+    if (ctx.emissions.drawings.length === 0) return;
+    ctx.shownDrawings ??= new Map();
+    for (const drawing of ctx.emissions.drawings) {
+        if (drawing.op === "remove") ctx.shownDrawings.delete(drawing.handleId);
+        else ctx.shownDrawings.set(drawing.handleId, drawing);
     }
 }
 
 /**
  * Finish a step, once its queues are final: take back what an earlier step of
  * this bar showed and this one does not (a plot becomes an empty point, a drawing
- * goes back to its state before the bar), then remember this step's output.
+ * goes back to what the closed bars left of it), then remember this step's output.
+ *
+ * Only the primary settles: its queues hold what the second exports emitted too,
+ * and a failed dependency empties them all.
  *
  * @since 1.22
  * @example
@@ -115,16 +124,19 @@ function takeBackDrawing(ctx: RuntimeContext, last: DrawingEmission): void {
  */
 export function settleOpenBarStep(ctx: RuntimeContext, commit: boolean): void {
     const { openBar, emissions } = ctx;
-    if (openBar === null) return;
-    const { plots, drawings } = emissions;
-    const lostPlots = missing(openBar.plots, plots, (plot) => plot.slotId);
-    const lostDrawings = missing(openBar.drawings, drawings, (drawing) => drawing.handleId);
-    openBar.plots = lostPlots.length === 0 ? plots : plots.slice();
-    openBar.drawings = lostDrawings.length === 0 ? drawings : drawings.slice();
-    for (const last of lostPlots) {
-        const style = emptyStyle(last.style);
-        plots.push({ ...last, style, value: null, colorValue: null });
+    if (openBar !== null) {
+        const { plots, drawings } = emissions;
+        const lostPlots = missing(openBar.plots, plots, (plot) => plot.slotId);
+        const lostDrawings = missing(openBar.drawings, drawings, (drawing) => drawing.handleId);
+        openBar.plots = lostPlots.length === 0 ? plots : plots.slice();
+        openBar.drawings = lostDrawings.length === 0 ? drawings : drawings.slice();
+        for (const last of lostPlots) {
+            const style = emptyStyle(last.style);
+            plots.push({ ...last, style, value: null, colorValue: null });
+        }
+        for (const last of lostDrawings) takeBackDrawing(ctx, last);
     }
-    for (const last of lostDrawings) takeBackDrawing(ctx, last);
-    if (commit) ctx.openBar = null;
+    if (!commit) return;
+    ctx.openBar = null;
+    rememberShownDrawings(ctx);
 }

@@ -157,6 +157,12 @@ class Picture {
     readonly plots = new Map<string, string>();
     readonly drawings = new Map<string, string>();
     readonly messages = new Map<number, string>();
+    /** The drawings after each close: a wrong one may be right again at the end. */
+    readonly drawingsAtClose = new Map<number, string>();
+
+    noteClose(bar: number): void {
+        this.drawingsAtClose.set(bar, JSON.stringify([...this.drawings].sort()));
+    }
 
     absorb(out: RunnerEmissions): void {
         // An ignored event runs no step.
@@ -191,6 +197,11 @@ class Picture {
                 lines.push(`${part} ${key}: ${theirs.get(key)} instead of ${mine.get(key)}`);
             }
         }
+        // Not every run closes every bar with a `close`.
+        for (const [bar, mine] of this.drawingsAtClose) {
+            const theirs = other.drawingsAtClose.get(bar) ?? mine;
+            if (theirs !== mine) lines.push(`drawings after bar ${bar}: ${theirs} not ${mine}`);
+        }
         return lines;
     }
 }
@@ -202,7 +213,9 @@ async function draw(runner: ScriptRunner, events: ReadonlyArray<CandleEvent>): P
     const picture = new Picture();
     for (const next of events) {
         await runner.push(next);
-        picture.absorb(runner.drain());
+        const out = runner.drain();
+        picture.absorb(out);
+        if (next.kind === "close" && next.streamKey === undefined) picture.noteClose(out.toBar);
     }
     return picture;
 }

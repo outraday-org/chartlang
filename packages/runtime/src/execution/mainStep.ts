@@ -73,12 +73,15 @@ export async function runMainStep(
         await runSiblingStep(sibling, state, eventKind, step);
     }
 
-    await runComputeBody({ state, eventKind, ...step });
-
-    if (state.depErroredThisBar) {
-        clearRenderableEmissions(state);
+    try {
+        await runComputeBody({ state, eventKind, ...step });
+    } finally {
+        // After a throw too: what came before it may still be drained.
+        if (state.depErroredThisBar) {
+            clearRenderableEmissions(state);
+        }
+        settleOpenBarStep(state.runtimeContext, commit);
     }
-    settleOpenBarStep(state.runtimeContext, commit);
     if (commit) state.barIndex += 1;
 }
 
@@ -86,7 +89,8 @@ export async function runMainStep(
  * Close the open bar with the values of its last tick, because a newer bar has
  * arrived and its own close never did, then step onto the newer bar. Every step
  * clears the queues when it starts, so the first step's emissions are put back
- * in front: both steps end up in the same drain.
+ * in front: both steps end up in the same drain. An error while closing the open
+ * bar is thrown after the newer bar has run, or that bar would be lost.
  *
  * @since 1.22
  * @example
@@ -99,10 +103,14 @@ export async function supersedeFormingBar(
     eventKind: EventKind,
     commit: boolean,
 ): Promise<void> {
-    await runMainStep(state, openBar, "close", true);
+    const errors: unknown[] = [];
+    const keepError = (error: unknown): void => {
+        errors.push(error);
+    };
+    await runMainStep(state, openBar, "close", true).catch(keepError);
     const closed: MutableRunnerEmissions = { ...state.emissions };
 
-    await runMainStep(state, newerBar, eventKind, commit);
+    await runMainStep(state, newerBar, eventKind, commit).catch(keepError);
     const now = state.emissions;
     now.plots = [...closed.plots, ...now.plots];
     now.drawings = [...closed.drawings, ...now.drawings];
@@ -112,6 +120,7 @@ export async function supersedeFormingBar(
     now.logs = [...closed.logs, ...now.logs];
     now.diagnostics = [...closed.diagnostics, ...now.diagnostics];
     now.fromBar = closed.fromBar;
+    if (errors.length > 0) throw errors[0];
 }
 
 /**
