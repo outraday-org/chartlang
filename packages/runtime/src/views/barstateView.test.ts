@@ -7,14 +7,15 @@ import { describe, expect, it } from "vitest";
 import { makeBarStateView, type EventKind } from "./barstateView.js";
 
 // The forming close differs from a close in `isrealtime` alone.
+// A tick is new unless an earlier one of its bar ran.
 const VIEWS: Record<
     EventKind,
     Pick<BarStateView, "isnew" | "ishistory" | "isrealtime" | "isconfirmed">
 > = {
-    history: { isnew: true, ishistory: true, isrealtime: false, isconfirmed: false },
+    history: { isnew: true, ishistory: true, isrealtime: false, isconfirmed: true },
     close: { isnew: true, ishistory: false, isrealtime: false, isconfirmed: true },
     forming: { isnew: true, ishistory: false, isrealtime: true, isconfirmed: true },
-    tick: { isnew: false, ishistory: false, isrealtime: true, isconfirmed: false },
+    tick: { isnew: true, ishistory: false, isrealtime: true, isconfirmed: false },
 };
 
 describe("makeBarStateView", () => {
@@ -36,5 +37,14 @@ describe("makeBarStateView", () => {
                 }
             }
         }
+    });
+
+    it("is not new on a later tick, but is on the close after ticks", () => {
+        const isNew = (eventKind: EventKind): boolean =>
+            makeBarStateView({ eventKind, barIndex: 3, isLastBar: true, revises: true }).isnew;
+        expect(isNew("tick")).toBe(false);
+        expect(isNew("close")).toBe(true);
+        expect(isNew("forming")).toBe(true);
+        expect(isNew("history")).toBe(true);
     });
 });

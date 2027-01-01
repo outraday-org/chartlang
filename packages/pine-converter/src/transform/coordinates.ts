@@ -11,6 +11,7 @@ import { makeDiagnostic } from "../diagnostics/codes.js";
 import type { Diagnostic, SourceSpan } from "../index.js";
 import type { ConvertOpts } from "../index.js";
 import type { DrawingCallSite, SemanticResult } from "../semantic/index.js";
+import { BUILTIN_IDENTIFIER_MAP } from "../mapping/builtinIdentifiers.js";
 import { namedArg, positionalArgs } from "./callArgs.js";
 import type { AnnotationLookup } from "./exprEmit.js";
 import { emitExpr } from "./exprEmit.js";
@@ -306,9 +307,15 @@ function resolveChartPoint(ctx: ResolveCtx, factory: string, call: CallExpressio
         };
     }
     if (factory === "from_index") {
+        // The index is absolute; the anchor says how many bars back it is. In this
+        // order the compiler sees a dynamic look back and sizes the ring for it.
+        const index = at(0);
+        const onCurrentBar = index === null || isBareBarIndex(unwrapParens(index));
         return {
             kind: "chart-point-from-index",
-            offsetExpr: at(0) === null ? "0" : emit(ctx, at(0) as ExpressionNode),
+            offsetExpr: onCurrentBar
+                ? "0"
+                : `${BUILTIN_IDENTIFIER_MAP.get("bar_index")} - (${emit(ctx, index)})`,
             priceExpr: at(1) === null ? "Number.NaN" : emit(ctx, at(1) as ExpressionNode),
         };
     }

@@ -5,6 +5,7 @@ import {
     type AlertConditionEmission,
     type AlertEmission,
     type DrawingEmission,
+    type LatestOfBar,
     type LogEmission,
     type PlotEmission,
     type PlotStyle,
@@ -102,7 +103,7 @@ export type AdapterState = {
     readonly plotSeriesStyle: Map<string, PlotStyle>;
     readonly plotOverlays: Map<string, PlotEmission>;
     // Keyed by slotId (last-write-wins); the value carries its pane key.
-    readonly hlines: Map<string, HLine>;
+    readonly hlines: Map<string, LatestOfBar<HLine>>;
     readonly recentAlerts: AlertEmission[];
     readonly currentAlertConditions: AlertConditionEmission[];
     readonly recentLogs: LogEmission[];

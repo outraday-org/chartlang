@@ -2,6 +2,11 @@
 // See the LICENSE file in the repo root for full license text.
 
 import {
+    applyBarEvent,
+    isTakenBack,
+    type LatestOfBar,
+    putBarPoint,
+    putLatest,
     type Adapter,
     type AlertConditionEmission,
     type AlertEmission,
@@ -263,7 +268,7 @@ type AdapterState = {
     // different panes and a pane's y-scale only sees its own series.
     readonly series: Map<string, StoredSeries>;
     // Keyed by slotId (last-write-wins).
-    readonly hlines: Map<string, StoredHLine>;
+    readonly hlines: Map<string, LatestOfBar<StoredHLine>>;
     // Per-bar candlestick body colour override, keyed by bar time.
     readonly candleStyles: Map<number, CandleStyle>;
     // Per-bar `bg-color` vertical bands, keyed by bar time. Rendered as a
@@ -1401,7 +1406,7 @@ function buildOption(state: AdapterState): EChartsOption {
 
     // Horizontal lines → a `markLine` on a hidden carrier series per pane.
     const hlineByPane = new Map<number, Array<{ yAxis: number; lineStyle: { color: string } }>>();
-    for (const hline of state.hlines.values()) {
+    for (const { now: hline } of state.hlines.values()) {
         const grid = gridIndexOf(state, hline.paneKey);
         const list = hlineByPane.get(grid) ?? [];
         list.push({ yAxis: hline.price, lineStyle: { color: hline.color ?? DEFAULT_LINE_COLOR } });
@@ -1472,7 +1477,7 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
         case "arrow": {
             const key = paneSlotKey(paneKey, plot.slotId);
             const points = state.series.get(key)?.points ?? [];
-            points.push({
+            const point: SeriesPoint = {
                 bar: plot.bar,
                 value: plot.value,
                 color: plot.color,
@@ -1489,7 +1494,12 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
                 // conditional-spread idiom, so a no-`colorValue` point is
                 // byte-identical to the pre-feature stored shape.
                 ...(plot.colorValue === undefined ? {} : { colorValue: plot.colorValue }),
-            });
+            };
+            // Each tick of the open bar sends the bar's point again.
+            if (!putBarPoint(points, point, isTakenBack(plot))) {
+                state.series.delete(key);
+                return;
+            }
             // The latest style + z + seq win (matching canvas2d's last-write
             // style), so re-set the stored entry to keep the freshest
             // discriminant while preserving the accumulated points. `seq` is the
@@ -1499,13 +1509,18 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
             return;
         }
         case "horizontal-line":
-            state.hlines.set(plot.slotId, {
-                price: plot.value ?? 0,
-                color: plot.color,
-                paneKey,
-            });
+            putLatest(
+                state.hlines,
+                plot.slotId,
+                plot.bar,
+                plot.value === null ? null : { price: plot.value, color: plot.color, paneKey },
+            );
             return;
         case "candle-override":
+            if (isTakenBack(plot)) {
+                state.candleStyles.delete(plot.time);
+                return;
+            }
             // Pine `plotcandle` colours the bull/bear/doji body BY the bar's own
             // direction. The bar's OHLC may not be in `state.bars` yet at ingest,
             // so store the whole palette and resolve the direction at render time
@@ -1518,6 +1533,10 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
             });
             return;
         case "bar-override":
+            if (isTakenBack(plot)) {
+                state.candleStyles.delete(plot.time);
+                return;
+            }
             // Pine `plotbar` is a single direction-independent tint.
             state.candleStyles.set(plot.time, { kind: "flat", color: plot.style.color });
             return;
@@ -1620,20 +1639,7 @@ function ingest(
 }
 
 function applyCandleEvent(state: AdapterState, event: CandleEvent): void {
-    if (event.streamKey !== undefined) return;
-    if (event.kind === "history") {
-        state.bars.push(...event.bars);
-        return;
-    }
-    if (event.kind === "close") {
-        state.bars.push(event.bar);
-        return;
-    }
-    if (state.bars.length === 0) {
-        state.bars.push(event.bar);
-        return;
-    }
-    state.bars[state.bars.length - 1] = event.bar;
+    applyBarEvent(state.bars, event);
 }
 
 /**

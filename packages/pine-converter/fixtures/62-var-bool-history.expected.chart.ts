@@ -15,7 +15,7 @@ export default defineIndicator({
         },
         compute({ bar, plot, state, barstate }) {
             const active = state.boolSeries(false);
-            if (barstate.isnew && !barstate.isfirst) { active.value = active[1]; }
+            if (!barstate.isfirst) { active.value = active[1]; }
             active.value = bar.close > bar.open;
             let wasActive = active[1];
             let wasActive2 = active[2];

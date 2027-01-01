@@ -76,6 +76,7 @@ function makeContext(
         emissions: makeEmissions(),
         barIndex: () => 0,
         isTick: false,
+        commits: true,
         drawingSlots: new Map(),
         drawingSubIdCounters: new Map(),
         drawingBucketCounters: {
@@ -123,7 +124,7 @@ describe("buildStateNamespace", () => {
         expect(ctx.stateSlots.size).toBe(1);
     });
 
-    it("restores committed and tentative values from StateStore", () => {
+    it("starts from the committed value in the StateStore, never the tentative one", () => {
         const store = inMemoryStateStore();
         store.set("slot#0:state", { committed: 7, tentative: 9 });
         const ctx = makeContext(store);
@@ -131,8 +132,6 @@ describe("buildStateNamespace", () => {
 
         const slot = runtimeState().int("slot#0", 1);
 
-        expect(slot.value).toBe(9);
-        resetTentativeStateSlots(ctx);
         expect(slot.value).toBe(7);
     });
 
@@ -230,8 +229,6 @@ describe("buildStateNamespace", () => {
         ACTIVE_RUNTIME_CONTEXT.current = ctx;
 
         const slot = runtimeState().int("slot#0", 0);
-        expect(slot.value).toBe(7);
-        resetTentativeStateSlots(ctx);
         expect(slot.value).toBe(42);
     });
 });

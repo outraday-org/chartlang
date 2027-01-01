@@ -5,7 +5,7 @@ import type { Bar } from "@invinite-org/chartlang-core";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { appendBarToStream, createStreamState, replaceTickHead } from "../../../streamState.js";
+import { appendBarToStream, createStreamState, writeBar } from "../../../streamState.js";
 import {
     collectProfileBars,
     createVolumeProfileCore,
@@ -26,7 +26,7 @@ const step = fc.record({
     high: price,
     low: price,
     volume: fc.oneof(fc.integer({ min: 0, max: 9 }), fc.constant(Number.NaN)),
-    /** Revise the head instead of closing a bar. */
+    /** Leave the bar open, so that the next step revises it. */
     tick: fc.boolean(),
     /** Leave the primitive out on this step. */
     skip: fc.integer({ min: 0, max: 9 }).map((n) => n === 0),
@@ -48,16 +48,14 @@ describe("resolveProfileWindow", () => {
                     let index = 0;
                     let from = 0;
                     for (const { tick, skip, restart, rowSize, ...values } of steps) {
-                        const isTick = tick && index > 0;
-                        if (!isTick) index += 1;
+                        if (stream.forming === null) index += 1;
                         const bar: Bar = {
                             ...values,
                             time: index * 60_000,
                             symbol: "T",
                             interval: "1m",
                         };
-                        if (isTick) replaceTickHead(stream, bar);
-                        else appendBarToStream(stream, bar);
+                        writeBar(stream, bar, !tick, () => [core]);
                         if (restart) from = bar.time;
                         if (skip) continue;
 
@@ -67,7 +65,7 @@ describe("resolveProfileWindow", () => {
                         const actual = resolveProfileWindow({
                             core,
                             ohlcv,
-                            isTick,
+                            isTick: false,
                             from,
                             before,
                             config,

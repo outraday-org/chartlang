@@ -489,6 +489,18 @@
   `changeset version` and `biome format --write .`; drop it from there and
   every release ships a constant one version behind and red-lights the
   `compiler:version:gate` on the release PR.
+- **A sourcemap never changes the module.** Hosts key caches and snapshots on
+  `moduleSource`, so the text handed to esbuild is the same with and without a
+  map. esbuild's map therefore leads to the PRINTED text; `scriptMap.ts` composes
+  it with the places `sourceOrigins.ts` finds by walking the printed text and
+  the transformed tree side by side. Keep three things: where the two trees
+  part there is no origin (never a neighbour's, that is a wrong line); code that
+  is not the author's stays as a segment without a source; and
+  `x_chartlang_bundleLength` (the offset of the `__manifest` tail) and
+  `x_chartlang_bundleHash` are how host-worker refuses a map of another module. A transformer that makes up a node
+  in an author's place calls `ts.setOriginalNode`. A new text rewrite
+  after the print needs its origins too (`rewriteProducer` keeps
+  `bodyOrigins`).
 - **`__manifest` shape is `export const`.** `bundle.ts`'s
   `formatManifestAssignment` emits `export const __manifest = …;` so the
   runtime can recover the manifest via dynamic `import(...)`. The `.d.ts`

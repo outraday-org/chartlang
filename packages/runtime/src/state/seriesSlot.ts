@@ -10,13 +10,13 @@ import { makeSeriesView } from "../seriesView.js";
  * Runtime slot behind a script-facing `state.series(init)` handle. The
  * `buffer` is the history ring (index 0 = live head); the `view` is the
  * identity-stable {@link NumberSeriesSlot} the script reads and writes;
- * `committedHead` snapshots the head as of the last bar close so a tick
- * can reset the live head before the script refines it.
+ * `committedHead` is the head as of the last bar close, a field of the snapshot
+ * payload that no step reads.
  *
  * Unlike the scalar `StateSlot`, there is no tentative/committed value
  * split — the head IS the tentative value and history IS committed (a bar
- * advances the ring on close). `committedHead` exists only so a tick's
- * `resetSeriesSlotHead` can undo a prior tick's `replaceHead`.
+ * advances the ring on its first step). What a tick wrote is undone with the
+ * ring itself, by the open bar's checkpoint.
  *
  * @since 0.9
  * @stable
@@ -128,9 +128,8 @@ export function advanceSeriesSlot(slot: SeriesSlot): void {
 }
 
 /**
- * Commit the live head as the bar-close value, so the next close's
- * `advanceSeriesSlot` retains it and a subsequent tick's
- * `resetSeriesSlotHead` restores it. Runs once per close, after compute.
+ * Record the live head as the bar-close value for the snapshot. Runs once per
+ * close, after compute.
  *
  * @since 0.9
  * @stable
@@ -139,18 +138,4 @@ export function advanceSeriesSlot(slot: SeriesSlot): void {
  */
 export function commitSeriesSlot(slot: SeriesSlot): void {
     slot.committedHead = slot.buffer.at(0);
-}
-
-/**
- * Reset the live head to the last committed value at the start of a tick,
- * so a tick that re-writes refines from the committed baseline and a tick
- * that does not write reads the committed head. Does NOT advance length.
- *
- * @since 0.9
- * @stable
- * @example
- *     // resetSeriesSlotHead(slot); // slot.view[0] = slot.committedHead
- */
-export function resetSeriesSlotHead(slot: SeriesSlot): void {
-    slot.buffer.replaceHead(slot.committedHead);
 }

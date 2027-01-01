@@ -60,7 +60,7 @@ const arbBar = fc.record({
     interval: fc.constantFrom("1m", "5m"),
 });
 
-describe("onBarTick — head replacement (no length advance)", () => {
+describe("onBarTick — one bar, however many ticks", () => {
     it("replaces head slot but does not advance length on close-side buffers", async () => {
         const beforeTick: Record<string, number> = {};
         const afterTick: Record<string, number> = {};
@@ -88,9 +88,10 @@ describe("onBarTick — head replacement (no length advance)", () => {
             compiled: { ...compiled, manifest: { ...compiled.manifest, maxLookback: 5 } },
             capabilities: makeCapabilities(),
         });
-        await runner.onBarClose(makeBar(0));
+        await runner.onBarTick(makeBar(0));
         await runner.onBarTick(makeBar(0, { close: 200 }));
-        expect(seenIsTick).toEqual([false, true]);
+        // Every step appends: the state is back to before the bar.
+        expect(seenIsTick).toEqual([false, false]);
         expect(beforeTick).toEqual(afterTick);
     });
 
@@ -99,14 +100,14 @@ describe("onBarTick — head replacement (no length advance)", () => {
         let preTickOpen = 0;
         let tickTime = 0;
         let tickOpen = 0;
-        let phase: "close" | "tick" = "close";
+        let phase: "open" | "tick" = "open";
         const compiled = defineIndicator({
             name: "tick",
             apiVersion: 1,
             compute: () => {
                 const ctx = ACTIVE_RUNTIME_CONTEXT.current;
                 if (!ctx) return;
-                if (phase === "close") {
+                if (phase === "open") {
                     preTickTime = ctx.stream.bar.time;
                     preTickOpen = ctx.stream.bar.open.current;
                 } else {
@@ -116,10 +117,11 @@ describe("onBarTick — head replacement (no length advance)", () => {
             },
         });
         const runner = createScriptRunner({ compiled, capabilities: makeCapabilities() });
-        await runner.onBarClose(makeBar(0));
+        await runner.onBarTick(makeBar(0));
         phase = "tick";
-        await runner.onBarTick(makeBar(99, { time: 999_999, open: 999, close: 555 }));
-        // bar.time and bar.open must NOT be updated by tick.
+        await runner.onBarTick(makeBar(0, { open: 999, close: 555 }));
+        // The first tick of the bar set them; a later one must not.
+        expect(preTickOpen).toBe(100);
         expect(tickTime).toBe(preTickTime);
         expect(tickOpen).toBe(preTickOpen);
     });
@@ -146,7 +148,7 @@ describe("onBarTick — head replacement (no length advance)", () => {
             },
         });
         const runner = createScriptRunner({ compiled, capabilities: makeCapabilities() });
-        await runner.onBarClose(makeBar(0));
+        await runner.onBarTick(makeBar(0));
         phase = "tick";
         const tickBar = makeBar(0, {
             open: 100,
@@ -191,9 +193,9 @@ describe("onBarTick — head replacement (no length advance)", () => {
         });
         const runner = createScriptRunner({ compiled, capabilities: makeCapabilities() });
         await runner.onBarClose(makeBar(0));
-        await runner.onBarTick(makeBar(0));
-        await runner.onBarTick(makeBar(0));
-        await runner.onBarTick(makeBar(0));
+        await runner.onBarTick(makeBar(1));
+        await runner.onBarTick(makeBar(1));
+        await runner.onBarTick(makeBar(1));
         expect(seen).toEqual([0, 1, 1, 1]);
     });
 
@@ -209,13 +211,13 @@ describe("onBarTick — head replacement (no length advance)", () => {
         });
         const runner = createScriptRunner({ compiled, capabilities: makeCapabilities() });
         await runner.onBarClose(makeBar(0));
-        await runner.onBarTick(makeBar(0));
+        await runner.onBarTick(makeBar(1));
         expect(states).toEqual([0, 0]);
     });
 });
 
-describe("onBarTick — §6.7 invariant 3 (consecutive ticks don't advance length)", () => {
-    it("two consecutive ticks without an intervening close don't advance length", async () => {
+describe("onBarTick — §6.7 invariant 3 (only a bar's first tick advances length)", () => {
+    it("two consecutive ticks of one bar advance length once", async () => {
         await fc.assert(
             fc.asyncProperty(arbBar, arbBar, arbBar, async (closeBar, tick1, tick2) => {
                 const lengths: number[] = [];
@@ -236,10 +238,11 @@ describe("onBarTick — §6.7 invariant 3 (consecutive ticks don't advance lengt
                     capabilities: makeCapabilities(),
                 });
                 await runner.onBarClose(closeBar);
-                await runner.onBarTick(tick1);
-                await runner.onBarTick(tick2);
+                const time = closeBar.time + 60_000;
+                await runner.onBarTick({ ...tick1, time });
+                await runner.onBarTick({ ...tick2, time });
                 runner.dispose();
-                return lengths[0] === lengths[1] && lengths[1] === lengths[2];
+                return lengths.join() === "1,2,2";
             }),
             { numRuns: 25 },
         );

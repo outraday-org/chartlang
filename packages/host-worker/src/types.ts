@@ -101,6 +101,13 @@ export type StepOvershoot =
 export type HostCompiledScript = {
     readonly moduleSource: string;
     readonly manifest: ScriptManifest;
+    /**
+     * The external map of the same compile, for the lines of
+     * `CreateWorkerHostOpts.onScriptError`. Stays on the page; the worker
+     * never gets it, and the QuickJS host ignores it. It holds the author's
+     * text. @since 1.9
+     */
+    readonly sourcemap?: string;
 };
 
 /**

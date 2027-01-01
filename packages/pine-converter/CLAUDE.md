@@ -812,8 +812,12 @@ that has no byte-identical chartlang analogue.
   (`emitBarIntervalConst` and the `UsageFlags.barInterval` flag were removed).
   The drawing anchor frame is still ONLY `WorldPoint { time, price }`;
   `bar.point` is authoring sugar, not a new anchor shape. The `barIndex` /
-  `barCount` running-count bridge (for `bar_index` VALUE reads; readable + collision-safe, internal `__barIndexBridge` sentinel renamed at codegen) is unrelated
-  and stays.
+  `barCount` bridge serves `bar_index` VALUE reads (readable + collision-safe, internal
+  `__barIndexBridge` sentinel renamed at codegen). **It counts in a `state.int(-1)` slot, never in
+  a local**: `compute` runs anew for every bar, and the `let barCount = 0` of before 0.11 made
+  `bar_index` 1 on every bar. `packages/conformance/src/convertedBarIndex.test.ts` runs it.
+  `chart.point.from_index(i, …)` takes an ABSOLUTE index: `bar.point(-(barIndex() - (i)), …)`, and
+  `bar.point(0, …)` for a bare `bar_index`. The leading minus is what makes the compiler size the ring.
   Fractional offsets are deliberately preserved: Pine `label.new` accepts a
   float x-coordinate, and runtime `bar.point` interpolates between surrounding
   historical timestamps. Never round/truncate a midpoint expression such as
@@ -1870,9 +1874,8 @@ that has no byte-identical chartlang analogue.
   siblings of `state.series`; first-bar/out-of-range `[n]` ⇒ `false`/`""`),
   using the SAME value/history/`:=` split as the numeric series. At the source
   declaration, each history-promoted `var` seeds its new-bar head from `[1]`
-  under `barstate.isnew && !barstate.isfirst`; this preserves Pine `var`
-  carry-forward without overwriting the runtime's committed current-bar head on
-  realtime ticks. A direct OHLCV/aggregate assignment into a scalar snapshots
+  under `!barstate.isfirst`, on every step: a tick starts from the state before
+  its bar, so a seed guarded by `isnew` would be missing on later ticks. A direct OHLCV/aggregate assignment into a scalar snapshots
   `.current`; storing the identity-stable `bar.close` Series view itself would
   make a Pine entry-price `var` follow every future close. Remaining gaps:
   TUPLE-element history (`macdLine[1]`, where `macdLine` is projected with

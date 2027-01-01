@@ -664,6 +664,7 @@ describe("onEmissions dispatch", () => {
                         slotId: "h",
                         style: { kind: "histogram", baseline: 0 },
                         value: 50,
+                        bar: 1,
                         time: SAMPLE_BARS[1].time,
                     }),
                 ],
@@ -1104,7 +1105,7 @@ describe("onEmissions dispatch", () => {
         });
     });
 
-    it("falls back to 0 for horizontal-line with null value", () => {
+    it("draws no horizontal-line for a null value", () => {
         const { adapter, ctx } = buildAdapter({});
         adapter.onEmissions(
             emissions({
@@ -1117,7 +1118,7 @@ describe("onEmissions dispatch", () => {
                 ],
             }),
         );
-        expect(ctx.calls.some((c) => c.kind === "moveTo")).toBe(true);
+        expect(ctx.calls.some((c) => c.kind === "moveTo")).toBe(false);
     });
 
     it("forwards alerts to opts.onAlert and pins the badge buffer to 256", () => {

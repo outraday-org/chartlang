@@ -89,6 +89,7 @@ function context(
         },
         barIndex: () => 0,
         isTick: false,
+        commits: true,
         drawingSlots: new Map(),
         drawingSubIdCounters: new Map(),
         drawingBucketCounters: { lines: 0, labels: 0, boxes: 0, polylines: 0, other: 0 },
@@ -277,8 +278,8 @@ describe("resolveInputs", () => {
             schema: { kind: "external-series-schema" },
         });
         const resolved = resolveInputs(manifest({ value: descriptor }), {}, ctx);
-        advanceExternalSeriesFeeds(ctx.externalSeriesSlots, ctx.externalSeriesFeeds, 0, false);
-        advanceExternalSeriesFeeds(ctx.externalSeriesSlots, ctx.externalSeriesFeeds, 1, false);
+        advanceExternalSeriesFeeds(ctx.externalSeriesSlots, ctx.externalSeriesFeeds, 0);
+        advanceExternalSeriesFeeds(ctx.externalSeriesSlots, ctx.externalSeriesFeeds, 1);
 
         const series = expectSeries(resolved.value);
         expect(series.current).toBe(20);
@@ -305,7 +306,7 @@ describe("resolveInputs", () => {
             {},
             ctx,
         );
-        advanceExternalSeriesFeeds(ctx.externalSeriesSlots, ctx.externalSeriesFeeds, 0, false);
+        advanceExternalSeriesFeeds(ctx.externalSeriesSlots, ctx.externalSeriesFeeds, 0);
 
         expect(expectSeries(resolved.value).current).toBeNaN();
         expect(ctx.emissions.diagnostics).toEqual([]);

@@ -548,19 +548,14 @@ describe("createLightweightChartsAdapter — plot mapping", () => {
         expect(chart.calls.some((c) => c.kind === "createPriceLine")).toBe(true);
     });
 
-    it("horizontal-line with null value defaults the price to 0", async () => {
+    it("draws no horizontal-line for a null value", async () => {
         const chart = await runWithPlots([
             plot(
                 { kind: "horizontal-line", lineWidth: 1, lineStyle: "solid" },
                 { slotId: "hl0", value: null },
             ),
         ]);
-        expect(chart.calls).toContainEqual({
-            kind: "createPriceLine",
-            seriesId: "s0",
-            priceLineId: "pl0",
-            price: 0,
-        });
+        expect(chart.calls.some((c) => c.kind === "createPriceLine")).toBe(false);
     });
 
     it("horizontal-line in a subpane anchors on that pane's first series", async () => {
@@ -1046,7 +1041,7 @@ describe("createLightweightChartsAdapter — plot mapping", () => {
 
 describe("createLightweightChartsAdapter — line-family colorValue (Task 13)", () => {
     const lineCv = (overrides: Partial<PlotEmission>): PlotEmission =>
-        plot(LINE_STYLE, { slotId: "cv", ...overrides });
+        plot(LINE_STYLE, { slotId: "cv", bar: overrides.time ?? 0, ...overrides });
 
     // The native series the run path created, in creation order, with their
     // creation `options` (each run carries its run colour).

@@ -159,9 +159,18 @@ declare function liveClosedBars(): AsyncIterable<Bar>;
 declare function liveTickBars(): AsyncIterable<Bar>;
 ```
 
-Use `history` for warm-up data, `close` when a bar is final, and `tick`
-when the still-open bar changes. Scripts that use tick state see every
-`tick`; close-only scripts get deterministic final-bar behavior.
+Use `history` for closed warm-up bars, `close` when a bar is final, and `tick`
+when the still-open bar changes. Every event of a bar carries that bar's start
+time: the first `tick` opens the bar and the `close` with the same time confirms
+it. If your history ends with
+the open bar, add `lastBarForming: true` to the `history` event; without it that
+bar counts as closed and its ticks are ignored.
+
+Keep your own candle list in step with `applyBarEvent(bars, event)`: it adds,
+revises, confirms or ignores a bar by the runtime's own rules, and starts again when
+a `history` batch overlaps closed bars. Pass it the same array every time. Scripts
+that use tick state see every `tick`; close-only scripts get deterministic final-bar
+behavior.
 
 For multi-timeframe data, tag secondary events with the requested
 stream key:
@@ -178,11 +187,16 @@ Plot emissions are append/update records keyed by `slotId`. Keep a map
 from `slotId` to the chart-library series you create for that plot kind:
 
 ```ts
-import type { PlotEmission } from "@invinite-org/chartlang-adapter-kit";
+import { type PlotEmission, isTakenBack } from "@invinite-org/chartlang-adapter-kit";
 
 const seriesBySlot = new Map<string, unknown>();
 
 function renderPlot(plot: PlotEmission): void {
+    if (isTakenBack(plot)) {
+        // An earlier tick of this bar had plotted here, the latest one does not.
+        removePoint(seriesBySlot, plot.slotId, plot.time);
+        return;
+    }
     if (plot.value === null) return;
 
     switch (plot.style.kind) {
@@ -200,6 +214,7 @@ function renderPlot(plot: PlotEmission): void {
     }
 }
 
+declare function removePoint(series: Map<string, unknown>, slotId: string, time: number): void;
 declare function updateLineSeries(
     series: Map<string, unknown>,
     slotId: string,

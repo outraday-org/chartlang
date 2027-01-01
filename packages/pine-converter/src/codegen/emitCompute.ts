@@ -15,8 +15,7 @@ import {
 import { scanUsage } from "./usage.js";
 
 // The destructured `ComputeContext` fields, in a fixed order, gated on usage.
-// `bar` is always present; `barstate` rides in whenever the body references
-// it OR the `bar_index` bridge needs it.
+// `bar` is always present.
 function destructureFields(scaffold: ScriptScaffold): string[] {
     const usage = scanUsage(scaffold);
     const fields: string[] = ["bar"];
@@ -38,7 +37,7 @@ function destructureFields(scaffold: ScriptScaffold): string[] {
     // see `emitImports.ts`). The injected `syminfo.mintick` step on
     // `math.roundToMintick(x, syminfo.mintick)` is what pulls it in.
     if (usage.syminfo) fields.push("syminfo");
-    if (usage.barstate || usage.barIndex) fields.push("barstate");
+    if (usage.barstate) fields.push("barstate");
     return fields;
 }
 

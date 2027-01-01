@@ -2,6 +2,11 @@
 // See the LICENSE file in the repo root for full license text.
 
 import {
+    applyBarEvent,
+    isTakenBack,
+    type LatestOfBar,
+    putBarPoint,
+    putLatest,
     type Adapter,
     type AlertConditionEmission,
     type CandleEvent,
@@ -288,7 +293,7 @@ type AdapterState = {
     // Glyph / per-bar overlays keyed by `${slotId}@${time}` so a callsite
     // that emits on many bars accumulates one overlay per bar.
     readonly plotOverlays: Map<string, PlotEmission>;
-    readonly hlines: Map<string, PanedHLine>;
+    readonly hlines: Map<string, LatestOfBar<PanedHLine>>;
     // Live drawing emissions keyed by `handleId` (last-write-wins;
     // `op:"remove"` drops the key in `applyDrawing`). Rendered every drain
     // in the overlay pane's z-sorted pass through the shared
@@ -371,7 +376,7 @@ function computeYRange(
     const windowed = yRangeInWindow(candidates, win);
     let yMin = windowed?.yMin ?? Number.POSITIVE_INFINITY;
     let yMax = windowed?.yMax ?? Number.NEGATIVE_INFINITY;
-    for (const hline of state.hlines.values()) {
+    for (const { now: hline } of state.hlines.values()) {
         if (hline.paneKey === paneKey && Number.isFinite(hline.price)) {
             if (hline.price < yMin) yMin = hline.price;
             if (hline.price > yMax) yMax = hline.price;
@@ -1002,22 +1007,18 @@ function seriesColor(series: ReadonlyArray<SeriesPoint>, fallback: string): stri
 
 // ---- ingest (mirrors canvas2d's apply* + ingest split) ----
 
-// Append a point to a series, creating the entry (with its style) on
+// Put a bar's point on a series, creating the entry (with its style) on
 // first sight and refreshing the style (last-write-wins) thereafter — so
-// the series and its style are always written together.
-function pushSeriesPoint(
-    state: AdapterState,
-    key: string,
-    style: PlotStyle,
-    point: SeriesPoint,
-): void {
-    const entry = state.plotSeries.get(key);
-    if (entry === undefined) {
-        state.plotSeries.set(key, { style, points: [point] });
-        return;
+// the series and its style are always written together. Each tick of the
+// open bar sends the bar's point again.
+function pushSeriesPoint(state: AdapterState, plot: PlotEmission, point: SeriesPoint): void {
+    const key = paneSlotKey(plot.pane, plot.slotId);
+    const points = state.plotSeries.get(key)?.points ?? [];
+    if (putBarPoint(points, point, isTakenBack(plot))) {
+        state.plotSeries.set(key, { style: plot.style, points });
+    } else {
+        state.plotSeries.delete(key);
     }
-    entry.points.push(point);
-    state.plotSeries.set(key, { style, points: entry.points });
 }
 
 function applyPlot(state: AdapterState, plot: PlotEmission): void {
@@ -1042,7 +1043,7 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
     // wire-level honesty). `null` ⇒ paint-nothing gap; a string ⇒ override.
     const dyn = plot.colorValue === undefined ? {} : { colorValue: plot.colorValue };
     if (style.kind === "line" || style.kind === "step-line" || style.kind === "histogram") {
-        pushSeriesPoint(state, paneSlotKey(paneKey, plot.slotId), style, {
+        pushSeriesPoint(state, plot, {
             time: plot.time,
             value: plot.value,
             color: plot.color,
@@ -1059,7 +1060,7 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
         // carries its per-bar `upper` / `lower` / `alpha` bounds inline, so
         // the band shape reads them straight off the series with no
         // separate emission re-read.
-        pushSeriesPoint(state, paneSlotKey(paneKey, plot.slotId), style, {
+        pushSeriesPoint(state, plot, {
             time: plot.time,
             value: plot.value,
             color: plot.color,
@@ -1075,16 +1076,17 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
         return;
     }
     if (style.kind === "horizontal-line") {
-        state.hlines.set(plot.slotId, {
-            price: plot.value ?? 0,
-            color: plot.color,
-            paneKey,
-            z,
-            seq,
-        });
+        const line =
+            plot.value === null ? null : { price: plot.value, color: plot.color, paneKey, z, seq };
+        putLatest(state.hlines, plot.slotId, plot.bar, line);
         return;
     }
     const overlayKey = `${plot.slotId}@${plot.time}`;
+    if (isTakenBack(plot)) {
+        state.plotOverlays.delete(overlayKey);
+        state.overlaySeq.delete(overlayKey);
+        return;
+    }
     state.plotOverlays.set(overlayKey, plot);
     // `overlaySeq` carries the glyph overlay's declaration `seq` (the store
     // holds the raw emission, which has no `seq` field); written in lockstep.
@@ -1360,7 +1362,7 @@ function collectSortableMarks(state: AdapterState, paneKey: string): SortableMar
             marks.push({ kind: "glyph", z: plot.z ?? 0, band: RENDER_BAND.glyph, seq, plot });
         }
     }
-    for (const hline of state.hlines.values()) {
+    for (const { now: hline } of state.hlines.values()) {
         if (hline.paneKey !== paneKey) continue;
         marks.push({ kind: "hline", z: hline.z, band: RENDER_BAND.hline, seq: hline.seq, hline });
     }
@@ -1414,31 +1416,10 @@ function paintSortableMark(
 }
 
 function applyCandleEvent(state: AdapterState, event: CandleEvent): void {
-    if (event.streamKey !== undefined) return;
-    if (event.kind === "history") {
-        for (const bar of event.bars) {
-            state.bars.push(bar);
-            state.barsByTime.set(bar.time, bar);
-        }
-        return;
+    if (!applyBarEvent(state.bars, event)) return;
+    for (const bar of event.kind === "history" ? event.bars : [event.bar]) {
+        state.barsByTime.set(bar.time, bar);
     }
-    if (event.kind === "tick") {
-        if (state.bars.length === 0) {
-            state.bars.push(event.bar);
-            state.barsByTime.set(event.bar.time, event.bar);
-            return;
-        }
-        // A tick replaces the in-progress last bar: drop its prior time
-        // mapping before re-indexing, so a tick that re-times the bar does
-        // not leave a stale entry.
-        const prev = state.bars[state.bars.length - 1];
-        state.barsByTime.delete(prev.time);
-        state.bars[state.bars.length - 1] = event.bar;
-        state.barsByTime.set(event.bar.time, event.bar);
-        return;
-    }
-    state.bars.push(event.bar);
-    state.barsByTime.set(event.bar.time, event.bar);
 }
 
 /**

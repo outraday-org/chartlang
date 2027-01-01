@@ -28,6 +28,7 @@ import {
 import {
     type DepOutputStore,
     type DepRunner,
+    type LocateScriptError,
     type SiblingRunner,
     createDepOutputStore,
     createDepRunner,
@@ -42,11 +43,7 @@ import {
     onBarTick as onBarTickImpl,
     onHistory as onHistoryImpl,
 } from "./execution/index.js";
-import {
-    appendSecondaryBar,
-    appendSecondaryHistory,
-    replaceSecondaryHead,
-} from "./execution/secondaryStream.js";
+import { reportStaleBarEvent } from "./execution/mainStep.js";
 import {
     createExternalSeriesSlots,
     isExternalSeriesFeed,
@@ -72,7 +69,7 @@ import {
     type RuntimeContext,
 } from "./runtimeContext.js";
 import { type StateStore, inMemoryStateStore } from "./stateStore.js";
-import { type StreamState, createStreamState } from "./streamState.js";
+import { type StreamState, createStreamState, placeBarEvent, writeBar } from "./streamState.js";
 import { type AdapterSymInfo, createRuntimeViews, makeSymInfoView } from "./views/index.js";
 
 /**
@@ -123,7 +120,14 @@ export type RunnerState = {
      * top of every bar. @since 0.7
      */
     depErroredThisBar: boolean;
+    /** Index of the open bar, or of the next one: it counts CLOSED bars. */
     barIndex: number;
+    /**
+     * The last step was a tick, so the `state.*` slots hold writes the next
+     * step must not see.
+     * @since 1.22
+     */
+    hasTentativeState?: boolean;
     /**
      * The `CreateScriptRunnerArgs` this state was built from. Stashed by
      * {@link buildPrimaryState} so {@link resetStateForHistoryReseed} can
@@ -141,6 +145,13 @@ export type RunnerState = {
      * @since 1.10
      */
     primary?: CompiledScriptObject;
+    /**
+     * Set by a `close` with `forming: true`: the state holds a bar that is
+     * still open, so `saveStateSnapshot` never writes it to the persistent
+     * store again, `dispose` included.
+     * @since 1.21
+     */
+    holdsFormingBar?: true;
 };
 
 /**
@@ -294,6 +305,16 @@ export type CreateScriptRunnerArgs = {
      * @since 1.10
      */
     readonly sessionCalendar?: ReadonlyArray<SessionCalendarDay>;
+    /**
+     * Where in the compiled module an error was thrown. A throwing dependency
+     * or second export does not stop the script; with this its `dep-error`
+     * diagnostic carries the answer as `positions`. The runtime knows neither
+     * the module's address nor the engine's stack format, so the host says it
+     * (`readScriptErrorPositions` in host-worker).
+     *
+     * @since 1.22
+     */
+    readonly locateScriptError?: LocateScriptError;
 };
 
 function resolveCapacity(manifest: ScriptManifest): number {
@@ -394,22 +415,51 @@ function resolveInitialExternalSeriesFeeds(
     return externalSeriesFeedsFromInputOverrides(manifest, inputOverrides);
 }
 
+/**
+ * Each step starts with empty queues. Only the first `dep-error` with a message
+ * knows its place in the module, so that one waits for the next drain.
+ */
+async function keepErrorPlaces<T>(state: RunnerState, step: () => Promise<T>): Promise<T> {
+    const located = state.emissions.diagnostics.filter((entry) => entry.positions !== undefined);
+    try {
+        return await step();
+    } finally {
+        const now = state.emissions.diagnostics;
+        now.unshift(...located.filter((entry) => !now.includes(entry)));
+    }
+}
+
+async function closeMainBar(state: RunnerState, bar: Bar): Promise<void> {
+    if (!(await keepErrorPlaces(state, () => onBarCloseImpl(state, bar)))) return;
+    await maybeSaveStateSnapshot(state, state.now(), state.persistenceIntervalMs);
+}
+
+async function tickMainBar(state: RunnerState, bar: Bar): Promise<void> {
+    // Only a tick that closed the bar before it is worth persisting.
+    const outcome = await keepErrorPlaces(state, () => onBarTickImpl(state, bar));
+    if (outcome !== "closed") return;
+    await maybeSaveStateSnapshot(state, state.now(), state.persistenceIntervalMs);
+}
+
 async function pushMainEvent(state: RunnerState, event: CandleEvent): Promise<void> {
     switch (event.kind) {
         case "history":
-            await onHistoryImpl(state, event.bars);
+            await onHistoryImpl(state, event.bars, event.lastBarForming);
             return;
         case "close":
             if (event.forming === true) {
-                // Runs on a throwaway copy; a forming bar is never persisted.
+                // Runs on a throwaway copy, which commits an open bar and is
+                // never persisted, a throwing compute included.
+                if (placeBarEvent(state.mainStream, event.bar.time) !== "stale") {
+                    state.holdsFormingBar = true;
+                }
                 await onBarCloseImpl(state, event.bar, "forming");
                 return;
             }
-            await onBarCloseImpl(state, event.bar);
-            await maybeSaveStateSnapshot(state, state.now(), state.persistenceIntervalMs);
+            await closeMainBar(state, event.bar);
             return;
         case "tick":
-            await onBarTickImpl(state, event.bar);
+            await tickMainBar(state, event.bar);
             return;
     }
 }
@@ -431,26 +481,43 @@ function pushSecondaryEvent(state: RunnerState, streamKey: string, event: Candle
         pushUnknownSecondaryDiagnostic(state, streamKey);
         return;
     }
-    const ctx = state.runtimeContext;
     switch (event.kind) {
         case "history":
-            // History bars are finalised HTF closes: fill the buffer, then
-            // drive every registered runner once per bar in source order (a
-            // no-op until the main compute captures the callback).
-            appendSecondaryHistory(stream, event.bars);
-            for (const bar of event.bars) {
-                driveSecurityExpressions(ctx, streamKey, "close", bar);
+            for (const [i, bar] of event.bars.entries()) {
+                const isOpen = event.lastBarForming === true && i === event.bars.length - 1;
+                stepSecondaryBar(state, streamKey, stream, bar, isOpen ? "tick" : "history");
             }
             return;
         case "close":
-            appendSecondaryBar(stream, event.bar);
-            driveSecurityExpressions(ctx, streamKey, "close", event.bar);
-            return;
         case "tick":
-            replaceSecondaryHead(stream, event.bar);
-            driveSecurityExpressions(ctx, streamKey, "tick", event.bar);
+            stepSecondaryBar(state, streamKey, stream, event.bar, event.kind);
             return;
     }
+}
+
+// The main stream's rules without a compute: a tick opens or revises the
+// stream's open bar, a close confirms or appends one, and every mounted
+// expression on the feed takes the same step.
+function stepSecondaryBar(
+    state: RunnerState,
+    streamKey: string,
+    stream: StreamState,
+    bar: Bar,
+    kind: CandleEvent["kind"],
+): void {
+    const ctx = state.runtimeContext;
+    const placement = placeBarEvent(stream, bar.time);
+    if (placement === "stale" && (kind !== "history" || stream.forming !== null)) {
+        reportStaleBarEvent(state, stream, streamKey, bar.time);
+        return;
+    }
+    if (placement === "supersedes" && stream.forming !== null) {
+        const openBar = stream.forming.bar;
+        writeBar(stream, openBar, true);
+        driveSecurityExpressions(ctx, streamKey, openBar, true);
+    }
+    writeBar(stream, bar, kind !== "tick");
+    driveSecurityExpressions(ctx, streamKey, bar, kind !== "tick");
 }
 
 function primaryOf(compiled: CompiledScriptObject | CompiledScriptBundle): CompiledScriptObject {
@@ -559,7 +626,9 @@ function buildPrimaryState(
             emissions,
             barIndex: () => state.barIndex,
             isTick: false,
+            commits: false,
             drawingSlots: new Map(),
+            openBar: null,
             drawingSubIdCounters: new Map(),
             drawingBucketCounters: {
                 lines: 0,
@@ -633,6 +702,7 @@ function attachBundle(
     bundle: CompiledScriptBundle,
     capabilities: Capabilities,
     now: () => number,
+    locateScriptError: LocateScriptError | undefined,
 ): void {
     const consumerLookback = Math.max(
         primary.manifest.maxLookback,
@@ -669,6 +739,7 @@ function attachBundle(
             inputOverrides: entry.inputOverrides ?? Object.freeze({}),
             sessionCalendar: primary.runtimeContext.sessionCalendar,
             now,
+            locateScriptError,
         }),
     );
     const siblingRunners: SiblingRunner[] = bundle.siblings.map((entry) =>
@@ -687,6 +758,7 @@ function attachBundle(
             inputOverrides: Object.freeze({}),
             sessionCalendar: primary.runtimeContext.sessionCalendar,
             now,
+            locateScriptError,
         }),
     );
     Object.assign(primary, {
@@ -767,7 +839,13 @@ export function resetStateForHistoryReseed(state: RunnerState): void {
     // external buffer. The live feeds are restored as the runtime feeds below.
     const rebuilt = buildPrimaryState(args, primary, liveExternalSeriesFeeds);
     if (isCompiledScriptBundle(args.compiled)) {
-        attachBundle(rebuilt, args.compiled, args.capabilities, rebuilt.now);
+        attachBundle(
+            rebuilt,
+            args.compiled,
+            args.capabilities,
+            rebuilt.now,
+            args.locateScriptError,
+        );
     }
 
     // In-place swap: keep the live `state` identity, overwrite its fields with
@@ -814,7 +892,7 @@ export function createScriptRunner(args: CreateScriptRunnerArgs): ScriptRunner {
     const primary = primaryOf(args.compiled);
     const state = buildPrimaryState(args, primary);
     if (isCompiledScriptBundle(args.compiled)) {
-        attachBundle(state, args.compiled, args.capabilities, state.now);
+        attachBundle(state, args.compiled, args.capabilities, state.now, args.locateScriptError);
     }
 
     return Object.freeze({
@@ -822,11 +900,10 @@ export function createScriptRunner(args: CreateScriptRunnerArgs): ScriptRunner {
             await onHistoryImpl(state, bars);
         },
         async onBarClose(bar) {
-            await onBarCloseImpl(state, bar);
-            await maybeSaveStateSnapshot(state, state.now(), state.persistenceIntervalMs);
+            await closeMainBar(state, bar);
         },
         async onBarTick(bar) {
-            await onBarTickImpl(state, bar);
+            await tickMainBar(state, bar);
         },
         async push(event) {
             if (event.streamKey === undefined) {

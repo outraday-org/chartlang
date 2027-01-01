@@ -63,6 +63,23 @@ describe("createMultiStreamCandlePump", () => {
         expect(events.map((event) => event.streamKey ?? "main")).toEqual(["1D", "main"]);
     });
 
+    it("keeps the open-bar flag on the chunk that holds the last bar", async () => {
+        async function* main(): AsyncIterable<CandleEvent> {
+            yield { kind: "history", bars: [bar(0), bar(1), bar(2)], lastBarForming: true };
+        }
+        const events: CandleEvent[] = [];
+        const pump = createMultiStreamCandlePump({
+            main: main(),
+            secondary: { "1D": [bar(1)] },
+        });
+        for await (const event of pump) events.push(event);
+        expect(events).toEqual([
+            { kind: "history", bars: [bar(0)] },
+            { kind: "close", bar: bar(1), streamKey: "1D" },
+            { kind: "history", bars: [bar(1), bar(2)], lastBarForming: true },
+        ]);
+    });
+
     it("interleaves secondary candles within a multi-bar history batch", async () => {
         // One monolithic history batch (bars 0..3) plus two secondary bars
         // due at bar 1 and bar 3. The batch must be split so each secondary

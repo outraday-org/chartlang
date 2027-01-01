@@ -147,15 +147,14 @@ describe("state.array lifecycle", () => {
         await runner.onBarTick(makeBar(1, 20));
         expect(observed[0]).toEqual({ newest: 20, size: 2 });
 
-        // Tick 2 replaces the head bar: onBarTick rolls back to committed [10],
+        // Tick 2 replaces the head bar: the step rolls back to committed [10],
         // then this tick pushes 30 → tentative [10, 30] (the 20 is discarded).
         await runner.onBarTick(makeBar(1, 30));
         expect(observed[1]).toEqual({ newest: 30, size: 2 });
 
-        // Close runs compute once more on this bar (pushing a 3rd value onto
-        // the tick-rolled-back tentative [10, 30]) and commits → [10, 30, 30].
+        // The close rolls back the same way: one bar pushes one value.
         await runner.onBarClose(makeBar(1, 30));
-        expect(observed[2]).toEqual({ newest: 30, size: 3 });
+        expect(observed[2]).toEqual({ newest: 30, size: 2 });
 
         await runner.dispose();
     });

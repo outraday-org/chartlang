@@ -16,6 +16,7 @@ import type {
     StateStoreKey,
 } from "@invinite-org/chartlang-core";
 
+import type { ScriptPosition } from "./scriptError.js";
 import type { HostCompiledScript, HostLimits, StepOvershoot, WorkerPersistence } from "./types.js";
 
 /**
@@ -56,7 +57,7 @@ import type { HostCompiledScript, HostLimits, StepOvershoot, WorkerPersistence }
 export type HostToWorker =
     | {
           readonly kind: "load";
-          readonly compiled: HostCompiledScript;
+          readonly compiled: Omit<HostCompiledScript, "sourcemap">;
           readonly capabilities: Capabilities;
           readonly symInfo?: AdapterSymInfo;
           readonly inputOverrides?: Readonly<Record<string, unknown>>;
@@ -106,6 +107,9 @@ export type HostToWorker =
  *   the caller can fall back to a full replay instead of tearing the worker
  *   down.
  * - `fatal` reports any uncaught error inside the boot's message handler.
+ *   `positions` is there when the SCRIPT threw: the places in the compiled
+ *   module the error passed through, innermost first, empty when the engine
+ *   names none. On `loadError` it is there only with a known place.
  *
  * @since 0.1
  * @stable
@@ -115,7 +119,11 @@ export type HostToWorker =
  */
 export type WorkerToHost =
     | { readonly kind: "loaded" }
-    | { readonly kind: "loadError"; readonly message: string }
+    | {
+          readonly kind: "loadError";
+          readonly message: string;
+          readonly positions?: ReadonlyArray<ScriptPosition>;
+      }
     | {
           readonly kind: "emissions";
           readonly nonce: number;
@@ -130,4 +138,8 @@ export type WorkerToHost =
     | { readonly kind: "snapshotImported"; readonly nonce: number; readonly barIndex: number }
     | { readonly kind: "snapshotError"; readonly nonce: number; readonly message: string }
     | StepOvershoot
-    | { readonly kind: "fatal"; readonly message: string };
+    | {
+          readonly kind: "fatal";
+          readonly message: string;
+          readonly positions?: ReadonlyArray<ScriptPosition>;
+      };

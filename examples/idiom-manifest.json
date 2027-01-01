@@ -19,6 +19,10 @@
     ],
     "unrepresentedPages": [
         {
+            "page": "bar-state",
+            "reason": "Narrative companion to the `barstate` view, whose runnable example is `barstate-confirm-alert` (covered by `examples:coverage`)."
+        },
+        {
             "page": "forbidden-constructs",
             "reason": "Negative surface (the diagnostic table) — there is no positive runnable example, so it is deliberately excluded from the idiom set."
         },

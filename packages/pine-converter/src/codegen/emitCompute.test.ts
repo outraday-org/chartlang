@@ -63,10 +63,10 @@ describe("emitCompute destructure minimization", () => {
         );
     });
 
-    it("adds barstate when only the bar-index bridge needs it", () => {
+    it("adds state when only the bar-index bridge needs it", () => {
         const head = emitCompute(
             scaffold({ computeBody: { statements: ["const x = __barIndexBridge(); void x;"] } }),
         )[0];
-        expect(head).toBe("compute({ bar, barstate }) {");
+        expect(head).toBe("compute({ bar, state }) {");
     });
 });

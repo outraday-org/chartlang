@@ -291,3 +291,37 @@ describe("supportResistanceZones actual Worker artifact", () => {
         60000,
     );
 });
+
+describe("the runtime inside the shipped worker", () => {
+    it.skipIf(skipArtifact)("knows when a pivot high is broken", async () => {
+        requireArtifact();
+        const compiled = await compile(
+            `import { defineIndicator } from "@invinite-org/chartlang-core";
+export default defineIndicator({
+    name: "break",
+    apiVersion: 1,
+    compute: ({ plot, ta }) => {
+        const pivots = ta.pivotsHighLow({ leftLength: 1, rightLength: 1, breakRule: "wick" });
+        plot(pivots.unbrokenHighBreak.current ? 1 : 0);
+    },
+});
+`,
+            { apiVersion: 1, sourcePath: "break.chart.ts" },
+        );
+        const host = createWorkerHost({ capabilities: caps, workerLike: await artifactWorker() });
+        try {
+            await host.load(compiled);
+            // The high of 12 is a pivot once the third bar has closed; the last bar passes it.
+            const breaks: unknown[] = [];
+            for (const [index, high] of [10, 12, 9, 9, 13].entries()) {
+                const time = (index + 1) * 60_000;
+                const bar = { time, open: 8, high, low: 7, close: 8, volume: 1 };
+                await host.push({ kind: "close", bar: { ...bar, symbol: "X", interval: "1m" } });
+                breaks.push(...(await host.drain()).plots.map((plot) => plot.value));
+            }
+            expect(breaks).toEqual([0, 0, 0, 0, 1]);
+        } finally {
+            host.dispose();
+        }
+    });
+});

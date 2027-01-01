@@ -10,7 +10,7 @@ import { parseStatements } from "../parser/index.js";
 import type { DrawingCallSite, SemanticResult } from "../semantic/index.js";
 import { analyze } from "../semantic/index.js";
 import type { ResolvedAnchor } from "./coordinates.js";
-import { resolveCoordinates } from "./coordinates.js";
+import { anchorToWorldPoint, resolveCoordinates } from "./coordinates.js";
 
 const SPAN: SourceSpan = { startLine: 1, startColumn: 1, endLine: 1, endColumn: 2 };
 
@@ -248,9 +248,16 @@ describe("resolveCoordinates — chart.point factories", () => {
         );
         expect(anchors[0]).toEqual({
             kind: "chart-point-from-index",
-            offsetExpr: "5",
+            offsetExpr: "__barIndexBridge() - (5)",
             priceExpr: "bar.close",
         });
+    });
+
+    it("anchors chart.point.from_index(bar_index) on the current bar", () => {
+        const { anchors } = resolveLine(
+            "line.new(chart.point.from_index((bar_index), close), na, bar_index, close)",
+        );
+        expect(anchorToWorldPoint(anchors[0])).toBe("bar.point(0, bar.close)");
     });
 
     it("resolves chart.point.from_time", () => {

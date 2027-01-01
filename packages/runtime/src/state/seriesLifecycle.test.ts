@@ -154,7 +154,7 @@ describe("state.series lifecycle", () => {
         expect(observed[4]).toBe(20); // bar 4: s[3] === second close (ring kept 4)
     });
 
-    it("a tick refines s[0] without advancing length; an unwritten tick reads committed", async () => {
+    it("a tick refines s[0] without advancing length; an unwritten tick reads the bar's start value", async () => {
         const observed: Array<{ cur: number; prev: number; len: number }> = [];
         let writeOnTick = true;
         const compiled = withCaps(
@@ -172,17 +172,17 @@ describe("state.series lifecycle", () => {
         );
         const runner = createScriptRunner({ compiled, capabilities: makeCapabilities() });
         await runner.onBarClose(makeBar(0, 10));
-        await runner.onBarClose(makeBar(1, 20));
+        await runner.onBarTick(makeBar(1, 20));
         observed.length = 0;
 
         // Tick that writes: refines s[0] to 25, s[1] stays committed 10, length 2.
         await runner.onBarTick(makeBar(1, 25));
         expect(observed[0]).toEqual({ cur: 25, prev: 10, len: 2 });
 
-        // Tick that does NOT write: head resets to the committed 20.
+        // Tick that does NOT write: head goes back to `NaN`, as in a replay.
         writeOnTick = false;
         await runner.onBarTick(makeBar(1, 99));
-        expect(observed[1]).toEqual({ cur: 20, prev: 10, len: 2 });
+        expect(observed[1]).toEqual({ cur: Number.NaN, prev: 10, len: 2 });
 
         await runner.dispose();
     });

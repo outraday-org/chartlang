@@ -208,6 +208,7 @@ describe("type assertions", () => {
             | "multi-timeframe-not-supported"
             | "multi-symbol-not-supported"
             | "unknown-secondary-stream"
+            | "stale-bar-event"
             | "lookback-exceeded"
             | "drawing-budget-exceeded"
             | "dropped-by-policy"
@@ -268,6 +269,12 @@ describe("type assertions", () => {
     it("mockCandleSource returns AsyncIterable<CandleEvent>", () => {
         expectTypeOf<ReturnType<typeof mockCandleSource>>().toEqualTypeOf<
             AsyncIterable<CandleEvent>
+        >();
+    });
+
+    it("CandleEvent.history may say that its last bar is open", () => {
+        expectTypeOf<Extract<CandleEvent, { kind: "history" }>["lastBarForming"]>().toEqualTypeOf<
+            true | undefined
         >();
     });
 

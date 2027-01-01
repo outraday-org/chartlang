@@ -6,6 +6,7 @@ export { createDepOutputStore } from "./DepOutputStore.js";
 export type {
     CreateDepRunnerArgs,
     DepRunner,
+    LocateScriptError,
     SiblingRunner,
 } from "./DepRunner.js";
 export {

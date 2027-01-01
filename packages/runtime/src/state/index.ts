@@ -16,8 +16,6 @@ export {
     commitSeriesSlots,
     commitStateSlots,
     flushStateSlots,
-    resetObjectSeriesHeads,
-    resetSeriesHeads,
     resetTentativeArraySlots,
     resetTentativeMapSlots,
     restoreStateSlots,

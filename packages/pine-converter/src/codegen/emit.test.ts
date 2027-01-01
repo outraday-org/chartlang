@@ -208,11 +208,11 @@ describe("emit", () => {
         );
         // The sentinel is renamed to the readable `barIndex`/`barCount` bridge,
         // and no `__`-prefixed identifier survives to the output.
-        expect(withBarIndex).toContain("let barCount = 0;");
-        expect(withBarIndex).toContain("if (barstate.isnew) barCount += 1;");
-        expect(withBarIndex).toContain("const barIndex = (): number => barCount;");
+        expect(withBarIndex).toContain("const barCount = state.int(-1);");
+        expect(withBarIndex).toContain("barCount.value += 1;");
+        expect(withBarIndex).toContain("const barIndex = (): number => barCount.value;");
         expect(withBarIndex).toContain("const x = barIndex();");
-        expect(withBarIndex).toContain("compute({ bar, barstate }) {");
+        expect(withBarIndex).toContain("compute({ bar, state }) {");
         expect(withBarIndex).not.toContain("__");
 
         const without = emit(baseScaffold({ computeBody: { statements: ["plot(bar.close);"] } }));

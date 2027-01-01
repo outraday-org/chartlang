@@ -257,7 +257,8 @@ export type ScenarioExternalSeriesEvent = {
 /**
  * Event stream mode for a scenario. Omitted means every candle is driven
  * through `onBarClose`. `initial-close-then-ticks` closes the first candle
- * to initialise the stream, then drives the remaining candles as ticks.
+ * to initialise the stream, then drives the remaining candles as ticks of ONE
+ * forming bar, the second candle's.
  *
  * @since 0.4
  * @stable
@@ -489,7 +490,15 @@ type BufferedRun = {
 
 type RunnerWithPush = ReturnType<typeof createScriptRunner>;
 
-function mergeCapabilities(
+/**
+ * The adapter's capabilities with a scenario's own on top.
+ *
+ * @since 1.9
+ * @stable
+ * @example
+ *     // mergeCapabilities(adapter.capabilities, scenario.capabilitiesOverride);
+ */
+export function mergeCapabilities(
     base: Capabilities,
     override: Partial<Capabilities> | undefined,
 ): Capabilities {
@@ -504,8 +513,13 @@ function mergeCapabilities(
  * with a stubbed compiler that emits no `manifest.plots`; a genuinely
  * mis-authored override surfaces loudly as a failing `plot-field`
  * assertion instead.
+ *
+ * @since 1.9
+ * @stable
+ * @example
+ *     // resolveOverrideMap(scenario.plotOverrides, plotSlotIds);
  */
-function resolveOverrideMap(
+export function resolveOverrideMap(
     overrides: ReadonlyArray<PlotSlotOverride>,
     plotSlotIds: ReadonlyArray<string>,
 ): Record<string, PlotOverride> {
@@ -530,8 +544,15 @@ type ResolvedSecondaryStream = {
  * key byte-for-byte. The two sources are concatenated; an author colliding
  * keys across both surfaces gets two same-key rows (harmless — the runtime
  * routes both to the one stream the manifest registered).
+ *
+ * @since 1.9
+ * @stable
+ * @example
+ *     // resolveSecondaryStreams(scenario);
  */
-function resolveSecondaryStreams(scenario: Scenario): ReadonlyArray<ResolvedSecondaryStream> {
+export function resolveSecondaryStreams(
+    scenario: Scenario,
+): ReadonlyArray<ResolvedSecondaryStream> {
     const streams: ResolvedSecondaryStream[] = [];
     if (scenario.secondaryCandles !== undefined) {
         for (const [streamKey, bars] of Object.entries(scenario.secondaryCandles)) {
@@ -884,34 +905,65 @@ function evaluateBufferedRun(
     return failures;
 }
 
+/** A scenario's script, ready to mount. */
+type CompiledScenario = Readonly<{
+    compiled: CompiledScriptObject | CompiledScriptBundle;
+    /** Slot ids from the compiled `manifest.plots`, in source order. */
+    plotSlotIds: ReadonlyArray<string>;
+}>;
+
+/**
+ * Compile a scenario's script, hand it to `use`, and remove the files the import
+ * needed once `use` is done.
+ *
+ * @since 1.9
+ * @stable
+ * @example
+ *     // await withCompiledScenario(scenario, compile, async ({ compiled }) => {
+ *     //     createScriptRunner({ compiled, capabilities });
+ *     // });
+ */
+export async function withCompiledScenario<T>(
+    scenario: Scenario,
+    compileFn: typeof defaultCompile,
+    use: (compiled: CompiledScenario) => Promise<T>,
+): Promise<T> {
+    const resolved = await resolveSource(scenario);
+    try {
+        const script = await compileFn(resolved.source, {
+            apiVersion: 1,
+            sourcePath: resolved.sourcePath,
+        });
+        const plotSlotIds = (script.manifest.plots ?? []).map((slot) => slot.slotId);
+        return await use({
+            compiled: await loadCompiledModuleAt(script, resolved.bundlePath),
+            plotSlotIds,
+        });
+    } finally {
+        await rm(resolved.workspaceDir ?? resolved.bundlePath, { recursive: true, force: true });
+    }
+}
+
 async function runOne(
     adapter: Adapter,
     scenario: Scenario,
     candles: ReadonlyArray<Bar>,
     compileFn: typeof defaultCompile,
 ): Promise<ReadonlyArray<ConformanceFailure>> {
-    const resolved = await resolveSource(scenario);
-    let compiledScript: CompiledScriptObject | CompiledScriptBundle;
-    let plotSlotIds: ReadonlyArray<string> = [];
-    try {
-        const compiled = await compileFn(resolved.source, {
-            apiVersion: 1,
-            sourcePath: resolved.sourcePath,
-        });
-        plotSlotIds = (compiled.manifest.plots ?? []).map((slot) => slot.slotId);
-        compiledScript = await loadCompiledModuleAt(compiled, resolved.bundlePath);
-    } catch (error) {
-        if (resolved.workspaceDir !== null) {
-            await rm(resolved.workspaceDir, { recursive: true, force: true });
-        } else {
-            await rm(resolved.bundlePath, { force: true });
-        }
-        throw error;
-    }
+    return withCompiledScenario(scenario, compileFn, (script) =>
+        runCompiled(adapter, scenario, candles, script),
+    );
+}
 
+async function runCompiled(
+    adapter: Adapter,
+    scenario: Scenario,
+    candles: ReadonlyArray<Bar>,
+    { compiled, plotSlotIds }: CompiledScenario,
+): Promise<ReadonlyArray<ConformanceFailure>> {
     const capabilities = mergeCapabilities(adapter.capabilities, scenario.capabilitiesOverride);
     const runner: RunnerWithPush = createScriptRunner({
-        compiled: compiledScript,
+        compiled,
         capabilities,
         ...(adapter.symInfo === undefined ? {} : { symInfo: adapter.symInfo }),
         ...(adapter.resolveInputs === undefined ? {} : { resolveInputs: adapter.resolveInputs }),
@@ -989,7 +1041,11 @@ async function runOne(
                 secondaryIndexes.set(streamKey, secondaryIndex);
             }
             if (stream.kind === "initial-close-then-ticks" && eventIndex > 0) {
-                await pushRunnerEvent(runner, { kind: "tick", bar });
+                // A newer time would open a new bar: these ticks revise one.
+                await pushRunnerEvent(runner, {
+                    kind: "tick",
+                    bar: { ...bar, time: scenarioCandles[1]?.time ?? bar.time },
+                });
             } else {
                 await pushRunnerEvent(runner, { kind: "close", bar });
             }
@@ -1018,11 +1074,6 @@ async function runOne(
         }
     } finally {
         await runner.dispose();
-        if (resolved.workspaceDir !== null) {
-            await rm(resolved.workspaceDir, { recursive: true, force: true });
-        } else {
-            await rm(resolved.bundlePath, { force: true });
-        }
     }
 
     return evaluateBufferedRun(scenario, {

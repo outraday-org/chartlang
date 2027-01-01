@@ -4,61 +4,48 @@
 import type { Bar } from "@invinite-org/chartlang-core";
 
 import type { RunnerState } from "../createScriptRunner.js";
-import { runDepStep, runSiblingStep } from "../dep/index.js";
-import { advanceExternalSeriesFeeds } from "../inputs/externalSeriesFeeds.js";
-import { replaceTickHead, updateFallbackViewport } from "../streamState.js";
-import { resetBarEmissions, runComputeBody } from "./runComputeStep.js";
-
-function clearVisualEmissions(state: RunnerState): void {
-    state.emissions.plots = [];
-    state.emissions.drawings = [];
-    state.emissions.alerts = [];
-    state.emissions.alertConditions = [];
-    // Same dep-error ruling as `onBarClose` — the bar's order intents are
-    // discarded with the visuals, `pendingOrders` included.
-    state.emissions.orders = [];
-    state.runtimeContext.pendingOrders = [];
-    state.emissions.logs = [];
-}
+import { placeBarEvent } from "../streamState.js";
+import { reportStaleBarEvent, runMainStep, supersedeFormingBar } from "./mainStep.js";
 
 /**
- * §6.7 tick path. Replaces the head slot on every close-side OHLCV
- * buffer — does NOT advance the buffer length. `time` and `open` are
- * NOT replaced. Walks the bundle's dep + sibling sub-runners (no-op for
- * single-script callers) before driving the primary's `compute`.
+ * What a tick did: nothing (`ignored`), a step of the open bar (`open`), or that
+ * after closing the bar before it (`closed`).
  *
- * `state.barIndex` is NOT incremented — consecutive ticks share the
- * in-progress bar's index.
+ * @since 1.22
+ * @example
+ *     const outcome: TickOutcome = "open";
+ *     void outcome;
+ */
+export type TickOutcome = "ignored" | "open" | "closed";
+
+/**
+ * §6.7 tick path: an update of the bar that is still open. The first tick of a
+ * bar opens it. Every later one starts again from the state before the bar, so
+ * the last tick alone decides what the bar looks like; only its `time` and `open`
+ * are the first tick's. Nothing commits, and `state.barIndex` stays at the open
+ * bar's index.
  *
- * @since 0.1 — extended to walk dep + sibling sub-runners in 0.7.
+ * A tick of a newer bar first closes the open one with its last values. A tick
+ * of a closed bar is ignored and reported as `stale-bar-event`.
+ *
+ * Returns what happened, so that the caller can persist after a closed bar.
+ *
+ * @since 0.1 — opens a bar of its own since 1.22.
  * @example
  *     // import { onBarTick } from "@invinite-org/chartlang-runtime";
  *     // await onBarTick(state, tickBar);
  */
-export async function onBarTick(state: RunnerState, rawBar: Bar): Promise<void> {
-    replaceTickHead(state.mainStream, rawBar);
-    advanceExternalSeriesFeeds(
-        state.runtimeContext.externalSeriesSlots,
-        state.runtimeContext.externalSeriesFeeds,
-        state.barIndex,
-        true,
-    );
-    updateFallbackViewport(state.mainStream);
-
-    state.depErroredThisBar = false;
-    resetBarEmissions(state);
-    state.depOutputStore?.beginBar();
-
-    for (const dep of state.depRunners) {
-        await runDepStep(dep, state, rawBar, "tick", true);
+export async function onBarTick(state: RunnerState, rawBar: Bar): Promise<TickOutcome> {
+    const stream = state.mainStream;
+    const placement = placeBarEvent(stream, rawBar.time);
+    if (placement === "stale") {
+        reportStaleBarEvent(state, stream, null, rawBar.time);
+        return "ignored";
     }
-    for (const sibling of state.siblingRunners) {
-        await runSiblingStep(sibling, state, rawBar, "tick", true);
+    if (placement === "supersedes" && stream.forming !== null) {
+        await supersedeFormingBar(state, stream.forming.bar, rawBar, "tick", false);
+        return "closed";
     }
-
-    await runComputeBody({ state, eventKind: "tick", isTick: true });
-
-    if (state.depErroredThisBar) {
-        clearVisualEmissions(state);
-    }
+    await runMainStep(state, rawBar, "tick", false);
+    return "open";
 }

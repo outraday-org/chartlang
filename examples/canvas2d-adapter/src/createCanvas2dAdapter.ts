@@ -2,6 +2,11 @@
 // See the LICENSE file in the repo root for full license text.
 
 import {
+    applyBarEvent,
+    isTakenBack,
+    type LatestOfBar,
+    putBarPoint,
+    putLatest,
     type Adapter,
     type AlertConditionEmission,
     type AlertEmission,
@@ -206,7 +211,7 @@ type AdapterState = {
     readonly plotSeriesStyle: Map<string, PlotStyle>;
     readonly plotOverlays: Map<string, PlotEmission>;
     // Keyed by slotId (last-write-wins); the value carries its pane key.
-    readonly hlines: Map<string, PanedHLine>;
+    readonly hlines: Map<string, LatestOfBar<PanedHLine>>;
     readonly recentAlerts: AlertEmission[];
     readonly currentAlertConditions: AlertConditionEmission[];
     readonly recentLogs: LogEmission[];
@@ -318,7 +323,7 @@ function computeYRange(
     const windowed = yRangeInWindow(candidates, win);
     let yMin = windowed?.yMin ?? Number.POSITIVE_INFINITY;
     let yMax = windowed?.yMax ?? Number.NEGATIVE_INFINITY;
-    for (const hline of state.hlines.values()) {
+    for (const { now: hline } of state.hlines.values()) {
         if (hline.paneKey !== paneKey) continue;
         if (hline.price < yMin) yMin = hline.price;
         if (hline.price > yMax) yMax = hline.price;
@@ -967,7 +972,7 @@ function collectSortableMarks(state: AdapterState, paneKey: string): SortableMar
             marks.push({ kind: "glyph", z: plot.z ?? 0, band: BAND.glyph, seq, plot });
         }
     }
-    for (const hline of state.hlines.values()) {
+    for (const { now: hline } of state.hlines.values()) {
         if (hline.paneKey !== paneKey) continue;
         marks.push({ kind: "hline", z: hline.z, band: BAND.hline, seq: hline.seq, hline });
     }
@@ -1121,7 +1126,7 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
     ) {
         const key = paneSlotKey(paneKey, plot.slotId);
         const series = state.plotSeries.get(key) ?? [];
-        series.push({
+        const point: PlotPoint = {
             time: plot.time,
             value: plot.value,
             color: plot.color,
@@ -1154,21 +1159,31 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
             // pre-feature shape; the line / step / area / histogram renderers
             // resolve the 3-state precedence via `resolvePaintColor`.
             ...(plot.colorValue === undefined ? {} : { colorValue: plot.colorValue }),
-        });
+        };
+        // Each tick of the open bar sends the bar's point again.
+        if (!putBarPoint(series, point, isTakenBack(plot))) {
+            state.plotSeries.delete(key);
+            state.plotSeriesStyle.delete(key);
+            return;
+        }
         state.plotSeries.set(key, series);
         state.plotSeriesStyle.set(key, plot.style);
         return;
     }
     if (plot.style.kind === "horizontal-line") {
-        state.hlines.set(plot.slotId, {
-            price: plot.value ?? 0,
-            color: plot.color,
-            lineWidth: plot.style.lineWidth,
-            lineStyle: plot.style.lineStyle,
-            paneKey,
-            z,
-            seq,
-        });
+        const line =
+            plot.value === null
+                ? null
+                : {
+                      price: plot.value,
+                      color: plot.color,
+                      lineWidth: plot.style.lineWidth,
+                      lineStyle: plot.style.lineStyle,
+                      paneKey,
+                      z,
+                      seq,
+                  };
+        putLatest(state.hlines, plot.slotId, plot.bar, line);
         return;
     }
     // Glyph / per-bar overlays (shape, marker, character, arrow,
@@ -1180,6 +1195,11 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
     // Re-emission within an in-progress bar (ticks) shares the bar's
     // time, so last-write-wins per bar is preserved.
     const overlayKey = `${plot.slotId}@${plot.time}`;
+    if (isTakenBack(plot)) {
+        state.plotOverlays.delete(overlayKey);
+        state.overlaySeq.delete(overlayKey);
+        return;
+    }
     state.plotOverlays.set(overlayKey, plot);
     // Glyph overlays (shape / character / arrow) join the z-sorted pass;
     // record their declaration sequence beside the emission (which
@@ -1259,20 +1279,7 @@ function ingest(
 }
 
 function applyCandleEvent(state: AdapterState, event: CandleEvent): void {
-    if (event.streamKey !== undefined) return;
-    if (event.kind === "history") {
-        state.bars.push(...event.bars);
-        return;
-    }
-    if (event.kind === "close") {
-        state.bars.push(event.bar);
-        return;
-    }
-    if (state.bars.length === 0) {
-        state.bars.push(event.bar);
-        return;
-    }
-    state.bars[state.bars.length - 1] = event.bar;
+    applyBarEvent(state.bars, event);
 }
 
 /**

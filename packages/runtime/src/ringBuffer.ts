@@ -24,6 +24,112 @@ export interface RingBufferLike<T> {
 }
 
 /**
+ * Write side and rewind mechanics shared by the three ring buffers. `mark`
+ * remembers the present state in constant time: from then on each write notes the
+ * cell it overwrites, and `rewind` puts those cells back. An open bar needs
+ * exactly this: every step of it starts from the state before the bar.
+ *
+ * @since 1.22
+ * @example
+ *     const ring = new Float64RingBuffer(4);
+ *     ring.append(1);
+ *     ring.mark();
+ *     ring.append(2);
+ *     ring.rewind();
+ *     ring.at(0); // 1
+ */
+export abstract class RewindableRing<T, B extends { [index: number]: T } = { [index: number]: T }> {
+    protected head = -1;
+    protected filled = 0;
+    private marked: {
+        buf: B;
+        head: number;
+        filled: number;
+        /** The array the noted cells belong to. */
+        readonly cellsOf: B;
+        /** The first `noted` entries of `cells` and `values` count. */
+        noted: number;
+        readonly cells: number[];
+        readonly values: T[];
+    } | null = null;
+
+    protected constructor(
+        public readonly capacity: number,
+        protected buf: B,
+    ) {}
+
+    append(v: T): void {
+        this.head = (this.head + 1) % this.capacity;
+        this.write(v);
+        if (this.filled < this.capacity) this.filled += 1;
+    }
+
+    replaceHead(v: T): void {
+        if (this.head === -1) {
+            this.append(v);
+            return;
+        }
+        this.write(v);
+    }
+
+    get length(): number {
+        return this.filled;
+    }
+
+    /** Remember the present state. @since 1.22 */
+    mark(): void {
+        const { buf, head, filled } = this;
+        this.marked = { buf, head, filled, cellsOf: buf, noted: 0, cells: [], values: [] };
+    }
+
+    /** Go back to the marked state and keep the mark. @since 1.22 */
+    rewind(): void {
+        const { marked } = this;
+        if (marked === null) return;
+        const { cells, values, cellsOf } = marked;
+        for (let i = marked.noted - 1; i >= 0; i -= 1) cellsOf[cells[i]] = values[i];
+        marked.noted = 0;
+        this.buf = marked.buf;
+        this.head = marked.head;
+        this.filled = marked.filled;
+    }
+
+    /** Exchange the present state with the marked one. Twice is a no-op. @since 1.22 */
+    swapWithMark(): void {
+        const { marked, buf, head, filled } = this;
+        if (marked === null) return;
+        const { cellsOf, noted } = marked;
+        const cells: number[] = [];
+        const values: T[] = [];
+        for (let i = noted - 1; i >= 0; i -= 1) {
+            const index = marked.cells[i];
+            cells.push(index);
+            values.push(cellsOf[index]);
+            cellsOf[index] = marked.values[i];
+        }
+        this.buf = marked.buf;
+        this.head = marked.head;
+        this.filled = marked.filled;
+        this.marked = { buf, head, filled, cellsOf, noted, cells, values };
+    }
+
+    /** Forget the mark. @since 1.22 */
+    unmark(): void {
+        this.marked = null;
+    }
+
+    private write(v: T): void {
+        const { marked, buf, head } = this;
+        if (marked !== null && marked.cellsOf === buf) {
+            marked.cells[marked.noted] = head;
+            marked.values[marked.noted] = buf[head];
+            marked.noted += 1;
+        }
+        buf[head] = v;
+    }
+}
+
+/**
  * Generic ring buffer over an `Array<T>`. Backs object-valued
  * `Series<T>` (e.g. Phase-3 drawing handles). For numeric series use
  * `Float64RingBuffer` — it avoids the array-pointer indirection on
@@ -43,36 +149,17 @@ export interface RingBufferLike<T> {
  *     buf.at(0); // "d"
  *     buf.at(2); // "b"
  */
-export class RingBuffer<T> implements RingBufferLike<T> {
-    private buf: Array<T | undefined>;
-    private head = -1;
-    private filled = 0;
-
-    constructor(public readonly capacity: number) {
-        this.buf = new Array<T | undefined>(capacity);
-    }
-
-    append(v: T): void {
-        this.head = (this.head + 1) % this.capacity;
-        this.buf[this.head] = v;
-        if (this.filled < this.capacity) this.filled += 1;
-    }
-
-    replaceHead(v: T): void {
-        if (this.head === -1) {
-            this.append(v);
-            return;
-        }
-        this.buf[this.head] = v;
+export class RingBuffer<T>
+    extends RewindableRing<T | undefined, Array<T | undefined>>
+    implements RingBufferLike<T>
+{
+    constructor(capacity: number) {
+        super(capacity, new Array<T | undefined>(capacity));
     }
 
     at(n: number): T | undefined {
         if (n < 0 || n >= this.filled) return undefined;
         return this.buf[(this.head - n + this.capacity) % this.capacity];
-    }
-
-    get length(): number {
-        return this.filled;
     }
 
     reset(): void {
@@ -104,39 +191,17 @@ export class RingBuffer<T> implements RingBufferLike<T> {
  *     buf.at(0); // true
  *     buf.at(3); // false (out of range → default)
  */
-export class ObjectRingBuffer<T> implements RingBufferLike<T> {
-    private buf: T[];
-    private head = -1;
-    private filled = 0;
-
+export class ObjectRingBuffer<T> extends RewindableRing<T, T[]> implements RingBufferLike<T> {
     constructor(
-        public readonly capacity: number,
+        capacity: number,
         public readonly defaultValue: T,
     ) {
-        this.buf = new Array<T>(capacity).fill(defaultValue);
-    }
-
-    append(v: T): void {
-        this.head = (this.head + 1) % this.capacity;
-        this.buf[this.head] = v;
-        if (this.filled < this.capacity) this.filled += 1;
-    }
-
-    replaceHead(v: T): void {
-        if (this.head === -1) {
-            this.append(v);
-            return;
-        }
-        this.buf[this.head] = v;
+        super(capacity, new Array<T>(capacity).fill(defaultValue));
     }
 
     at(n: number): T {
         if (n < 0 || n >= this.filled) return this.defaultValue;
         return this.buf[(this.head - n + this.capacity) % this.capacity];
-    }
-
-    get length(): number {
-        return this.filled;
     }
 
     serialiseSnapshotBuffer(): Readonly<{
@@ -202,36 +267,17 @@ export class ObjectRingBuffer<T> implements RingBufferLike<T> {
  *     buf.at(0); // 2
  *     buf.at(5); // NaN
  */
-export class Float64RingBuffer implements RingBufferLike<number> {
-    private buf: Float64Array;
-    private head = -1;
-    private filled = 0;
-
-    constructor(public readonly capacity: number) {
-        this.buf = new Float64Array(capacity);
-    }
-
-    append(v: number): void {
-        this.head = (this.head + 1) % this.capacity;
-        this.buf[this.head] = v;
-        if (this.filled < this.capacity) this.filled += 1;
-    }
-
-    replaceHead(v: number): void {
-        if (this.head === -1) {
-            this.append(v);
-            return;
-        }
-        this.buf[this.head] = v;
+export class Float64RingBuffer
+    extends RewindableRing<number, Float64Array>
+    implements RingBufferLike<number>
+{
+    constructor(capacity: number) {
+        super(capacity, new Float64Array(capacity));
     }
 
     at(n: number): number {
         if (n < 0 || n >= this.filled) return Number.NaN;
         return this.buf[(this.head - n + this.capacity) % this.capacity];
-    }
-
-    get length(): number {
-        return this.filled;
     }
 
     serialiseSnapshotBuffer(): Readonly<{

@@ -139,7 +139,10 @@ import { myCapabilities } from "./capabilities";
 async function* candles(opts: { interval: string }): AsyncIterable<CandleEvent> {
     void opts;
     yield { kind: "history", bars: [] };
-    // for await (const bar of livePriceStream()) yield { kind: "close", bar };
+    // for await (const { bar, isFinal } of livePriceStream())
+    //     yield { kind: isFinal ? "close" : "tick", bar };
+    // Every event of a bar carries the bar's start time. History that ends with the
+    // still-open bar: { kind: "history", bars, lastBarForming: true }.
 }
 
 function onEmissions(emissions: RunnerEmissions): void {

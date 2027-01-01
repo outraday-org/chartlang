@@ -131,15 +131,18 @@ describe("order semantics — confirmed-step fold", () => {
         expect(runner.drain().orders).toHaveLength(1);
         expect(positionOf(runner)).toEqual({ size: 1, avgPrice: 10, entryBar: 0 });
 
-        await runner.onBarTick(makeBar(11, 10 * 60_000));
+        await runner.onBarTick(makeBar(11, 11 * 60_000));
         const firstTick = runner.drain();
         expect(firstTick.orders).toHaveLength(1);
         expect(firstTick.plots).toEqual([]);
         expect(positionOf(runner)).toEqual({ size: 1, avgPrice: 10, entryBar: 0 });
 
-        await runner.onBarTick(makeBar(12, 10 * 60_000));
+        await runner.onBarTick(makeBar(12, 11 * 60_000));
         expect(runner.drain().orders).toHaveLength(1);
         expect(positionOf(runner)).toEqual({ size: 1, avgPrice: 10, entryBar: 0 });
+
+        await runner.onBarClose(makeBar(20, 11 * 60_000));
+        expect(positionOf(runner)).toEqual({ size: 2, avgPrice: 15, entryBar: 0 });
 
         await runner.dispose();
     });

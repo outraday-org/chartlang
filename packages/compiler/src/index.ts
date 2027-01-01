@@ -36,6 +36,7 @@ export type {
     ResolveCrossFileProducer,
 } from "./dependency/index.js";
 export type { CompileDiagnostic, CompileDiagnosticCode } from "./diagnostics.js";
+export type { OriginPoint, OriginPoints, ScriptOrigin } from "./sourceOrigins.js";
 export { emitTypes } from "./typesEmit.js";
 export type { EmitTypesOptions } from "./typesEmit.js";
 export { resolveCalleeName } from "./transformers/resolveCallee.js";

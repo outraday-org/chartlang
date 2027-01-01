@@ -136,6 +136,94 @@ pattern for Worker boot files.
 - `onWorkerError` — called when the worker posts `fatal`, and on browser
   `Worker` `error` events. Use it to surface diagnostics in the host UI.
   Overshoots have their own callback and never arrive here.
+- `onScriptError` — called instead of `onWorkerError` when the script itself
+  threw, with the line in its author's text. See
+  [Script errors with a line](#script-errors-with-a-line).
+
+## Script errors with a line
+
+Compile with an external sourcemap, pass the map to `load()` and take the
+error from `onScriptError`:
+
+```ts
+import type { Capabilities } from "@invinite-org/chartlang-adapter-kit";
+import type { ScriptManifest } from "@invinite-org/chartlang-core";
+import { createWorkerHost } from "@invinite-org/chartlang-host-worker";
+
+declare const capabilities: Capabilities;
+// From `compile(source, { apiVersion: 1, sourcePath, sourcemap: "external" })`.
+declare const compiled: { moduleSource: string; manifest: ScriptManifest; sourcemap?: string };
+
+const host = createWorkerHost({
+    capabilities,
+    onScriptError: ({ message, source, line, column }) => {
+        console.error(line === undefined ? message : `${source}:${line}:${column} ${message}`);
+    },
+    onWorkerError: (message) => console.error(message),
+});
+await host.load(compiled);
+```
+
+- `line` and `column` count from 1, like a compile diagnostic. `source` is the
+  script's `sourcePath`, or that of the `.chart` file it imports when the error
+  is in there.
+- A place that is not known is left out, never guessed: no sourcemap, a thrown
+  value that is no `Error`, or an engine that names no frame of the script.
+  The line is exact; engines differ in the column, and for a statement over
+  several lines Firefox names its first.
+- A script that throws while it loads (at the top of the file) rejects `load()`
+  as before and is reported to `onScriptError` too.
+- An event the host itself got wrong (a `close` without a bar, say) fails inside
+  the same step and arrives here too, without a line.
+- Without `onScriptError` every error goes to `onWorkerError`.
+- `moduleSource` is the same text with and without a map, so a module compiled
+  earlier can be given its map later by compiling the same source again with
+  the same compiler version.
+- The map holds the author's text. It stays on the page; the worker never gets
+  it. Do not send it to somebody who may not read the script.
+
+An error in the `compute` of a dependency or of a second export does not stop
+the script. It arrives as a `dep-error` diagnostic on every bar. The first one
+with a given message carries `sourcePosition: { source, line, column }` (up to
+eight different messages per dependency or export).
+
+### With a worker of your own
+
+`readScriptErrorPositions(error, { lineOffset })` runs in the worker. It reads
+the places in the compiled module from the error's stack, as V8, WebKit and
+Firefox write it. The module has to be imported from a
+`data:text/javascript` address. `lineOffset` is the number of lines your worker
+puts in front of the module.
+
+Pass it to `createScriptRunner` as `locateScriptError` too, and the diagnostics
+of dependencies and second exports carry their `positions`:
+`locateScriptError: (error) => readScriptErrorPositions(error, { lineOffset: 1 })`.
+`createWorkerHost` turns them into `sourcePosition`.
+
+`createScriptPositionMapper({ moduleSource, sourcemap })` runs on the page and
+turns them into the author's line:
+
+```ts
+import {
+    createScriptPositionMapper,
+    readScriptErrorPositions,
+} from "@invinite-org/chartlang-host-worker";
+
+declare const compiled: { moduleSource: string; sourcemap?: string };
+declare const error: unknown;
+
+// In the worker, for a module wrapped in one line of its own:
+const positions = readScriptErrorPositions(error, { lineOffset: 1 });
+// On the page:
+const place = createScriptPositionMapper(compiled)(positions);
+void place; // { source, line, column } or null
+```
+
+If you rewrite the module, rewrite only what follows `export const __manifest`,
+or keep the line breaks before it and pass the mapper the module as the compiler
+wrote it. A module that does not fit its map gets no line instead of a wrong one.
+Keep a script's map and module from the same compile: an edit that changes only
+comments can give the same module with other lines.
 
 ## Session calendar
 

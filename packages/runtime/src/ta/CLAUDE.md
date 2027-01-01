@@ -57,13 +57,15 @@ exclusion).
 - **Float64 everywhere.** Sources arrive as `number` (Float64);
   outputs land in `Float64RingBuffer` (or `RingBuffer<boolean>` for
   the cross primitives). No `Decimal`, no `BigInt`.
-- **Two callsites per primitive.** The implementation dispatches on
-  `ACTIVE_RUNTIME_CONTEXT.current.isTick`: `false` → append mode
-  (advance the output buffer, fold the new bar into slot state);
-  `true` → replace-head mode (recompute the head slot from the
-  previous closed state, do **not** advance length, do **not**
-  mutate the "previous bar" snapshot the next close-side append
-  will read from).
+- **A primitive only appends.** It advances the output buffer and folds the bar
+  into its slot, every time it is called. Ticks are not its business: before a
+  later step of the same bar the runtime rewinds `taSlots` to the state before the
+  bar (`../checkpoint.ts`). That needs the whole state to be reachable from the
+  slot: ring buffers, numbers, strings, maps, arrays, `Float64Array`s and plain
+  nested objects. Replace objects held in an array instead of writing to them, and
+  keep nothing in a closure, a private field or the module.
+  The older files still branch on `ctx.isTick`; the runtime never sets it, so the
+  `true` branch is dead. Do not copy it into a new primitive.
 - **`ta.nz` is the one stateless exception.** Its
   `STATEFUL_PRIMITIVES` entry carries `slot: false` so the compiler
   skips slot-id injection (`nz.ts` exports a pure function with no
@@ -106,9 +108,8 @@ exclusion).
 - **Canonical EMA follows Pine's first-finite recurrence.** The first finite
   source value is the EMA output (no SMA seed and no `length - 1` warmup).
   A missing source bar emits `NaN` without changing recurrence state; the next
-  finite bar resumes from the last finite EMA. Close state keeps both
-  `closedEma` and `priorClosedEma`, so every tentative tick replaces the head
-  from the state before the current close and cannot bleed into the next close.
+  finite bar resumes from the last finite EMA. `priorClosedEma` is
+  part of the snapshot payload; only the dead replace-head branch reads it.
   Invalid non-positive/fractional lengths emit `NaN` deterministically.
 - **JSDoc.** Every export carries the §17.2 set: one-line
   description, `@formula`, `@warmup`, `@since 0.1`, an
@@ -123,6 +124,14 @@ exclusion).
   (`lib/volume-profile/profileWindow.ts`), which keeps the bucket sums of all
   bars but the head and must equal the full pass bit for bit; its property test
   compares the two after every close, tick, skipped call and window change.
+- **A finished fixed-range profile is in the snapshot, with what it was made
+  for.** Its bars may have left the ring, so a restored runner cannot build it
+  again (`fixed-range/persistence.ts`). The first call after a restore drops it
+  when range, row size or value area differ: a store key without inputs would
+  otherwise bring back the profile of another range. Nothing that is not finite
+  may enter the entry, it would make the whole snapshot invalid. The anchored
+  and session profiles have no such moment: their window is always what the ring
+  holds, so only their history (`poc[1]`) is lost on a restore.
 - **`ta.sessionVolumeProfile` resets at the local session start.**
   `sessionBoundaryFromDescriptor` takes the start of `syminfo.session` on the
   bar's local day in `syminfo.timezone`, or on an earlier day, and converts each

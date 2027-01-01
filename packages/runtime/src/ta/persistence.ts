@@ -2,6 +2,13 @@
 // See the LICENSE file in the repo root for full license text.
 
 import {
+    isFixedRangeSlot,
+    restoreFixedRangeSlot,
+    serialiseFixedRangeSlot,
+} from "./fixed-range/persistence.js";
+import { FIXED_RANGE_SLOT_KIND } from "./fixed-range/slot.js";
+import type { FixedRangeVolumeProfileSlot } from "./fixed-range/slot.js";
+import {
     restoreSupportResistanceSlot,
     serialiseSupportResistanceSlot,
 } from "./support-resistance/persistence.js";
@@ -59,7 +66,12 @@ type RestoredRsiSlot = RestoredBaseSlot & {
     prevClosedSrc: number;
 };
 
-type RestoredTaSlot = RestoredSmaSlot | RestoredEmaSlot | RestoredRsiSlot | SupportResistanceSlot;
+type RestoredTaSlot =
+    | RestoredSmaSlot
+    | RestoredEmaSlot
+    | RestoredRsiSlot
+    | SupportResistanceSlot
+    | FixedRangeVolumeProfileSlot;
 
 /**
  * Restore a record of named numeric fields, returning `null` if any one
@@ -266,6 +278,7 @@ function restoreRsi(snapshot: Readonly<Record<string, unknown>>): RestoredRsiSlo
 
 function serialiseTaSlot(slot: unknown): JsonValue | null {
     if (isSupportResistanceSlot(slot)) return serialiseSupportResistanceSlot(slot);
+    if (isFixedRangeSlot(slot)) return serialiseFixedRangeSlot(slot);
     if (!isRecord(slot)) return null;
     if (slot.kind === "ta.sma") return serialiseSma(slot);
     if (slot.kind === "ta.ema") return serialiseEma(slot);
@@ -280,6 +293,7 @@ function restoreTaSlot(snapshot: unknown): RestoredTaSlot | null {
     if (snapshot.kind === "ta.sma") return restoreSma(snapshot);
     if (snapshot.kind === "ta.ema") return restoreEma(snapshot);
     if (snapshot.kind === "ta.rsi") return restoreRsi(snapshot);
+    if (snapshot.kind === FIXED_RANGE_SLOT_KIND) return restoreFixedRangeSlot(snapshot);
     return null;
 }
 

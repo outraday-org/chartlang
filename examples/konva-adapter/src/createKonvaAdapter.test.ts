@@ -456,7 +456,7 @@ describe("createKonvaAdapter — plots", () => {
             plot(
                 "l",
                 { kind: "line", lineWidth: 1, lineStyle: "dashed" },
-                { bar: 1, time: 10, value: 12 },
+                { bar: 2, time: 10, value: 12 },
             ),
         ]);
         // gap collapses the run to two single-point runs (each < 2 points →
@@ -558,8 +558,8 @@ describe("createKonvaAdapter — plots", () => {
                 { kind: "histogram", baseline: 0 },
                 { bar: 1, time: 10, value: 6, color: null },
             ),
-            plot("h", { kind: "histogram", baseline: 0 }, { bar: 1, time: 12, value: null }),
-            plot("h", { kind: "histogram", baseline: 0 }, { bar: 1, time: 14, value: Number.NaN }),
+            plot("h", { kind: "histogram", baseline: 0 }, { bar: 2, time: 12, value: null }),
+            plot("h", { kind: "histogram", baseline: 0 }, { bar: 3, time: 14, value: Number.NaN }),
         ]);
         const histRects = groupChildren(konva)[0].filter(
             (n) => n.type === "Rect" && n.config.width === 4,
@@ -580,7 +580,7 @@ describe("createKonvaAdapter — plots", () => {
         emit(adapter, [
             plot("b", bandStyle(13, 9), { bar: 0, time: 0, value: 11 }),
             plot("b", bandStyle(14, 10), { bar: 1, time: 10, value: 12 }),
-            plot("b", bandStyle(null, 10), { bar: 1, time: 20, value: 12 }),
+            plot("b", bandStyle(null, 10), { bar: 2, time: 20, value: 12 }),
         ]);
         const closed = groupChildren(konva)[0].filter(
             (n) => n.type === "Line" && n.config.closed === true,
@@ -640,20 +640,24 @@ describe("createKonvaAdapter — plots", () => {
         expect(hlines).toHaveLength(1);
     });
 
-    it("defaults a null hline color and null hline value", () => {
+    it("defaults a null hline color and draws no hline for a null value", () => {
         const { adapter, konva } = withBars();
         emit(adapter, [
             plot(
                 "hl",
                 { kind: "horizontal-line", lineWidth: 1, lineStyle: "solid" },
+                { value: 11, color: null },
+            ),
+            plot(
+                "empty",
+                { kind: "horizontal-line", lineWidth: 1, lineStyle: "solid" },
                 { value: null, color: null },
             ),
         ]);
-        const hline = groupChildren(konva)[0].find(
+        const hlines = groupChildren(konva)[0].filter(
             (n) => n.type === "Line" && n.config.stroke === "#ef4444",
         );
-        // null value → price 0 → still drawn at the palette default colour.
-        expect(hline).toBeDefined();
+        expect(hlines).toHaveLength(1);
     });
 
     it("skips a plot marked not visible", () => {

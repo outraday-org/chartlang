@@ -308,6 +308,7 @@ debugging.
 | `multi-timeframe-not-supported` | `request.security` or `request.lowerTf` needs secondary streams but `Capabilities.multiTimeframe` is false. |
 | `multi-symbol-not-supported` | `request.security` names a secondary symbol but `Capabilities.multiSymbol` is false. |
 | `unknown-secondary-stream` | A request or candle event names an interval not registered from the manifest. |
+| `stale-bar-event` | A `tick` or `close` names a bar that is already closed, or one older than the forming bar. The event is ignored. Fires once per stream and bar time. |
 | `lookback-exceeded` | Runtime history access exceeds the allowed lookback capacity. |
 | `drawing-budget-exceeded` | A drawing create would exceed the effective per-bucket drawing budget. |
 | `dropped-by-policy` | Host or adapter policy intentionally drops an otherwise well-formed payload. |

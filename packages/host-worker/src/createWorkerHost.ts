@@ -15,6 +15,11 @@ import { SnapshotError } from "@invinite-org/chartlang-core";
 import { defaultWorkerFactory } from "./defaultWorkerFactory.js";
 import { DEFAULT_LIMITS } from "./limits.js";
 import type { HostToWorker, WorkerToHost } from "./protocol.js";
+import {
+    type ScriptError,
+    type ScriptPosition,
+    createScriptPositionMapper,
+} from "./scriptError.js";
 import type {
     HostLimits,
     HostSnapshot,
@@ -60,6 +65,11 @@ import type {
  * - `onWorkerError` — called for `fatal` frames and browser Worker errors.
  *   Overshoots have their own callback so consumers never need to parse an
  *   error-message prefix to classify them.
+ * - `onScriptError` — called instead of `onWorkerError` when the SCRIPT threw,
+ *   with the line in its author's text if the script was loaded with its
+ *   `sourcemap`. A script that throws while it loads rejects `load()` as
+ *   before and is reported here too when its place is known. Without this
+ *   callback `onWorkerError` gets every error.
  *
  * @since 0.1
  * @stable
@@ -82,6 +92,7 @@ export type CreateWorkerHostOpts = {
     readonly limits?: Partial<HostLimits>;
     readonly onStepOvershoot?: (overshoot: StepOvershoot) => void;
     readonly onWorkerError?: (message: string) => void;
+    readonly onScriptError?: (error: ScriptError) => void;
 };
 
 function hasTerminate(w: WorkerLike): w is WorkerLike & { terminate: () => void } {
@@ -142,6 +153,37 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
     // refuses to wait on a dead worker (no `loaded` reply will ever arrive).
     let fatalError: string | null = null;
 
+    type PositionMapper = ReturnType<typeof createScriptPositionMapper>;
+    // The worker answers in order: until it says `loaded`, what arrives is the
+    // script before, and after a failed load that one goes on.
+    let toSource: PositionMapper | null = null;
+    const loading: PositionMapper[] = [];
+
+    /** Whether the error was the script's and somebody took it. */
+    function reportScriptError(
+        message: string,
+        positions: ReadonlyArray<ScriptPosition> | undefined,
+        mapper: PositionMapper | null,
+    ): boolean {
+        if (opts.onScriptError === undefined || positions === undefined) return false;
+        opts.onScriptError({ message, ...mapper?.(positions) });
+        return true;
+    }
+
+    /** Name the author's line on the diagnostics that carry places in the module. */
+    function withSourcePositions(emissions: RunnerEmissions): RunnerEmissions {
+        if (emissions.diagnostics.every(({ positions }) => positions === undefined)) {
+            return emissions;
+        }
+        return {
+            ...emissions,
+            diagnostics: emissions.diagnostics.map((diagnostic) => {
+                const sourcePosition = toSource?.(diagnostic.positions ?? []) ?? null;
+                return sourcePosition === null ? diagnostic : { ...diagnostic, sourcePosition };
+            }),
+        };
+    }
+
     function clearLoadTimeout(): void {
         if (loadTimeoutHandle !== null) {
             clearTimeout(loadTimeoutHandle);
@@ -160,6 +202,7 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
         const msg = ev.data as WorkerToHost;
         switch (msg.kind) {
             case "loaded": {
+                toSource = loading.shift() ?? toSource;
                 clearLoadTimeout();
                 loadedResolve?.();
                 loadedResolve = null;
@@ -168,13 +211,14 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
             }
             case "loadError": {
                 failLoad(new Error(msg.message));
+                reportScriptError(msg.message, msg.positions, loading.shift() ?? null);
                 break;
             }
             case "emissions": {
                 const resolve = pendingDrains.get(msg.nonce);
                 if (resolve !== undefined) {
                     pendingDrains.delete(msg.nonce);
-                    resolve(msg.emissions);
+                    resolve(withSourcePositions(msg.emissions));
                 }
                 break;
             }
@@ -214,7 +258,9 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
                 break;
             }
             case "fatal": {
-                opts.onWorkerError?.(msg.message);
+                if (!reportScriptError(msg.message, msg.positions, toSource)) {
+                    opts.onWorkerError?.(msg.message);
+                }
                 break;
             }
         }
@@ -248,6 +294,7 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
                     reject(new Error("load() already in flight"));
                     return;
                 }
+                loading.push(createScriptPositionMapper(compiled));
                 loadedResolve = resolve;
                 loadedReject = reject;
                 loadTimeoutHandle = setTimeout(() => {

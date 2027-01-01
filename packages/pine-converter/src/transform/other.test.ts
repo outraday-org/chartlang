@@ -450,7 +450,7 @@ describe("transformOther — series scalars (state.series)", () => {
             { name: "prev", initExpr: "state.series(Number.NaN)" },
         ]);
         expect(scaffold.computeBody.statements).toEqual([
-            "if (barstate.isnew && !barstate.isfirst) { prev.value = prev[1]; }",
+            "if (!barstate.isfirst) { prev.value = prev[1]; }",
             "let delta = bar.close - prev.value;",
             "prev.value = bar.close.current;",
             "plot(delta);",
@@ -462,7 +462,7 @@ describe("transformOther — series scalars (state.series)", () => {
         const { scaffold } = run("var float acc = 0.0\nacc := acc + close\nplot(acc[2])");
         expect(scaffold.stateSlots).toEqual([{ name: "acc", initExpr: "state.series(0.0)" }]);
         expect(scaffold.computeBody.statements).toEqual([
-            "if (barstate.isnew && !barstate.isfirst) { acc.value = acc[1]; }",
+            "if (!barstate.isfirst) { acc.value = acc[1]; }",
             "acc.value = acc.value + bar.close;",
             "plot(acc[2]);",
         ]);
@@ -500,7 +500,7 @@ describe("transformOther — series scalars (state.series)", () => {
         expect(scaffold.stateSlots).toEqual([{ name: "up", initExpr: "state.boolSeries(false)" }]);
         // The value write, value read, and bare `[n]` history read.
         expect(scaffold.computeBody.statements).toEqual([
-            "if (barstate.isnew && !barstate.isfirst) { up.value = up[1]; }",
+            "if (!barstate.isfirst) { up.value = up[1]; }",
             "up.value = bar.close > bar.open;",
             "plot(up[1] ? 1 : 0);",
         ]);

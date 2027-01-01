@@ -99,7 +99,9 @@ export function scanUsage(scaffold: ScriptScaffold): UsageFlags {
     const corpus = corpusOf(scaffold);
     const hasHandles = scaffold.handleSlots.length > 0;
     const hasRings = scaffold.handleRings.length > 0;
-    const hasState = scaffold.stateSlots.length > 0;
+    // The `bar_index` bridge counts in a `state.int` slot.
+    const barIndex = corpus.includes(`${BAR_INDEX_SENTINEL}(`);
+    const hasState = scaffold.stateSlots.length > 0 || barIndex;
     // The `DrawingHandle` type import is needed only by the helper signatures —
     // the non-compact slot helper and the ring helper. A compact handle slot
     // lowers to a bare `const <name> = draw.<kind>(…)` with no type annotation,
@@ -145,7 +147,7 @@ export function scanUsage(scaffold: ScriptScaffold): UsageFlags {
         color: corpus.includes("color."),
         syminfo: corpus.includes("syminfo."),
         drawingHandle: hasNonCompactHandle || hasRings,
-        barIndex: corpus.includes(`${BAR_INDEX_SENTINEL}(`),
+        barIndex,
         sourceField: corpus.includes("as SourceField"),
         series: corpus.includes("Series<"),
     };

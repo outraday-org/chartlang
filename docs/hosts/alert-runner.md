@@ -164,6 +164,10 @@ In a pre-close run the script sees `barstate.isrealtime` **and**
 close. At the real close `isrealtime` is false. A script guarded by either one
 can therefore fire before the close.
 
+Warm-up bars are confirmed as well (`isconfirmed` is true, `isrealtime` false), so a
+script that keeps state on confirmed bars only is warm when the first live bar
+arrives. What a warm-up emits is never delivered.
+
 Each call is one evaluation; the host decides when it happens. A script with its
 own time window, such as
 `time.timeClose(bar.time) - time.now() <= 4 * 60 * 1000 && barstate.isrealtime`,
@@ -282,7 +286,8 @@ a warm-up.
 ### Snapshot fidelity
 
 The runtime snapshot carries `state.*` slots, the OHLCV rings and the state of
-`ta.sma`, `ta.ema` and `ta.rsi` — not that of the other `ta.*` primitives
+`ta.sma`, `ta.ema`, `ta.rsi`, `ta.supportResistanceZones` and
+`ta.fixedRangeVolumeProfile` — not that of the other `ta.*` primitives
 (`ta.crossover`, `ta.atr`, …), `draw.*`, `request.lowerTf` or an
 expression-form `request.security`, which an import silently re-initialises.
 A restored EMA-cross script would miss crosses. `snapshotFidelityOf(compiled)`

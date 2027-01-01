@@ -548,6 +548,16 @@ compileable scripts:
 - **Calling a primitive outside `compute`.** Top-level `ta.ema(...)`
   throws — those identifiers are compile-time holes. Stateful calls
   must live in `compute`.
+- **Keeping state in a variable outside `compute`.** On a live chart `compute`
+  runs again for every tick of the open bar. `state.*`, `ta.*` and drawings start
+  each run from the state before the bar; a module-level `let` does not, so a
+  counter in one counts ticks and a drawing handle kept in one may belong to a run
+  that was taken back. Use `state.*`, and call `draw.*` at a stable callsite.
+- **Guarding state with `barstate.isnew`.** It is false on the later ticks of the
+  open bar, while `state.*` is back to before the bar on each of them, so the write
+  is missing there. Count bars without a guard. Use `barstate.isconfirmed` for
+  finished bars only (true on loaded history too), and `isnew` to reset
+  `state.tick.*`.
 - **Using `Date.now()` or `Math.random()`.** Both are `hostile-global`.
   Use `bar.time` for time; randomness is not supported.
 - **Forgetting `.current` on a crossover series.**

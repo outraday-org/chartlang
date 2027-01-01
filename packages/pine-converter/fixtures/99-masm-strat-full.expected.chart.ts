@@ -145,8 +145,8 @@ export default defineIndicator({
             let menue_group_5 = "Comparison Mode";
             let menue_group_6 = "Moving Average";
             let menue_group_7 = "Other";
-            if (barstate.isnew && !barstate.isfirst) { long_pos_active.value = long_pos_active[1]; }
-            if (barstate.isnew && !barstate.isfirst) { short_pos_active.value = short_pos_active[1]; }
+            if (!barstate.isfirst) { long_pos_active.value = long_pos_active[1]; }
+            if (!barstate.isfirst) { short_pos_active.value = short_pos_active[1]; }
             let long_pos_exit_color_label = "#363A4599";
             let pos_exit_label_position = long_pos_dur.value / 2;
             let short_pos_exit_color_label = "#363A4599";
@@ -158,7 +158,7 @@ export default defineIndicator({
             let compmode_sec_profit = Number.NaN;
             let comp_sec_start = Number.NaN;
             let compmode_rel_perf = Number.NaN;
-            if (barstate.isnew && !barstate.isfirst) { compmode_rel_perf_ma.value = compmode_rel_perf_ma[1]; }
+            if (!barstate.isfirst) { compmode_rel_perf_ma.value = compmode_rel_perf_ma[1]; }
             let compmode_strat_abs = Number.NaN;
             let compmode_init_ratio = Number.NaN;
             let trend_factor_slope = ta.ema((bar[inputs.lt_trend as SourceField] - bar[inputs.lt_trend as SourceField][1]) * 10, 5).current;

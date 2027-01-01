@@ -11,6 +11,7 @@ import { filterEmissions } from "./filterEmissions.js";
 import { idbStateStore } from "./idbStateStore.js";
 import { watchStep } from "./limits.js";
 import type { HostToWorker, WorkerToHost } from "./protocol.js";
+import { readScriptErrorPositions, scriptErrorMessage } from "./scriptError.js";
 import type { HostLimits, ScriptRunnerHandle } from "./types.js";
 
 /**
@@ -58,10 +59,6 @@ function firstBarTimeOf(event: CandleEvent): number | null {
     return event.bar.time;
 }
 
-function message(err: unknown): string {
-    return err instanceof Error ? err.message : String(err);
-}
-
 /**
  * Wire `scope` to the host-worker postMessage protocol. Lazily imports the
  * compiled module via a `data:` URL so the same code path runs inside a real
@@ -76,7 +73,8 @@ function message(err: unknown): string {
  *   `sessionCalendar` rows pass straight through; the runner builds the
  *   lookup.
  * - `candleEvent` → wrap dispatch in `watchStep(...)`; post `step-overshoot`
- *   when over budget. Errors map to `fatal`.
+ *   when over budget. An error of the script maps to `fatal` with the places
+ *   in the module it passed through; any other error to a bare `fatal`.
  * - `drain` → validate every plot / alert emission; sink malformed ones into
  *   the diagnostics array; post `emissions` with the original nonce.
  * - `exportSnapshot` / `importSnapshot` → capture / restore the runner state,
@@ -133,6 +131,7 @@ export function createWorkerBoot(scope: WorkerBootScope): void {
                     ? { externalSeriesFeeds: msg.externalSeriesFeeds }
                     : {}),
                 ...(store === undefined ? {} : { persistentStateStore: store }),
+                locateScriptError: readScriptErrorPositions,
                 ...(msg.sessionCalendar === undefined
                     ? {}
                     : { sessionCalendar: msg.sessionCalendar }),
@@ -143,7 +142,12 @@ export function createWorkerBoot(scope: WorkerBootScope): void {
             pendingWarmStart = store !== undefined;
             scope.postMessage({ kind: "loaded" });
         } catch (err) {
-            scope.postMessage({ kind: "loadError", message: message(err) });
+            const positions = readScriptErrorPositions(err);
+            scope.postMessage({
+                kind: "loadError",
+                message: scriptErrorMessage(err),
+                ...(positions.length === 0 ? {} : { positions }),
+            });
         }
     }
 
@@ -186,7 +190,7 @@ export function createWorkerBoot(scope: WorkerBootScope): void {
             const { barIndex } = runner.importSnapshot(msg.snapshot);
             return { kind: "snapshotImported", nonce: msg.nonce, barIndex };
         } catch (err) {
-            return { kind: "snapshotError", nonce: msg.nonce, message: message(err) };
+            return { kind: "snapshotError", nonce: msg.nonce, message: scriptErrorMessage(err) };
         }
     }
 
@@ -203,7 +207,18 @@ export function createWorkerBoot(scope: WorkerBootScope): void {
             }
         }
         pushed = true;
-        const { overshoot } = await watchStep(() => r.push(event), limits.maxCpuMsPerStep);
+        let overshoot: number;
+        try {
+            ({ overshoot } = await watchStep(() => r.push(event), limits.maxCpuMsPerStep));
+        } catch (err) {
+            // The script's own error: `positions` says so, also when it is empty.
+            scope.postMessage({
+                kind: "fatal",
+                message: scriptErrorMessage(err),
+                positions: readScriptErrorPositions(err),
+            });
+            return;
+        }
         if (overshoot > 0) {
             scope.postMessage(
                 event.kind === "history"
@@ -284,7 +299,7 @@ export function createWorkerBoot(scope: WorkerBootScope): void {
                 }
             }
         } catch (err) {
-            scope.postMessage({ kind: "fatal", message: message(err) });
+            scope.postMessage({ kind: "fatal", message: scriptErrorMessage(err) });
         }
     }
 

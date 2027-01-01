@@ -96,7 +96,10 @@ beforeEach(() => {
 describe("applyEmissions — plot series accumulation", () => {
     it("accumulates line points keyed by ${paneKey}|${slotId}", () => {
         applyEmissions(state, emissions({ plots: [plotEmission({ slotId: "a", value: 1 })] }));
-        applyEmissions(state, emissions({ plots: [plotEmission({ slotId: "a", value: 2 })] }));
+        applyEmissions(
+            state,
+            emissions({ plots: [plotEmission({ slotId: "a", bar: 1, value: 2 })] }),
+        );
         const series = state.plotSeries.get(paneSlotKey("overlay", "a"));
         expect(series?.map((p) => p.value)).toEqual([1, 2]);
     });
@@ -148,8 +151,8 @@ describe("applyEmissions — plot series accumulation", () => {
             emissions({
                 plots: [
                     plotEmission({ slotId: "a", value: 1 }),
-                    plotEmission({ slotId: "a", value: 2, colorValue: "#111" }),
-                    plotEmission({ slotId: "a", value: 3, colorValue: null }),
+                    plotEmission({ slotId: "a", bar: 1, value: 2, colorValue: "#111" }),
+                    plotEmission({ slotId: "a", bar: 2, value: 3, colorValue: null }),
                 ],
             }),
         );
@@ -165,7 +168,7 @@ describe("applyEmissions — plot series accumulation", () => {
             emissions({
                 plots: [
                     plotEmission({ slotId: "a", value: 1, xShift: 0 }),
-                    plotEmission({ slotId: "a", value: 2, xShift: 3 }),
+                    plotEmission({ slotId: "a", bar: 1, value: 2, xShift: 3 }),
                 ],
             }),
         );
@@ -197,7 +200,7 @@ describe("applyEmissions — hlines + overlays", () => {
             state,
             emissions({ plots: [plotEmission({ slotId: "h", value: 30, style, pane: "rsi" })] }),
         );
-        const hline = state.hlines.get("h");
+        const hline = state.hlines.get("h")?.now;
         expect(hline?.price).toBe(30);
         expect(hline?.paneKey).toBe("rsi");
     });

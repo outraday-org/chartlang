@@ -8,14 +8,13 @@ import { feedKey } from "@invinite-org/chartlang-core";
 import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { appendSecondaryBar, replaceSecondaryHead } from "../execution/secondaryStream.js";
 import {
     ACTIVE_RUNTIME_CONTEXT,
     type MutableRunnerEmissions,
     type RuntimeContext,
 } from "../runtimeContext.js";
 import { inMemoryStateStore } from "../stateStore.js";
-import { createStreamState } from "../streamState.js";
+import { appendBarToStream, createStreamState, writeBar } from "../streamState.js";
 import { ema } from "../ta/ema.js";
 import { sma } from "../ta/sma.js";
 import { createRuntimeViews } from "../views/index.js";
@@ -89,6 +88,7 @@ function makeContext(multiTimeframe = true, multiSymbol = false): RuntimeContext
         emissions: makeEmissions(),
         barIndex: () => stream.ohlcv.close.length - 1,
         isTick: false,
+        commits: true,
         drawingSlots: new Map(),
         drawingSubIdCounters: new Map(),
         drawingBucketCounters: { lines: 0, labels: 0, boxes: 0, polylines: 0, other: 0 },
@@ -142,8 +142,8 @@ function pushHtfClose(ctx: RuntimeContext, time: number, close: number): void {
     const stream = ctx.secondaryStreams.get(HTF);
     if (stream === undefined) throw new Error("missing secondary stream");
     const bar = htfBar(time, close);
-    appendSecondaryBar(stream, bar);
-    driveSecurityExpressions(ctx, HTF, "close", bar);
+    appendBarToStream(stream, bar);
+    driveSecurityExpressions(ctx, HTF, bar, true);
 }
 
 function pushMainClose(ctx: RuntimeContext, time: number, close: number): void {
@@ -346,27 +346,30 @@ describe("driveSecurityExpressions + makeSecurityExprSeries", () => {
         expect(runner.processedHtfCount).toBe(closes.length);
     });
 
-    it("replaces the output head on a secondary tick without advancing length", () => {
+    it("opens one output on a bar's first tick and replaces it on later ones", () => {
         const slot = "expr#tick";
         const ctx = makeContext();
         const runner = mountRunner(ctx, slot);
-        captureAndCatchUp(
-            runner,
-            emaCallback(slot),
-            ctx.secondaryStreams.get(HTF) ?? runner.foldStream,
-        );
-        [10, 12, 11].forEach((c, i) => pushHtfClose(ctx, i * 86_400_000, c));
-        const beforeLen = runner.output.length;
-        const beforeHead = runner.output.at(0);
-
         const secondary = ctx.secondaryStreams.get(HTF);
         if (secondary === undefined) throw new Error("missing stream");
-        const tick = htfBar(2 * 86_400_000, 20);
-        replaceSecondaryHead(secondary, tick);
-        driveSecurityExpressions(ctx, HTF, "tick", tick);
+        captureAndCatchUp(runner, emaCallback(slot), secondary);
+        [10, 12, 11].forEach((c, i) => pushHtfClose(ctx, i * 86_400_000, c));
+        const closedHead = runner.output.at(0);
 
-        expect(runner.output.length).toBe(beforeLen);
-        expect(runner.output.at(0)).not.toBe(beforeHead);
+        const push = (close: number): void => {
+            const bar = htfBar(3 * 86_400_000, close);
+            writeBar(secondary, bar, false);
+            driveSecurityExpressions(ctx, HTF, bar, false);
+        };
+        push(20);
+        expect(runner.output.length).toBe(4);
+        expect(runner.output.at(1)).toBe(closedHead);
+        const opened = runner.output.at(0);
+
+        push(30);
+        expect(runner.output.length).toBe(4);
+        expect(runner.output.at(1)).toBe(closedHead);
+        expect(runner.output.at(0)).not.toBe(opened);
     });
 
     it("does not drive runners on an interval with no registered runners", () => {
@@ -377,15 +380,15 @@ describe("driveSecurityExpressions + makeSecurityExprSeries", () => {
             emaCallback("expr#x"),
             ctx.secondaryStreams.get(HTF) ?? runner.foldStream,
         );
-        driveSecurityExpressions(ctx, "1W", "close", htfBar(0, 10));
+        driveSecurityExpressions(ctx, "1W", htfBar(0, 10), true);
         expect(runner.output.length).toBe(0);
     });
 
     it("skips runners whose callback is not captured yet", () => {
         const ctx = makeContext();
         const runner = mountRunner(ctx, "expr#nocb");
-        driveSecurityExpressions(ctx, HTF, "close", htfBar(0, 10));
-        driveSecurityExpressions(ctx, HTF, "tick", htfBar(0, 11));
+        driveSecurityExpressions(ctx, HTF, htfBar(0, 10), true);
+        driveSecurityExpressions(ctx, HTF, htfBar(0, 11), false);
         expect(runner.output.length).toBe(0);
         expect(runner.processedHtfCount).toBe(0);
     });
@@ -604,8 +607,8 @@ describe("makeSecurityExprSeries — finer secondary (lower-than-main interval)"
         const stream = ctx.secondaryStreams.get(FINER_SECONDARY);
         if (stream === undefined) throw new Error("missing secondary stream");
         const bar: Bar = { ...htfBar(time, close), interval: FINER_SECONDARY };
-        appendSecondaryBar(stream, bar);
-        driveSecurityExpressions(ctx, FINER_SECONDARY, "close", bar);
+        appendBarToStream(stream, bar);
+        driveSecurityExpressions(ctx, FINER_SECONDARY, bar, true);
     }
 
     it("samples the last CLOSED sub-bar at/before each main bar's close", () => {

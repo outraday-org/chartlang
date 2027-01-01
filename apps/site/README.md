@@ -65,7 +65,7 @@ build-time Netlify preset; Netlify adapts the build at deploy time via
 ## End-to-end test
 
 ```bash
-pnpm --filter chartlang-site e2e:install   # once: chromium
+pnpm --filter chartlang-site e2e:install   # once: chromium, webkit
 pnpm --filter chartlang-site e2e
 ```
 

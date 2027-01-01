@@ -3,18 +3,19 @@ var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { en
 var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
 
 // ../runtime/dist/ringBuffer.js
-var RingBuffer = class {
-  constructor(capacity) {
+var RewindableRing = class {
+  constructor(capacity, buf) {
     __publicField(this, "capacity");
     __publicField(this, "buf");
     __publicField(this, "head", -1);
     __publicField(this, "filled", 0);
+    __publicField(this, "marked", null);
     this.capacity = capacity;
-    this.buf = new Array(capacity);
+    this.buf = buf;
   }
   append(v) {
     this.head = (this.head + 1) % this.capacity;
-    this.buf[this.head] = v;
+    this.write(v);
     if (this.filled < this.capacity)
       this.filled += 1;
   }
@@ -23,15 +24,70 @@ var RingBuffer = class {
       this.append(v);
       return;
     }
-    this.buf[this.head] = v;
+    this.write(v);
+  }
+  get length() {
+    return this.filled;
+  }
+  /** Remember the present state. @since 1.22 */
+  mark() {
+    const { buf, head, filled } = this;
+    this.marked = { buf, head, filled, cellsOf: buf, noted: 0, cells: [], values: [] };
+  }
+  /** Go back to the marked state and keep the mark. @since 1.22 */
+  rewind() {
+    const { marked } = this;
+    if (marked === null)
+      return;
+    const { cells, values, cellsOf } = marked;
+    for (let i = marked.noted - 1; i >= 0; i -= 1)
+      cellsOf[cells[i]] = values[i];
+    marked.noted = 0;
+    this.buf = marked.buf;
+    this.head = marked.head;
+    this.filled = marked.filled;
+  }
+  /** Exchange the present state with the marked one. Twice is a no-op. @since 1.22 */
+  swapWithMark() {
+    const { marked, buf, head, filled } = this;
+    if (marked === null)
+      return;
+    const { cellsOf, noted } = marked;
+    const cells = [];
+    const values = [];
+    for (let i = noted - 1; i >= 0; i -= 1) {
+      const index = marked.cells[i];
+      cells.push(index);
+      values.push(cellsOf[index]);
+      cellsOf[index] = marked.values[i];
+    }
+    this.buf = marked.buf;
+    this.head = marked.head;
+    this.filled = marked.filled;
+    this.marked = { buf, head, filled, cellsOf, noted, cells, values };
+  }
+  /** Forget the mark. @since 1.22 */
+  unmark() {
+    this.marked = null;
+  }
+  write(v) {
+    const { marked, buf, head } = this;
+    if (marked !== null && marked.cellsOf === buf) {
+      marked.cells[marked.noted] = head;
+      marked.values[marked.noted] = buf[head];
+      marked.noted += 1;
+    }
+    buf[head] = v;
+  }
+};
+var RingBuffer = class extends RewindableRing {
+  constructor(capacity) {
+    super(capacity, new Array(capacity));
   }
   at(n) {
     if (n < 0 || n >= this.filled)
       return void 0;
     return this.buf[(this.head - n + this.capacity) % this.capacity];
-  }
-  get length() {
-    return this.filled;
   }
   reset() {
     this.buf = new Array(this.capacity);
@@ -39,37 +95,16 @@ var RingBuffer = class {
     this.filled = 0;
   }
 };
-var ObjectRingBuffer = class {
+var ObjectRingBuffer = class extends RewindableRing {
   constructor(capacity, defaultValue) {
-    __publicField(this, "capacity");
+    super(capacity, new Array(capacity).fill(defaultValue));
     __publicField(this, "defaultValue");
-    __publicField(this, "buf");
-    __publicField(this, "head", -1);
-    __publicField(this, "filled", 0);
-    this.capacity = capacity;
     this.defaultValue = defaultValue;
-    this.buf = new Array(capacity).fill(defaultValue);
-  }
-  append(v) {
-    this.head = (this.head + 1) % this.capacity;
-    this.buf[this.head] = v;
-    if (this.filled < this.capacity)
-      this.filled += 1;
-  }
-  replaceHead(v) {
-    if (this.head === -1) {
-      this.append(v);
-      return;
-    }
-    this.buf[this.head] = v;
   }
   at(n) {
     if (n < 0 || n >= this.filled)
       return this.defaultValue;
     return this.buf[(this.head - n + this.capacity) % this.capacity];
-  }
-  get length() {
-    return this.filled;
   }
   serialiseSnapshotBuffer() {
     return Object.freeze({
@@ -92,35 +127,14 @@ var ObjectRingBuffer = class {
     this.filled = 0;
   }
 };
-var Float64RingBuffer = class {
+var Float64RingBuffer = class extends RewindableRing {
   constructor(capacity) {
-    __publicField(this, "capacity");
-    __publicField(this, "buf");
-    __publicField(this, "head", -1);
-    __publicField(this, "filled", 0);
-    this.capacity = capacity;
-    this.buf = new Float64Array(capacity);
-  }
-  append(v) {
-    this.head = (this.head + 1) % this.capacity;
-    this.buf[this.head] = v;
-    if (this.filled < this.capacity)
-      this.filled += 1;
-  }
-  replaceHead(v) {
-    if (this.head === -1) {
-      this.append(v);
-      return;
-    }
-    this.buf[this.head] = v;
+    super(capacity, new Float64Array(capacity));
   }
   at(n) {
     if (n < 0 || n >= this.filled)
       return Number.NaN;
     return this.buf[(this.head - n + this.capacity) % this.capacity];
-  }
-  get length() {
-    return this.filled;
   }
   serialiseSnapshotBuffer() {
     const values = [];
@@ -1875,6 +1889,124 @@ function resolveBarPoint(time3, interval, currentTime, offset, price2) {
   return { time: currentTime + offset * spacing, price: p };
 }
 
+// ../runtime/dist/checkpoint.js
+function saveFields(target, keys) {
+  const values = keys.map((key) => target[key]);
+  return {
+    rewind() {
+      for (let i = 0; i < keys.length; i += 1)
+        target[keys[i]] = values[i];
+    },
+    swap() {
+      for (let i = 0; i < keys.length; i += 1) {
+        const now = target[keys[i]];
+        target[keys[i]] = values[i];
+        values[i] = now;
+      }
+    }
+  };
+}
+function saveArray(target) {
+  let before = target.slice();
+  const write = (from) => {
+    target.length = from.length;
+    for (let i = 0; i < from.length; i += 1)
+      target[i] = from[i];
+  };
+  return {
+    rewind: () => write(before),
+    swap() {
+      const now = target.slice();
+      write(before);
+      before = now;
+    }
+  };
+}
+function saveFloats(target) {
+  let before = target.slice();
+  return {
+    rewind: () => target.set(before),
+    swap() {
+      const now = target.slice();
+      target.set(before);
+      before = now;
+    }
+  };
+}
+function saveMap(target) {
+  let before = new Map(target);
+  const write = (from) => {
+    if (from.size === 0 && target.size === 0)
+      return;
+    for (const key of target.keys())
+      if (!from.has(key))
+        target.delete(key);
+    for (const [key, value] of from)
+      if (target.get(key) !== value)
+        target.set(key, value);
+  };
+  return {
+    rewind: () => write(before),
+    swap() {
+      const now = new Map(target);
+      write(before);
+      before = now;
+    }
+  };
+}
+function captureCheckpoint(roots) {
+  const rings = [];
+  const saved = [];
+  const seen = /* @__PURE__ */ new Set();
+  const visit = (value) => {
+    if (typeof value !== "object" || value === null || seen.has(value))
+      return;
+    seen.add(value);
+    if (value instanceof RewindableRing) {
+      value.mark();
+      rings.push(value);
+    } else if (value instanceof Map) {
+      saved.push(saveMap(value));
+      for (const entry of value.values())
+        visit(entry);
+    } else if (Object.isFrozen(value)) {
+      return;
+    } else if (Array.isArray(value)) {
+      saved.push(saveArray(value));
+    } else if (value instanceof Float64Array) {
+      saved.push(saveFloats(value));
+    } else {
+      const fields = value;
+      const keys = Object.keys(fields);
+      if (keys.length === 0)
+        return;
+      saved.push(saveFields(fields, keys));
+      for (const key of keys)
+        visit(fields[key]);
+    }
+  };
+  for (const root of roots)
+    visit(root);
+  return {
+    rewind() {
+      for (const ring of rings)
+        ring.rewind();
+      for (const entry of saved)
+        entry.rewind();
+    },
+    swap() {
+      for (const ring of rings)
+        ring.swapWithMark();
+      for (const entry of saved)
+        entry.swap();
+    },
+    release() {
+      for (const ring of rings)
+        ring.unmark();
+    }
+  };
+}
+
 // ../runtime/dist/streamState.js
 function deriveBarSources(rawBar) {
   return {
@@ -1884,13 +2016,13 @@ function deriveBarSources(rawBar) {
     hlcc4: (rawBar.high + rawBar.low + rawBar.close + rawBar.close) / 4
   };
 }
-function resolveHostCloseTime(rawBar, barTime) {
+function resolveHostCloseTime(rawBar) {
   const { closeTime } = rawBar;
   if (closeTime === void 0)
     return void 0;
   if (!Number.isFinite(closeTime))
     return void 0;
-  return closeTime > barTime ? closeTime : void 0;
+  return closeTime > rawBar.time ? closeTime : void 0;
 }
 function resolveHostVwap(rawBar) {
   const { vwap: vwap2 } = rawBar;
@@ -1999,6 +2131,7 @@ function createStreamState(args) {
     bar,
     seriesViews,
     taSlots: /* @__PURE__ */ new Map(),
+    forming: null,
     serialiseSnapshot() {
       const close2 = ohlcv.close.serialiseSnapshotBuffer();
       const buffers = rawBuffers(ohlcv);
@@ -2017,6 +2150,8 @@ function createStreamState(args) {
       });
     },
     restoreFromSnapshot(snapshot6) {
+      stream.forming?.before.release();
+      stream.forming = null;
       const buffers = rawBuffers(ohlcv);
       for (const key of rawBufferKeys) {
         buffers[key].restoreFromSnapshotBuffer({
@@ -2054,48 +2189,46 @@ function appendBarToStream(stream, rawBar) {
   bar.symbol = rawBar.symbol;
   bar.interval = rawBar.interval;
   bar.vwap = vwap2;
-  bar.closeTime = resolveHostCloseTime(rawBar, rawBar.time);
+  bar.closeTime = resolveHostCloseTime(rawBar);
 }
-function replaceStreamHead(stream, rawBar) {
-  if (stream.ohlcv.close.length === 0) {
+function lastClosedTime(stream) {
+  return stream.forming === null ? stream.ohlcv.time.at(0) : stream.forming.closedTime;
+}
+function placeBarEvent(stream, time3) {
+  const { forming } = stream;
+  if (forming !== null) {
+    if (time3 === forming.bar.time)
+      return "revises";
+    return time3 > forming.bar.time ? "supersedes" : "stale";
+  }
+  if (stream.ohlcv.time.length === 0)
+    return "opens";
+  return time3 > stream.ohlcv.time.at(0) ? "opens" : "stale";
+}
+function writeBar(stream, rawBar, commit, clockState) {
+  const { forming } = stream;
+  if (commit) {
+    if (forming !== null) {
+      forming.before.rewind();
+      forming.before.release();
+      stream.forming = null;
+    }
     appendBarToStream(stream, rawBar);
     return;
   }
-  const values = deriveBarSources(rawBar);
-  const vwap2 = resolveHostVwap(rawBar);
-  const { ohlcv, bar } = stream;
-  ohlcv.time.replaceHead(rawBar.time);
-  ohlcv.open.replaceHead(rawBar.open);
-  ohlcv.high.replaceHead(rawBar.high);
-  ohlcv.low.replaceHead(rawBar.low);
-  ohlcv.close.replaceHead(rawBar.close);
-  ohlcv.volume.replaceHead(rawBar.volume);
-  ohlcv.vwap.replaceHead(vwap2 ?? Number.NaN);
-  ohlcv.hl2.replaceHead(values.hl2);
-  ohlcv.hlc3.replaceHead(values.hlc3);
-  ohlcv.ohlc4.replaceHead(values.ohlc4);
-  ohlcv.hlcc4.replaceHead(values.hlcc4);
-  bar.time = rawBar.time;
-  bar.symbol = rawBar.symbol;
-  bar.interval = rawBar.interval;
-  bar.vwap = vwap2;
-  bar.closeTime = resolveHostCloseTime(rawBar, rawBar.time);
-}
-function replaceTickHead(stream, rawBar) {
-  const values = deriveBarSources(rawBar);
-  const vwap2 = resolveHostVwap(rawBar);
-  const { ohlcv, bar } = stream;
-  ohlcv.close.replaceHead(rawBar.close);
-  ohlcv.high.replaceHead(rawBar.high);
-  ohlcv.low.replaceHead(rawBar.low);
-  ohlcv.volume.replaceHead(rawBar.volume);
-  ohlcv.vwap.replaceHead(vwap2 ?? Number.NaN);
-  ohlcv.hl2.replaceHead(values.hl2);
-  ohlcv.hlc3.replaceHead(values.hlc3);
-  ohlcv.ohlc4.replaceHead(values.ohlc4);
-  ohlcv.hlcc4.replaceHead(values.hlcc4);
-  bar.vwap = vwap2;
-  bar.closeTime = resolveHostCloseTime(rawBar, bar.time);
+  if (forming === null) {
+    const closedTime = stream.ohlcv.time.at(0);
+    const own = [stream.ohlcv, stream.bar, stream.taSlots];
+    const before = captureCheckpoint([...own, ...clockState?.() ?? []]);
+    appendBarToStream(stream, rawBar);
+    stream.forming = { bar: rawBar, closedTime, before };
+    return;
+  }
+  const { open } = forming.bar;
+  const bar = rawBar.open === open ? rawBar : { ...rawBar, open };
+  forming.before.rewind();
+  appendBarToStream(stream, bar);
+  stream.forming = { ...forming, bar };
 }
 function updateFallbackViewport(stream, limit = 100) {
   const length = stream.ohlcv.time.length;
@@ -2504,9 +2637,6 @@ function advanceObjectSeriesSlot(slot) {
 function commitObjectSeriesSlot(slot) {
   slot.committedHead = slot.buffer.at(0);
 }
-function resetObjectSeriesSlotHead(slot) {
-  slot.buffer.replaceHead(slot.committedHead);
-}
 
 // ../runtime/dist/state/seriesSlot.js
 function makeSeriesSlotView(buffer) {
@@ -2554,14 +2684,14 @@ function advanceSeriesSlot(slot) {
 function commitSeriesSlot(slot) {
   slot.committedHead = slot.buffer.at(0);
 }
-function resetSeriesSlotHead(slot) {
-  slot.buffer.replaceHead(slot.committedHead);
-}
 
 // ../runtime/dist/state/lifecycle.js
 function resetTentativeStateSlots(ctx) {
-  for (const slot of ctx.stateSlots.values()) {
-    slot.onBarTick();
+  for (const [key, slot] of ctx.stateSlots) {
+    if (slot.provisional)
+      ctx.stateSlots.delete(key);
+    else
+      slot.onBarTick();
   }
 }
 function commitStateSlots(ctx) {
@@ -2603,11 +2733,6 @@ function commitSeriesSlots(ctx) {
     commitSeriesSlot(slot);
   }
 }
-function resetSeriesHeads(ctx) {
-  for (const slot of ctx.seriesSlots.values()) {
-    resetSeriesSlotHead(slot);
-  }
-}
 function resetTentativeArraySlots(ctx) {
   for (const slot of ctx.arraySlots.values()) {
     slot.onBarTick();
@@ -2636,11 +2761,6 @@ function advanceObjectSeriesSlots(ctx) {
 function commitObjectSeriesSlots(ctx) {
   for (const slot of ctx.objectSeriesSlots.values()) {
     commitObjectSeriesSlot(slot);
-  }
-}
-function resetObjectSeriesHeads(ctx) {
-  for (const slot of ctx.objectSeriesSlots.values()) {
-    resetObjectSeriesSlotHead(slot);
   }
 }
 
@@ -2905,13 +3025,15 @@ var ACTIVE_RUNTIME_CONTEXT = {
 
 // ../runtime/dist/state/stateSlot.js
 var StateSlot = class {
-  constructor(init, tickPersistent, serialisers = {}) {
+  constructor(init, tickPersistent, serialisers = {}, provisional = false) {
     __publicField(this, "tickPersistent");
     __publicField(this, "serialisers");
+    __publicField(this, "provisional");
     __publicField(this, "committed");
     __publicField(this, "tentative");
     this.tickPersistent = tickPersistent;
     this.serialisers = serialisers;
+    this.provisional = provisional;
     this.committed = init;
     this.tentative = init;
   }
@@ -2971,10 +3093,7 @@ function getOrAllocate(name, slotId, init, tickPersistent) {
     return asMutableSlot(existing);
   }
   const stored = ctx.stateStore.get(key);
-  const slot = new StateSlot(stored?.committed ?? init, tickPersistent);
-  if (stored !== void 0) {
-    slot.tentative = stored.tentative;
-  }
+  const slot = new StateSlot(stored?.committed ?? init, tickPersistent, {}, !tickPersistent && !ctx.commits && stored === void 0);
   ctx.stateSlots.set(key, slot);
   return asMutableSlot(slot);
 }
@@ -3075,14 +3194,9 @@ function valueAt2(feeds, feedName, index) {
 function isValidOffset(offset) {
   return offset === void 0 || Number.isSafeInteger(offset) && offset >= 0;
 }
-function advanceExternalSeriesFeeds(slots, feeds, barIndex, isTick) {
+function advanceExternalSeriesFeeds(slots, feeds, barIndex) {
   for (const slot of slots.values()) {
-    const value = valueAt2(feeds, slot.feedName, barIndex);
-    if (isTick) {
-      slot.buffer.replaceHead(value);
-    } else {
-      slot.buffer.append(value);
-    }
+    slot.buffer.append(valueAt2(feeds, slot.feedName, barIndex));
   }
 }
 function replaceExternalSeriesFeedMap(value) {
@@ -3431,17 +3545,18 @@ function getOrAlign(htfBars, htfSeries, ltfBars, secondaryIsFinerThanMain2 = fal
 
 // ../runtime/dist/views/barstateView.js
 function makeBarStateView(inputs) {
-  const { eventKind, barIndex, isLastBar } = inputs;
+  const { eventKind, barIndex, isLastBar, revises = false } = inputs;
   return Object.freeze({
     isfirst: barIndex === 0,
     islast: isLastBar,
-    // Every step but a tick is the first step of its bar. That holds for
-    // `"forming"` too: no tick came before it on the throwaway copy.
-    isnew: eventKind !== "tick",
+    // Also on the step that closes a bar ticks had opened: `state.*` is back to
+    // before the bar there, so what a script does once per new bar has to
+    // happen again, or this bar would differ from a replayed one.
+    isnew: eventKind !== "tick" || !revises,
     ishistory: eventKind === "history",
     isrealtime: eventKind === "tick" || eventKind === "forming",
-    // A forming close commits, so it counts as confirmed.
-    isconfirmed: eventKind === "close" || eventKind === "forming"
+    // Every step that commits. A forming close does, on its throwaway copy.
+    isconfirmed: eventKind !== "tick"
   });
 }
 
@@ -3481,13 +3596,14 @@ function makeTimeframeView(interval, descriptor) {
 function findDescriptor(intervals, interval) {
   return intervals.find((candidate) => candidate.value === interval);
 }
-function refreshRuntimeViews(state2, eventKind) {
+function refreshRuntimeViews(state2, eventKind, revises = false) {
   const { runtimeContext } = state2;
   const interval = runtimeContext.stream.bar.interval;
   runtimeContext.views.barstate = makeBarStateView({
     eventKind,
     barIndex: runtimeContext.barIndex(),
-    isLastBar: eventKind !== "history"
+    isLastBar: eventKind !== "history",
+    revises
   });
   runtimeContext.views.timeframe = makeTimeframeView(interval, findDescriptor(runtimeContext.capabilities.intervals, interval));
 }
@@ -3556,7 +3672,9 @@ function buildExprContext(parent, slotId, foldStream) {
     },
     barIndex: () => foldStream.ohlcv.close.length - 1,
     isTick: false,
+    commits: false,
     drawingSlots: /* @__PURE__ */ new Map(),
+    openBar: null,
     drawingSubIdCounters: /* @__PURE__ */ new Map(),
     drawingBucketCounters: { lines: 0, labels: 0, boxes: 0, polylines: 0, other: 0 },
     scriptMaxDrawings: null,
@@ -3630,47 +3748,34 @@ function buildSecurityExprRunners(manifest, parent, capacity) {
 function sampleOutput(result) {
   return typeof result === "number" ? result : result.current;
 }
-function evaluate(runner, callback, isTick) {
+function evaluate(runner, callback, commit) {
   const previous = ACTIVE_RUNTIME_CONTEXT.current;
   ACTIVE_RUNTIME_CONTEXT.current = runner.ctx;
-  runner.ctx.isTick = isTick;
-  if (isTick)
-    resetSeriesHeads(runner.ctx);
-  else
-    advanceSeriesSlots(runner.ctx);
+  runner.ctx.commits = commit;
+  advanceSeriesSlots(runner.ctx);
   try {
     return sampleOutput(callback(runner.foldBar));
   } finally {
-    if (!isTick)
+    if (commit)
       commitSeriesSlots(runner.ctx);
-    runner.ctx.isTick = false;
     ACTIVE_RUNTIME_CONTEXT.current = previous;
   }
 }
-function foldClose(runner, bar) {
+function foldBar(runner, bar, commit) {
   if (runner.callback === void 0)
     return;
-  appendBarToStream(runner.foldStream, bar);
-  runner.output.append(evaluate(runner, runner.callback, false));
-  runner.processedHtfCount += 1;
+  const opensBar = runner.foldStream.forming === null;
+  writeBar(runner.foldStream, bar, commit, () => [runner.output, runner.ctx.seriesSlots]);
+  runner.output.append(evaluate(runner, runner.callback, commit));
+  if (opensBar)
+    runner.processedHtfCount += 1;
 }
-function foldTick(runner, bar) {
-  if (runner.callback === void 0)
-    return;
-  replaceStreamHead(runner.foldStream, bar);
-  runner.output.replaceHead(evaluate(runner, runner.callback, true));
-}
-function driveSecurityExpressions(parent, streamKey, mode, bar) {
+function driveSecurityExpressions(parent, streamKey, bar, commit) {
   const runners = parent.securityExprRunnersByFeed?.get(streamKey);
   if (runners === void 0)
     return;
-  for (const runner of runners) {
-    if (mode === "close") {
-      foldClose(runner, bar);
-    } else {
-      foldTick(runner, bar);
-    }
-  }
+  for (const runner of runners)
+    foldBar(runner, bar, commit);
 }
 function captureAndCatchUp(runner, expr, secondary) {
   if (runner.callback === void 0)
@@ -3678,7 +3783,8 @@ function captureAndCatchUp(runner, expr, secondary) {
   const length = secondary.ohlcv.close.length;
   while (runner.processedHtfCount < length) {
     const age = length - 1 - runner.processedHtfCount;
-    foldClose(runner, barFromStream(secondary, age));
+    const commit = age > 0 || secondary.forming === null;
+    foldBar(runner, barFromStream(secondary, age), commit);
   }
 }
 function ascendingValues(buffer) {
@@ -3968,6 +4074,9 @@ function createDepOutputStore(args) {
     read(producerId, title) {
       return lookup(producerId, title).view;
     },
+    buffers() {
+      return [...entries.values()].map((entry) => entry.buffer);
+    },
     beginBar() {
     },
     dispose() {
@@ -4073,6 +4182,7 @@ var DIAGNOSTIC_CODE_PRESENCE = {
   "multi-timeframe-not-supported": true,
   "multi-symbol-not-supported": true,
   "unknown-secondary-stream": true,
+  "stale-bar-event": true,
   "lookback-exceeded": true,
   "drawing-budget-exceeded": true,
   "dropped-by-policy": true,
@@ -6194,6 +6304,86 @@ function bgcolor2(arg1, arg2, arg3) {
   plotImpl(ctx, arg1, Number.NaN, bgColorOpts(arg2, arg3 ?? {}), arg2);
 }
 
+// ../runtime/dist/emit/openBar.js
+function setDrawingSlot(ctx, slot) {
+  const before = ctx.openBar?.slotsBefore;
+  if (before !== void 0 && !before.has(slot.handleId)) {
+    before.set(slot.handleId, ctx.drawingSlots.get(slot.handleId));
+  }
+  ctx.drawingSlots.set(slot.handleId, slot);
+}
+function beginOpenBarStep(ctx, step2) {
+  if (!step2.revises) {
+    ctx.openBar = step2.commit ? null : { plots: [], drawings: [], slotsBefore: /* @__PURE__ */ new Map() };
+    return;
+  }
+  if (ctx.openBar === null)
+    return;
+  for (const [handleId, before] of ctx.openBar.slotsBefore) {
+    if (before === void 0)
+      ctx.drawingSlots.delete(handleId);
+    else
+      ctx.drawingSlots.set(handleId, before);
+  }
+}
+function emptyStyle(style) {
+  switch (style.kind) {
+    case "candle":
+    case "ohlc-bar":
+      return { ...style, open: null, high: null, low: null, close: null };
+    case "horizontal-histogram":
+      return { ...style, buckets: [] };
+    default:
+      return style;
+  }
+}
+function missing(before, now, idOf) {
+  const same = before.every((entry, i) => i < now.length && idOf(entry) === idOf(now[i]));
+  if (same)
+    return [];
+  const ids = new Set(now.map(idOf));
+  return before.filter((entry) => !ids.has(idOf(entry)));
+}
+function takeBackDrawing(ctx, last) {
+  const shown = ctx.shownDrawings?.get(last.handleId);
+  if (shown !== void 0) {
+    ctx.emissions.drawings.push({ ...shown, op: "update", bar: last.bar, time: last.time });
+  } else if (last.op !== "remove") {
+    ctx.emissions.drawings.push({ ...last, op: "remove" });
+  }
+}
+function rememberShownDrawings(ctx) {
+  if (ctx.emissions.drawings.length === 0)
+    return;
+  ctx.shownDrawings ?? (ctx.shownDrawings = /* @__PURE__ */ new Map());
+  for (const drawing of ctx.emissions.drawings) {
+    if (drawing.op === "remove")
+      ctx.shownDrawings.delete(drawing.handleId);
+    else
+      ctx.shownDrawings.set(drawing.handleId, drawing);
+  }
+}
+function settleOpenBarStep(ctx, commit) {
+  const { openBar, emissions } = ctx;
+  if (openBar !== null) {
+    const { plots, drawings } = emissions;
+    const lostPlots = missing(openBar.plots, plots, (plot3) => plot3.slotId);
+    const lostDrawings = missing(openBar.drawings, drawings, (drawing) => drawing.handleId);
+    openBar.plots = lostPlots.length === 0 ? plots : plots.slice();
+    openBar.drawings = lostDrawings.length === 0 ? drawings : drawings.slice();
+    for (const last of lostPlots) {
+      const style = emptyStyle(last.style);
+      plots.push({ ...last, style, value: null, colorValue: null });
+    }
+    for (const last of lostDrawings)
+      takeBackDrawing(ctx, last);
+  }
+  if (!commit)
+    return;
+  ctx.openBar = null;
+  rememberShownDrawings(ctx);
+}
+
 // ../runtime/dist/emit/draw/pushDrawing.js
 function effectiveBudget(ctx, bucket) {
   const adapterCap = ctx.capabilities.maxDrawingsPerScript[bucket];
@@ -6302,40 +6492,50 @@ function createDrawingHandle(slotId, subId, kind, initialState) {
   let op;
   if (existing === void 0) {
     slot = { handleId, kind, state: initial.state, z: initial.z, removed: false };
-    ctx.drawingSlots.set(handleId, slot);
     op = "create";
   } else {
-    existing.state = mergeState(existing.state, initial.state);
-    if (initial.z !== 0)
-      existing.z = initial.z;
-    existing.removed = false;
-    slot = existing;
+    slot = {
+      ...existing,
+      state: mergeState(existing.state, initial.state),
+      z: initial.z === 0 ? existing.z : initial.z,
+      removed: false
+    };
     op = "update";
   }
+  setDrawingSlot(ctx, slot);
   emit(ctx, handleId, kind, op, slot.state, slot.z);
+  const liveSlot = (liveCtx) => {
+    const s = liveCtx.drawingSlots.get(handleId);
+    if (s !== void 0)
+      return s.removed ? null : { slot: s, isNew: false };
+    return liveCtx.openBar?.slotsBefore.has(handleId) ? { slot, isNew: true } : null;
+  };
   return {
     id: handleId,
     update(patch) {
       const liveCtx = ACTIVE_RUNTIME_CONTEXT.current;
       if (liveCtx === null)
         return;
-      const s = liveCtx.drawingSlots.get(handleId);
-      if (s === void 0 || s.removed)
+      const live = liveSlot(liveCtx);
+      if (live === null)
         return;
+      const { slot: s, isNew } = live;
       const split = splitZ(mergeState(s.state, patch));
-      s.state = split.state;
-      if (split.z !== 0)
-        s.z = split.z;
-      emit(liveCtx, handleId, kind, "update", s.state, s.z);
+      const z = split.z === 0 ? s.z : split.z;
+      setDrawingSlot(liveCtx, { ...s, state: split.state, z });
+      emit(liveCtx, handleId, kind, isNew ? "create" : "update", split.state, z);
     },
     remove() {
       const liveCtx = ACTIVE_RUNTIME_CONTEXT.current;
       if (liveCtx === null)
         return;
-      const s = liveCtx.drawingSlots.get(handleId);
-      if (s === void 0 || s.removed)
+      const live = liveSlot(liveCtx);
+      if (live === null)
         return;
-      s.removed = true;
+      const { slot: s, isNew } = live;
+      setDrawingSlot(liveCtx, { ...s, removed: true });
+      if (isNew)
+        return;
       emit(liveCtx, handleId, kind, "remove", s.state, s.z);
     }
   };
@@ -8823,7 +9023,7 @@ function supportResistanceZones(slotId, opts) {
     slot = freshSlot(ctx, slotId, opts);
   slot.symbol = bar.symbol;
   slot.interval = bar.interval;
-  if (ctx.isTick)
+  if (!ctx.commits)
     return slot.outputs;
   const close2 = {
     time: bar.time,
@@ -12955,19 +13155,14 @@ function fisher(slotId, length, _opts) {
   return slot.result;
 }
 
-// ../runtime/dist/ta/fixedRangeVolumeProfile.js
-function getCtx48() {
-  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
-  if (ctx === null) {
-    throw new Error("ta.fixedRangeVolumeProfile called outside an active script step");
-  }
-  return ctx;
-}
-function initSlot46(capacity) {
-  const core = createVolumeProfileCore(capacity);
+// ../runtime/dist/ta/fixed-range/slot.js
+var FIXED_RANGE_SLOT_KIND = "ta.fixedRangeVolumeProfile";
+function createFixedRangeSlot(core) {
   const slot = {
     ...core,
-    frozen: null,
+    kind: FIXED_RANGE_SLOT_KIND,
+    finished: null,
+    restored: false,
     result: Object.freeze({
       get buckets() {
         return slot.buckets;
@@ -12979,6 +13174,15 @@ function initSlot46(capacity) {
     shiftedResults: /* @__PURE__ */ new Map()
   };
   return slot;
+}
+
+// ../runtime/dist/ta/fixedRangeVolumeProfile.js
+function getCtx48() {
+  const ctx = ACTIVE_RUNTIME_CONTEXT.current;
+  if (ctx === null) {
+    throw new Error("ta.fixedRangeVolumeProfile called outside an active script step");
+  }
+  return ctx;
 }
 function resultForOffset4(slot, offset) {
   if (offset === 0)
@@ -12996,6 +13200,9 @@ function resultForOffset4(slot, offset) {
     slot.shiftedResults.set(offset, cached);
   }
   return cached;
+}
+function isMadeFor(finished, { from, to }, { rowSize, valueAreaPct }) {
+  return finished !== null && finished.from === from && finished.to === to && finished.rowSize === rowSize && finished.valueAreaPct === valueAreaPct;
 }
 function diagnoseInvertedRange(ctx, slotId) {
   const key = `fixed-range-inverted|${slotId}`;
@@ -13015,22 +13222,27 @@ function fixedRangeVolumeProfile(slotId, opts) {
   const ctx = getCtx48();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot46(ctx.stream.ohlcv.close.capacity);
+    slot = createFixedRangeSlot(createVolumeProfileCore(ctx.stream.ohlcv.close.capacity));
     ctx.stream.taSlots.set(slotId, slot);
   }
+  const { from, to, bucketColor } = opts;
+  const config = volumeProfileConfigFromOpts(opts);
+  if (slot.restored) {
+    slot.restored = false;
+    if (!isMadeFor(slot.finished, opts, config))
+      slot.finished = null;
+  }
   let snapshot6 = emptyVolumeProfileSnapshot();
-  if (opts.from > opts.to) {
+  if (from > to) {
     diagnoseInvertedRange(ctx, slotId);
-    slot.frozen = null;
-  } else if (ctx.stream.bar.time < opts.from) {
-    slot.frozen = null;
-  } else if (ctx.stream.bar.time > opts.to && slot.frozen !== null) {
-    snapshot6 = slot.frozen;
+    slot.finished = null;
+  } else if (ctx.stream.bar.time < from) {
+    slot.finished = null;
+  } else if (ctx.stream.bar.time > to && slot.finished !== null) {
+    snapshot6 = slot.finished.profile;
   } else {
-    const { from, to, bucketColor } = opts;
     const { ohlcv, bar } = ctx.stream;
     const before = (time3) => time3 < from;
-    const config = volumeProfileConfigFromOpts(opts);
     snapshot6 = bar.time <= to ? resolveProfileWindow({
       core: slot,
       ohlcv,
@@ -13044,8 +13256,10 @@ function fixedRangeVolumeProfile(slotId, opts) {
       bucketColor,
       config
     });
-    if (ctx.stream.bar.time >= opts.to)
-      slot.frozen = snapshot6;
+    if (bar.time >= to) {
+      const { rowSize, valueAreaPct } = config;
+      slot.finished = { from, to, rowSize, valueAreaPct, profile: snapshot6 };
+    }
   }
   commitVolumeProfileSnapshot(slot, ctx.isTick, snapshot6);
   emitVolumeProfileHistogram(ctx, slotId, "Fixed Range Volume Profile", snapshot6.poc, snapshot6.buckets);
@@ -13060,7 +13274,7 @@ function getCtx49() {
   }
   return ctx;
 }
-function initSlot47(length, capacity) {
+function initSlot46(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -13099,7 +13313,7 @@ function highestbars(slotId, source, length, _opts) {
   const ctx = getCtx49();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot47(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot46(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -13120,7 +13334,7 @@ function getCtx50() {
   }
   return ctx;
 }
-function initSlot48(length, annualisationFactor, capacity) {
+function initSlot47(length, annualisationFactor, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -13232,7 +13446,7 @@ function historicalVolatility(slotId, source, length, opts) {
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     const annualisationFactor = opts?.annualisationFactor ?? DEFAULT_ANNUALISATION_FACTOR;
-    slot = initSlot48(length, annualisationFactor, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot47(length, annualisationFactor, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -13298,7 +13512,7 @@ function delayedValue(delay, displacement) {
     return Number.NaN;
   return delay.at(displacement);
 }
-function initSlot49(capacity, conversionLength, baseLength, leadingSpanBLength, displacement) {
+function initSlot48(capacity, conversionLength, baseLength, leadingSpanBLength, displacement) {
   const tenkanBuffer = new Float64RingBuffer(capacity);
   const kijunBuffer = new Float64RingBuffer(capacity);
   const senkouABuffer = new Float64RingBuffer(capacity);
@@ -13354,7 +13568,7 @@ function ichimoku(slotId, opts) {
   const bar = ctx.stream.bar;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot49(ctx.stream.ohlcv.close.capacity, conversionLength, baseLength, leadingSpanBLength, displacement);
+    slot = initSlot48(ctx.stream.ohlcv.close.capacity, conversionLength, baseLength, leadingSpanBLength, displacement);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const tenkanHi = highest(`${slotId}/tenkanHigh`, bar.high, conversionLength).current;
@@ -13400,7 +13614,7 @@ function getCtx53() {
   }
   return ctx;
 }
-function initSlot50(length, fastLength, slowLength, capacity) {
+function initSlot49(length, fastLength, slowLength, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -13450,7 +13664,7 @@ function kama(slotId, source, opts) {
   const slowLength = opts?.slowLength ?? DEFAULT_SLOW2;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot50(length, fastLength, slowLength, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot49(length, fastLength, slowLength, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -13479,7 +13693,7 @@ function getCtx54() {
   }
   return ctx;
 }
-function initSlot51(length, multiplier, maType, capacity) {
+function initSlot50(length, multiplier, maType, capacity) {
   return {
     upperBuffer: new Float64RingBuffer(capacity),
     lowerBuffer: new Float64RingBuffer(capacity),
@@ -13508,7 +13722,7 @@ function keltner(slotId, opts) {
   const maType = opts?.maType ?? DEFAULT_MA_TYPE2;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot51(length, multiplier, maType, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot50(length, multiplier, maType, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const close2 = ctx.stream.bar.close;
@@ -13553,7 +13767,7 @@ function getCtx55() {
   }
   return ctx;
 }
-function initSlot52(capacity) {
+function initSlot51(capacity) {
   const klingerBuf = new Float64RingBuffer(capacity);
   return {
     result: null,
@@ -13603,7 +13817,7 @@ function klinger(slotId, opts) {
   const signalLength = opts?.signalLength ?? DEFAULT_SIGNAL_LENGTH;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot52(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot51(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -13745,7 +13959,7 @@ function getCtx57() {
   }
   return ctx;
 }
-function initSlot53(length, capacity) {
+function initSlot52(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -13784,7 +13998,7 @@ function lowestbars(slotId, source, length, _opts) {
   const ctx = getCtx57();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot53(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot52(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -13804,7 +14018,7 @@ function getCtx58() {
   }
   return ctx;
 }
-function initSlot54(length, capacity) {
+function initSlot53(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   const xMean = (length - 1) / 2;
   let sumXX = 0;
@@ -13858,7 +14072,7 @@ function lsma(slotId, source, length, _opts) {
   const ctx = getCtx58();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot54(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot53(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -13930,7 +14144,7 @@ function getCtx60() {
   }
   return ctx;
 }
-function initSlot55(capacity, signalSeries, signalBuf) {
+function initSlot54(capacity, signalSeries, signalBuf) {
   const macdBuf = new Float64RingBuffer(capacity);
   const histBuf = new Float64RingBuffer(capacity);
   return {
@@ -13976,7 +14190,7 @@ function macd(slotId, source, opts) {
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     const emaSlot = ctx.stream.taSlots.get(signalSlotId);
-    slot = initSlot55(ctx.stream.ohlcv.close.capacity, signalSeries, emaSlot.outBuffer);
+    slot = initSlot54(ctx.stream.ohlcv.close.capacity, signalSeries, emaSlot.outBuffer);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const sig = signalSeries.current;
@@ -14001,7 +14215,7 @@ function getCtx61() {
   }
   return ctx;
 }
-function initSlot56(emaLength, sumLength, capacity) {
+function initSlot55(emaLength, sumLength, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14074,7 +14288,7 @@ function massIndex(slotId, opts) {
   if (slot === void 0) {
     const emaLength = opts?.emaLength ?? DEFAULT_EMA_LENGTH;
     const sumLength = opts?.sumLength ?? DEFAULT_SUM_LENGTH;
-    slot = initSlot56(emaLength, sumLength, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot55(emaLength, sumLength, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const range = ctx.stream.bar.high - ctx.stream.bar.low;
@@ -14099,7 +14313,7 @@ function getCtx62() {
   }
   return ctx;
 }
-function initSlot57(length, capacity) {
+function initSlot56(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14149,7 +14363,7 @@ function mcginley(slotId, source, length, _opts) {
   const ctx = getCtx62();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot57(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot56(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const value = compute3(slot, readSourceValue(source), ctx.isTick);
@@ -14168,7 +14382,7 @@ function getCtx63() {
   }
   return ctx;
 }
-function initSlot58(length, capacity) {
+function initSlot57(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14212,7 +14426,7 @@ function median(slotId, source, length, _opts) {
   const ctx = getCtx63();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot58(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot57(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -14232,7 +14446,7 @@ function getCtx64() {
   }
   return ctx;
 }
-function initSlot59(length, capacity) {
+function initSlot58(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14280,7 +14494,7 @@ function mfi(slotId, length, opts) {
   const ctx = getCtx64();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot59(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot58(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const offset = opts?.offset ?? 0;
@@ -14350,7 +14564,7 @@ function getCtx66() {
   }
   return ctx;
 }
-function initSlot60(capacity) {
+function initSlot59(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14396,7 +14610,7 @@ function netVolume(slotId, opts) {
   const ctx = getCtx66();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot60(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot59(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const offset = opts?.offset ?? 0;
@@ -14426,7 +14640,7 @@ function getCtx67() {
   }
   return ctx;
 }
-function initSlot61(capacity) {
+function initSlot60(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14473,7 +14687,7 @@ function nvi(slotId, opts) {
   const ctx = getCtx67();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot61(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot60(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const offset = opts?.offset ?? 0;
@@ -14511,7 +14725,7 @@ function getCtx68() {
   }
   return ctx;
 }
-function initSlot62(capacity) {
+function initSlot61(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -14546,7 +14760,7 @@ function obv(slotId, _opts) {
   const ctx = getCtx68();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot62(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot61(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -14580,7 +14794,7 @@ function getCtx69() {
   }
   return ctx;
 }
-function initSlot63(capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength, breakRule) {
+function initSlot62(capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength, breakRule) {
   const highBuffer = new Float64RingBuffer(capacity);
   const lowBuffer = new Float64RingBuffer(capacity);
   const lastHighBuffer = new Float64RingBuffer(capacity);
@@ -14694,7 +14908,7 @@ function pivotsHighLow(slotId, opts) {
     const lowLeftLength = resolveLength(opts?.lowLeftLength, opts?.leftLength, DEFAULT_LEFT);
     const lowRightLength = resolveLength(opts?.lowRightLength, opts?.rightLength, DEFAULT_RIGHT);
     const breakRule = opts?.breakRule === "close" ? "close" : "wick";
-    slot = initSlot63(ctx.stream.ohlcv.close.capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength, breakRule);
+    slot = initSlot62(ctx.stream.ohlcv.close.capacity, highLeftLength, highRightLength, lowLeftLength, lowRightLength, breakRule);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -14841,7 +15055,7 @@ function computeLevelsFrom(prevHigh, prevLow, prevClose, system) {
   }
   return FORMULA_DISPATCH[system](prevHigh, prevLow, prevClose);
 }
-function initSlot64(capacity, system) {
+function initSlot63(capacity, system) {
   const ppBuffer = new Float64RingBuffer(capacity);
   const r1Buffer = new Float64RingBuffer(capacity);
   const s1Buffer = new Float64RingBuffer(capacity);
@@ -14975,7 +15189,7 @@ function pivotsStandard(slotId, opts) {
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     const system = opts?.system ?? DEFAULT_SYSTEM;
-    slot = initSlot64(ctx.stream.ohlcv.close.capacity, system);
+    slot = initSlot63(ctx.stream.ohlcv.close.capacity, system);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -15129,7 +15343,7 @@ function getCtx72() {
   }
   return ctx;
 }
-function initSlot65(capacity, signalSeries, signalBuf) {
+function initSlot64(capacity, signalSeries, signalBuf) {
   const ppoBuf = new Float64RingBuffer(capacity);
   const histBuf = new Float64RingBuffer(capacity);
   return {
@@ -15178,7 +15392,7 @@ function ppo(slotId, source, opts) {
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     const emaSlot = ctx.stream.taSlots.get(signalSlotId);
-    slot = initSlot65(ctx.stream.ohlcv.close.capacity, signalSeries, emaSlot.outBuffer);
+    slot = initSlot64(ctx.stream.ohlcv.close.capacity, signalSeries, emaSlot.outBuffer);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const sig = signalSeries.current;
@@ -15206,7 +15420,7 @@ function getCtx73() {
   }
   return ctx;
 }
-function initSlot66(capacity, accStart, accStep, accMax) {
+function initSlot65(capacity, accStart, accStep, accMax) {
   const sarBuffer = new Float64RingBuffer(capacity);
   const directionBuffer = new Float64RingBuffer(capacity);
   return {
@@ -15370,7 +15584,7 @@ function psar(slotId, opts) {
     const accStart = opts?.accelerationStart ?? DEFAULT_ACC_START;
     const accStep = opts?.accelerationStep ?? DEFAULT_ACC_STEP;
     const accMax = opts?.accelerationMax ?? DEFAULT_ACC_MAX;
-    slot = initSlot66(ctx.stream.ohlcv.close.capacity, accStart, accStep, accMax);
+    slot = initSlot65(ctx.stream.ohlcv.close.capacity, accStart, accStep, accMax);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const high = +ctx.stream.bar.high;
@@ -15397,7 +15611,7 @@ function getCtx74() {
   }
   return ctx;
 }
-function initSlot67(capacity) {
+function initSlot66(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -15444,7 +15658,7 @@ function pvi(slotId, opts) {
   const ctx = getCtx74();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot67(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot66(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const offset = opts?.offset ?? 0;
@@ -15478,7 +15692,7 @@ function getCtx75() {
   }
   return ctx;
 }
-function initSlot68(capacity, signalSeries, signalBuf) {
+function initSlot67(capacity, signalSeries, signalBuf) {
   const pvoBuf = new Float64RingBuffer(capacity);
   const histBuf = new Float64RingBuffer(capacity);
   return {
@@ -15527,7 +15741,7 @@ function pvo(slotId, opts) {
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     const emaSlot = ctx.stream.taSlots.get(signalSlotId);
-    slot = initSlot68(ctx.stream.ohlcv.close.capacity, signalSeries, emaSlot.outBuffer);
+    slot = initSlot67(ctx.stream.ohlcv.close.capacity, signalSeries, emaSlot.outBuffer);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const sig = signalSeries.current;
@@ -15550,7 +15764,7 @@ function getCtx76() {
   }
   return ctx;
 }
-function initSlot69(capacity) {
+function initSlot68(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -15596,7 +15810,7 @@ function pvt(slotId, opts) {
   const ctx = getCtx76();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot69(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot68(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const offset = opts?.offset ?? 0;
@@ -15625,7 +15839,7 @@ function getCtx77() {
   }
   return ctx;
 }
-function initSlot70(length, capacity) {
+function initSlot69(length, capacity) {
   const outBuffer = new RingBuffer(capacity);
   return {
     outBuffer,
@@ -15658,7 +15872,7 @@ function rising(slotId, source, length) {
   const ctx = getCtx77();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot70(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot69(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -15678,7 +15892,7 @@ function getCtx78() {
   }
   return ctx;
 }
-function initSlot71(length, capacity) {
+function initSlot70(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -15710,7 +15924,7 @@ function roc(slotId, source, length, _opts) {
   const ctx = getCtx78();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot71(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot70(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -15731,7 +15945,7 @@ function getCtx79() {
   }
   return ctx;
 }
-function initSlot72(length, capacity) {
+function initSlot71(length, capacity) {
   const rvgiBuf = new Float64RingBuffer(capacity);
   const signalBuf = new Float64RingBuffer(capacity);
   return {
@@ -15763,7 +15977,7 @@ function rvgi(slotId, opts) {
   const length = opts?.length ?? DEFAULT_LENGTH7;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot72(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot71(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -15821,7 +16035,7 @@ function getCtx80() {
   }
   return ctx;
 }
-function initSlot73(length, capacity) {
+function initSlot72(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -15924,7 +16138,7 @@ function rvi(slotId, source, length, opts) {
   const ctx = getCtx80();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot73(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot72(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -16325,7 +16539,7 @@ function getCtx81() {
   }
   return ctx;
 }
-function initSlot74(capacity) {
+function initSlot73(capacity) {
   const core = createVolumeProfileCore(capacity);
   const slot = {
     ...core,
@@ -16411,7 +16625,7 @@ function sessionVolumeProfile(slotId, opts) {
   const ctx = getCtx81();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot74(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot73(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const sessionStart = resolveSessionStart(ctx, slotId, opts);
@@ -16610,7 +16824,7 @@ function getCtx85() {
   }
   return ctx;
 }
-function initSlot75(capacity, length, multiplier) {
+function initSlot74(capacity, length, multiplier) {
   const lineBuffer = new Float64RingBuffer(capacity);
   const directionBuffer = new Float64RingBuffer(capacity);
   const bullBuffer = new Float64RingBuffer(capacity);
@@ -16700,7 +16914,7 @@ function supertrend(slotId, opts) {
   if (slot === void 0) {
     const length = opts?.length ?? DEFAULT_LENGTH8;
     const multiplier = opts?.multiplier ?? DEFAULT_MULTIPLIER7;
-    slot = initSlot75(ctx.stream.ohlcv.close.capacity, length, multiplier);
+    slot = initSlot74(ctx.stream.ohlcv.close.capacity, length, multiplier);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const atrSeries = atr(`${slotId}/atr`, slot.length);
@@ -16731,7 +16945,7 @@ function getCtx86() {
   }
   return ctx;
 }
-function initSlot76(length, capacity) {
+function initSlot75(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -16748,7 +16962,7 @@ function tema(slotId, source, length, _opts) {
   const value = Number.isFinite(e1) && Number.isFinite(e2) && Number.isFinite(e3) ? 3 * e1 - 3 * e2 + e3 : Number.NaN;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot76(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot75(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   if (ctx.isTick)
@@ -16766,7 +16980,7 @@ function getCtx87() {
   }
   return ctx;
 }
-function initSlot77(length, capacity) {
+function initSlot76(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -16857,7 +17071,7 @@ function trendStrengthIndex(slotId, source, length, opts) {
   const ctx = getCtx87();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot77(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot76(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -16878,7 +17092,7 @@ function getCtx88() {
   }
   return ctx;
 }
-function initSlot78(capacity, signalSeries) {
+function initSlot77(capacity, signalSeries) {
   const trixBuffer = new Float64RingBuffer(capacity);
   return {
     result: Object.freeze({
@@ -16923,7 +17137,7 @@ function trix(slotId, source, length, opts) {
   const trixValue = Number.isFinite(e3) && Number.isFinite(prevE3) && prevE3 !== 0 ? 100 * (e3 - prevE3) / prevE3 : Number.NaN;
   const signalSeries = ema(`${slotId}/signal`, trixValue, signalLength);
   if (slot === void 0) {
-    slot = initSlot78(ctx.stream.ohlcv.close.capacity, signalSeries);
+    slot = initSlot77(ctx.stream.ohlcv.close.capacity, signalSeries);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const signalSubSlot = ctx.stream.taSlots.get(`${slotId}/signal`);
@@ -17026,7 +17240,7 @@ function getCtx90() {
   }
   return ctx;
 }
-function initSlot79(slotId, length, capacity) {
+function initSlot78(slotId, length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -17070,7 +17284,7 @@ function ulcerIndex(slotId, source, length, _opts) {
   const ctx = getCtx90();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot79(slotId, length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot78(slotId, length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -17095,7 +17309,7 @@ function getCtx91() {
   }
   return ctx;
 }
-function initSlot80(shortLength, mediumLength, longLength, capacity) {
+function initSlot79(shortLength, mediumLength, longLength, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -17197,7 +17411,7 @@ function ultimateOsc(slotId, opts) {
   const longLength = opts?.longLength ?? DEFAULT_LONG_LENGTH;
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot80(shortLength, mediumLength, longLength, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot79(shortLength, mediumLength, longLength, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -17223,7 +17437,7 @@ function getCtx92() {
 function readBoolean(condition) {
   return condition.current;
 }
-function initSlot81(occurrence, capacity) {
+function initSlot80(occurrence, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   const ringCapacity = occurrence + 1;
   return {
@@ -17269,7 +17483,7 @@ function valuewhen(slotId, condition, source, occurrence = 0, opts = {}) {
   const ctx = getCtx92();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot81(occurrence, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot80(occurrence, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const fired = readBoolean(condition);
@@ -17298,7 +17512,7 @@ function getCtx93() {
   }
   return ctx;
 }
-function initSlot82(capacity) {
+function initSlot81(capacity) {
   const core = createVolumeProfileCore(capacity);
   const slot = {
     ...core,
@@ -17335,7 +17549,7 @@ function visibleRangeVolumeProfile(slotId, opts) {
   const ctx = getCtx93();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot82(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot81(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const { fromTime, toTime } = ctx.stream.bar.viewport;
@@ -17357,7 +17571,7 @@ function getCtx94() {
   }
   return ctx;
 }
-function initSlot83(capacity) {
+function initSlot82(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return { outBuffer, series: makeSeriesView(outBuffer) };
 }
@@ -17365,7 +17579,7 @@ function vol(slotId, _opts) {
   const ctx = getCtx94();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot83(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot82(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const value = ctx.stream.bar.volume;
@@ -17390,7 +17604,7 @@ function getCtx95() {
   }
   return ctx;
 }
-function initSlot84(capacity, length, multiplier) {
+function initSlot83(capacity, length, multiplier) {
   const valueBuffer = new Float64RingBuffer(capacity);
   const directionBuffer = new Float64RingBuffer(capacity);
   return {
@@ -17493,7 +17707,7 @@ function volatilityStop(slotId, opts) {
   if (slot === void 0) {
     const length = opts?.length ?? DEFAULT_LENGTH9;
     const multiplier = opts?.multiplier ?? DEFAULT_MULTIPLIER8;
-    slot = initSlot84(ctx.stream.ohlcv.close.capacity, length, multiplier);
+    slot = initSlot83(ctx.stream.ohlcv.close.capacity, length, multiplier);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const atrSeries = atr(`${slotId}/atr`, slot.length);
@@ -17524,7 +17738,7 @@ function trueRange3(high, low, prevClose) {
     return high - low;
   return Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
 }
-function initSlot85(length, capacity) {
+function initSlot84(length, capacity) {
   const plusBuffer = new Float64RingBuffer(capacity);
   const minusBuffer = new Float64RingBuffer(capacity);
   return {
@@ -17639,7 +17853,7 @@ function vortex(slotId, length, opts) {
   const ctx = getCtx96();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot85(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot84(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -17667,7 +17881,7 @@ function getCtx97() {
   }
   return ctx;
 }
-function initSlot86(capacity) {
+function initSlot85(capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -17726,7 +17940,7 @@ function vwap(slotId, opts) {
   const ctx = getCtx97();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot86(ctx.stream.ohlcv.close.capacity);
+    slot = initSlot85(ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSource2(ctx, opts?.source);
@@ -17756,7 +17970,7 @@ function getCtx98() {
   }
   return ctx;
 }
-function initSlot87(length, capacity) {
+function initSlot86(length, capacity) {
   const outBuffer = new Float64RingBuffer(capacity);
   return {
     outBuffer,
@@ -17810,7 +18024,7 @@ function vwma(slotId, source, length, _opts) {
   const ctx = getCtx98();
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
-    slot = initSlot87(length, ctx.stream.ohlcv.close.capacity);
+    slot = initSlot86(length, ctx.stream.ohlcv.close.capacity);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const src = readSourceValue(source);
@@ -17832,7 +18046,7 @@ function getCtx99() {
   }
   return ctx;
 }
-function initSlot88(capacity, length) {
+function initSlot87(capacity, length) {
   const upBuffer = new Float64RingBuffer(capacity);
   const downBuffer = new Float64RingBuffer(capacity);
   const lastUpBuffer = new Float64RingBuffer(capacity);
@@ -17896,7 +18110,7 @@ function williamsFractal(slotId, opts) {
   let slot = ctx.stream.taSlots.get(slotId);
   if (slot === void 0) {
     const length = opts?.length ?? DEFAULT_LENGTH10;
-    slot = initSlot88(ctx.stream.ohlcv.close.capacity, length);
+    slot = initSlot87(ctx.stream.ohlcv.close.capacity, length);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const bar = ctx.stream.bar;
@@ -17982,7 +18196,7 @@ function getCtx101() {
   }
   return ctx;
 }
-function initSlot89(capacity, deviation, depth) {
+function initSlot88(capacity, deviation, depth) {
   const valueBuffer = new Float64RingBuffer(capacity);
   const directionBuffer = new Float64RingBuffer(capacity);
   return {
@@ -18150,7 +18364,7 @@ function zigZag(slotId, opts) {
   if (slot === void 0) {
     const deviation = opts?.deviation ?? DEFAULT_DEVIATION;
     const depth = opts?.depth ?? DEFAULT_DEPTH;
-    slot = initSlot89(ctx.stream.ohlcv.close.capacity, deviation, depth);
+    slot = initSlot88(ctx.stream.ohlcv.close.capacity, deviation, depth);
     ctx.stream.taSlots.set(slotId, slot);
   }
   const close2 = +ctx.stream.bar.close;
@@ -18529,6 +18743,15 @@ function buildComputeContext(state2) {
 }
 
 // ../runtime/dist/execution/runComputeStep.js
+function clearRenderableEmissions(state2) {
+  state2.emissions.plots = [];
+  state2.emissions.drawings = [];
+  state2.emissions.alerts = [];
+  state2.emissions.alertConditions = [];
+  state2.emissions.orders = [];
+  state2.runtimeContext.pendingOrders = [];
+  state2.emissions.logs = [];
+}
 function resetBarEmissions(state2) {
   state2.emissions.plots = [];
   state2.emissions.drawings = [];
@@ -18546,44 +18769,42 @@ function resetBarEmissions(state2) {
   state2.runtimeContext.logBudget = 0;
   state2.runtimeContext.logBudgetExceededDiagnosed = false;
 }
+function discardTentativeState(state2) {
+  if (state2.hasTentativeState !== true)
+    return;
+  resetTentativeStateSlots(state2.runtimeContext);
+  resetTentativeArraySlots(state2.runtimeContext);
+  resetTentativeMapSlots(state2.runtimeContext);
+  state2.hasTentativeState = false;
+}
+function commitSlots(state2) {
+  const ctx = state2.runtimeContext;
+  commitStateSlots(ctx);
+  flushStateSlots(ctx);
+  commitSeriesSlots(ctx);
+  commitObjectSeriesSlots(ctx);
+  commitArraySlots(ctx);
+  commitMapSlots(ctx);
+}
 async function runComputeBody(args) {
-  const { state: state2, eventKind, isTick } = args;
+  const { state: state2, eventKind, commit } = args;
   ACTIVE_RUNTIME_CONTEXT.current = state2.runtimeContext;
-  state2.runtimeContext.isTick = isTick;
+  state2.runtimeContext.commits = commit;
   let outcome = { kind: "ok" };
   try {
     resetSubIdCounters(state2.runtimeContext);
-    if (isTick) {
-      resetTentativeStateSlots(state2.runtimeContext);
-      resetSeriesHeads(state2.runtimeContext);
-      resetObjectSeriesHeads(state2.runtimeContext);
-      resetTentativeArraySlots(state2.runtimeContext);
-      resetTentativeMapSlots(state2.runtimeContext);
-    } else {
-      advanceSeriesSlots(state2.runtimeContext);
-      advanceObjectSeriesSlots(state2.runtimeContext);
-    }
-    refreshRuntimeViews(state2, eventKind);
+    discardTentativeState(state2);
+    state2.hasTentativeState = !commit;
+    beginOpenBarStep(state2.runtimeContext, args);
+    advanceSeriesSlots(state2.runtimeContext);
+    advanceObjectSeriesSlots(state2.runtimeContext);
+    refreshRuntimeViews(state2, eventKind, args.revises);
     try {
       await Promise.resolve(state2.compute(buildComputeContext(state2)));
-      if (!isTick) {
-        commitStateSlots(state2.runtimeContext);
-        flushStateSlots(state2.runtimeContext);
-        commitSeriesSlots(state2.runtimeContext);
-        commitObjectSeriesSlots(state2.runtimeContext);
-        commitArraySlots(state2.runtimeContext);
-        commitMapSlots(state2.runtimeContext);
-      }
     } catch (err) {
       if (!isRuntimeErrorHalt(err))
         throw err;
-      state2.emissions.plots = [];
-      state2.emissions.drawings = [];
-      state2.emissions.alerts = [];
-      state2.emissions.alertConditions = [];
-      state2.emissions.orders = [];
-      state2.runtimeContext.pendingOrders = [];
-      state2.emissions.logs = [];
+      clearRenderableEmissions(state2);
       pushDiagnostic(state2.emissions, {
         kind: "diagnostic",
         severity: "error",
@@ -18595,11 +18816,11 @@ async function runComputeBody(args) {
       outcome = { kind: "halt", message: err.message };
     }
   } finally {
-    if (isTick)
-      state2.runtimeContext.isTick = false;
+    if (commit)
+      commitSlots(state2);
     ACTIVE_RUNTIME_CONTEXT.current = null;
   }
-  if (!isTick && !state2.depErroredThisBar) {
+  if (commit && !state2.depErroredThisBar) {
     foldConfirmedOrders(state2.runtimeContext);
   }
   return outcome;
@@ -18694,6 +18915,21 @@ function applyDepEmissionPolicy(runner, parentEmissions, depOutputStore) {
 }
 
 // ../runtime/dist/dep/DepRunner.js
+var MAX_LOCATED_ERRORS = 8;
+function locateFirst(locate) {
+  const seen = /* @__PURE__ */ new Set();
+  return (error, message2) => {
+    if (locate === void 0 || seen.size >= MAX_LOCATED_ERRORS || seen.has(message2))
+      return {};
+    seen.add(message2);
+    try {
+      const positions = locate(error);
+      return positions.length === 0 ? {} : { positions };
+    } catch {
+      return {};
+    }
+  };
+}
 function freshEmissions(barIndex) {
   return {
     plots: [],
@@ -18770,7 +19006,9 @@ function buildSubRunnerState(args, slotIdPrefix, isDep) {
       emissions,
       barIndex: () => state2.barIndex,
       isTick: false,
+      commits: false,
       drawingSlots: /* @__PURE__ */ new Map(),
+      openBar: null,
       drawingSubIdCounters: /* @__PURE__ */ new Map(),
       drawingBucketCounters: {
         lines: 0,
@@ -18836,6 +19074,7 @@ function createDepRunner(args) {
     localId: args.localId,
     slotIdPrefix,
     declaredOutputs: declaredOutputTitles(args.compiled),
+    locateError: locateFirst(args.locateScriptError),
     state: buildSubRunnerState(args, slotIdPrefix, true)
   });
 }
@@ -18846,6 +19085,7 @@ function createSiblingRunner(args) {
     exportName: args.exportName,
     slotIdPrefix,
     declaredOutputs: args.capturesOutputs === false ? [] : declaredOutputTitles(args.compiled),
+    locateError: locateFirst(args.locateScriptError),
     state: buildSubRunnerState(args, slotIdPrefix, false)
   });
 }
@@ -18867,54 +19107,57 @@ function siblingRunnerLike(sib) {
     emissions: sib.state.emissions
   };
 }
-async function executeSubStep(state2, eventKind, isTick) {
-  advanceExternalSeriesFeeds(state2.runtimeContext.externalSeriesSlots, state2.runtimeContext.externalSeriesFeeds, state2.barIndex, isTick);
+async function executeSubStep({ state: state2, locateError }, eventKind, step2) {
+  advanceExternalSeriesFeeds(state2.runtimeContext.externalSeriesSlots, state2.runtimeContext.externalSeriesFeeds, state2.barIndex);
   resetBarEmissions(state2);
   try {
-    const outcome = await runComputeBody({ state: state2, eventKind, isTick });
-    return outcome.kind === "halt" ? { halted: true, message: outcome.message } : { halted: false, message: "" };
+    const outcome = await runComputeBody({ state: state2, eventKind, ...step2 });
+    return outcome.kind === "halt" ? { message: outcome.message } : null;
   } catch (err) {
     const message2 = err instanceof Error ? err.message : String(err);
-    return { halted: true, message: message2 };
+    return { message: message2, ...locateError(err, message2) };
+  } finally {
+    if (step2.commit)
+      state2.runtimeContext.openBar = null;
   }
 }
-async function runDepStep(dep, parentState, rawBar, eventKind, isTick) {
+async function runDepStep(dep, parentState, eventKind, step2) {
   if (parentState.depOutputStore === null) {
     throw new Error("runDepStep called on a runner with no dep output store");
   }
-  const result = await executeSubStep(dep.state, eventKind, isTick);
-  if (result.halted) {
+  const failure = await executeSubStep(dep, eventKind, step2);
+  if (failure !== null) {
     pushDiagnostic(dep.state.emissions, {
       kind: "diagnostic",
       severity: "error",
       code: "dep-error",
-      message: result.message,
       slotId: "",
-      bar: dep.state.barIndex
+      bar: dep.state.barIndex,
+      ...failure
     });
     parentState.depErroredThisBar = true;
   }
-  if (!isTick) {
+  if (step2.commit) {
     dep.state.barIndex += 1;
   }
   applyDepEmissionPolicy(depRunnerLike(dep), parentState.emissions, parentState.depOutputStore);
 }
-async function runSiblingStep(sibling, parentState, rawBar, eventKind, isTick) {
+async function runSiblingStep(sibling, parentState, eventKind, step2) {
   if (parentState.depOutputStore === null) {
     throw new Error("runSiblingStep called on a runner with no dep output store");
   }
-  const result = await executeSubStep(sibling.state, eventKind, isTick);
-  if (result.halted) {
+  const failure = await executeSubStep(sibling, eventKind, step2);
+  if (failure !== null) {
     pushDiagnostic(sibling.state.emissions, {
       kind: "diagnostic",
       severity: "error",
       code: "dep-error",
-      message: result.message,
       slotId: "",
-      bar: sibling.state.barIndex
+      bar: sibling.state.barIndex,
+      ...failure
     });
   }
-  if (!isTick) {
+  if (step2.commit) {
     sibling.state.barIndex += 1;
   }
   applyDepEmissionPolicy(siblingRunnerLike(sibling), parentState.emissions, parentState.depOutputStore);
@@ -19045,71 +19288,125 @@ function dispose(state2) {
   counters.other = 0;
 }
 
-// ../runtime/dist/execution/onBarClose.js
-function clearVisualEmissions(state2) {
-  state2.emissions.plots = [];
-  state2.emissions.drawings = [];
-  state2.emissions.alerts = [];
-  state2.emissions.alertConditions = [];
-  state2.emissions.orders = [];
-  state2.runtimeContext.pendingOrders = [];
-  state2.emissions.logs = [];
+// ../runtime/dist/execution/mainStep.js
+function mainClockState(state2) {
+  const runners = [state2, ...[...state2.depRunners, ...state2.siblingRunners].map((r) => r.state)];
+  return [
+    ...state2.depOutputStore?.buffers() ?? [],
+    ...runners.flatMap(({ runtimeContext: ctx }) => [
+      ctx.seriesSlots,
+      ctx.objectSeriesSlots,
+      ctx.externalSeriesSlots,
+      ctx.drawingBucketCounters
+    ])
+  ];
 }
-async function onBarClose(state2, rawBar, eventKind = "close") {
-  appendBarToStream(state2.mainStream, rawBar);
-  advanceExternalSeriesFeeds(state2.runtimeContext.externalSeriesSlots, state2.runtimeContext.externalSeriesFeeds, state2.barIndex, false);
+async function runMainStep(state2, rawBar, eventKind, commit) {
+  const step2 = { commit, revises: state2.mainStream.forming !== null };
+  writeBar(state2.mainStream, rawBar, commit, () => mainClockState(state2));
+  advanceExternalSeriesFeeds(state2.runtimeContext.externalSeriesSlots, state2.runtimeContext.externalSeriesFeeds, state2.barIndex);
   updateFallbackViewport(state2.mainStream);
   state2.depErroredThisBar = false;
   resetBarEmissions(state2);
   state2.depOutputStore?.beginBar();
   for (const dep of state2.depRunners) {
-    await runDepStep(dep, state2, rawBar, eventKind, false);
+    await runDepStep(dep, state2, eventKind, step2);
   }
   for (const sibling of state2.siblingRunners) {
-    await runSiblingStep(sibling, state2, rawBar, eventKind, false);
+    await runSiblingStep(sibling, state2, eventKind, step2);
   }
-  await runComputeBody({ state: state2, eventKind, isTick: false });
-  if (state2.depErroredThisBar) {
-    clearVisualEmissions(state2);
+  try {
+    await runComputeBody({ state: state2, eventKind, ...step2 });
+  } finally {
+    if (state2.depErroredThisBar) {
+      clearRenderableEmissions(state2);
+    }
+    settleOpenBarStep(state2.runtimeContext, commit);
   }
-  state2.barIndex += 1;
+  if (commit)
+    state2.barIndex += 1;
+}
+async function supersedeFormingBar(state2, openBar, newerBar, eventKind, commit) {
+  const errors = [];
+  const keepError = (error) => {
+    errors.push(error);
+  };
+  await runMainStep(state2, openBar, "close", true).catch(keepError);
+  const closed = { ...state2.emissions };
+  await runMainStep(state2, newerBar, eventKind, commit).catch(keepError);
+  const now = state2.emissions;
+  now.plots = [...closed.plots, ...now.plots];
+  now.drawings = [...closed.drawings, ...now.drawings];
+  now.alerts = [...closed.alerts, ...now.alerts];
+  now.alertConditions = [...closed.alertConditions ?? [], ...now.alertConditions ?? []];
+  now.orders = [...closed.orders, ...now.orders];
+  now.logs = [...closed.logs, ...now.logs];
+  now.diagnostics = [...closed.diagnostics, ...now.diagnostics];
+  now.fromBar = closed.fromBar;
+  if (errors.length > 0)
+    throw errors[0];
+}
+function reportStaleBarEvent(state2, stream, streamKey, time3) {
+  const key = `stale-bar-event|${streamKey ?? ""}|${time3}`;
+  if (state2.runtimeContext.diagnosedRequestKeys.has(key))
+    return;
+  state2.runtimeContext.diagnosedRequestKeys.add(key);
+  const where = streamKey === null ? "the main stream" : `secondary stream "${streamKey}"`;
+  const reason = stream.forming !== null && !(time3 <= stream.forming.closedTime) ? `the forming bar is ${stream.forming.bar.time}` : `the last closed bar is ${lastClosedTime(stream)}`;
+  pushDiagnostic(state2.emissions, {
+    kind: "diagnostic",
+    severity: "warning",
+    code: "stale-bar-event",
+    message: `Bar event at ${time3} on ${where} was ignored: ${reason}`,
+    slotId: null,
+    bar: state2.barIndex
+  });
+}
+
+// ../runtime/dist/execution/onBarClose.js
+async function onBarClose(state2, rawBar, eventKind = "close") {
+  const stream = state2.mainStream;
+  const placement = placeBarEvent(stream, rawBar.time);
+  if (placement === "stale" && (eventKind !== "history" || stream.forming !== null)) {
+    reportStaleBarEvent(state2, stream, null, rawBar.time);
+    return false;
+  }
+  if (placement === "supersedes" && stream.forming !== null) {
+    await supersedeFormingBar(state2, stream.forming.bar, rawBar, eventKind, true);
+  } else {
+    await runMainStep(state2, rawBar, eventKind, true);
+  }
+  return true;
 }
 
 // ../runtime/dist/execution/onBarTick.js
-function clearVisualEmissions2(state2) {
-  state2.emissions.plots = [];
-  state2.emissions.drawings = [];
-  state2.emissions.alerts = [];
-  state2.emissions.alertConditions = [];
-  state2.emissions.orders = [];
-  state2.runtimeContext.pendingOrders = [];
-  state2.emissions.logs = [];
-}
 async function onBarTick(state2, rawBar) {
-  replaceTickHead(state2.mainStream, rawBar);
-  advanceExternalSeriesFeeds(state2.runtimeContext.externalSeriesSlots, state2.runtimeContext.externalSeriesFeeds, state2.barIndex, true);
-  updateFallbackViewport(state2.mainStream);
-  state2.depErroredThisBar = false;
-  resetBarEmissions(state2);
-  state2.depOutputStore?.beginBar();
-  for (const dep of state2.depRunners) {
-    await runDepStep(dep, state2, rawBar, "tick", true);
+  const stream = state2.mainStream;
+  const placement = placeBarEvent(stream, rawBar.time);
+  if (placement === "stale") {
+    reportStaleBarEvent(state2, stream, null, rawBar.time);
+    return "ignored";
   }
-  for (const sibling of state2.siblingRunners) {
-    await runSiblingStep(sibling, state2, rawBar, "tick", true);
+  if (placement === "supersedes" && stream.forming !== null) {
+    await supersedeFormingBar(state2, stream.forming.bar, rawBar, "tick", false);
+    return "closed";
   }
-  await runComputeBody({ state: state2, eventKind: "tick", isTick: true });
-  if (state2.depErroredThisBar) {
-    clearVisualEmissions2(state2);
-  }
+  await runMainStep(state2, rawBar, "tick", false);
+  return "open";
 }
 
 // ../runtime/dist/execution/onHistory.js
-async function onHistory(state2, bars) {
+function overlapsProcessedBars(state2, time3) {
+  if (state2.barIndex > 0)
+    return time3 <= lastClosedTime(state2.mainStream);
+  const { forming } = state2.mainStream;
+  return forming !== null && time3 < forming.bar.time;
+}
+async function onHistory(state2, bars, lastBarForming = false) {
   if (bars.length === 0)
     return;
   const firstBar = bars[0];
-  if (state2.barIndex > 0 && firstBar !== void 0 && firstBar.time <= state2.mainStream.ohlcv.time.at(0)) {
+  if (firstBar !== void 0 && overlapsProcessedBars(state2, firstBar.time)) {
     resetStateForHistoryReseed(state2);
   }
   const fromBar = state2.barIndex;
@@ -19120,8 +19417,11 @@ async function onHistory(state2, bars) {
   const orders = state2.emissions.orders;
   const logs = state2.emissions.logs;
   const diagnostics = state2.emissions.diagnostics;
-  for (const bar of bars) {
-    await onBarClose(state2, bar, "history");
+  for (const [i, bar] of bars.entries()) {
+    state2.emissions.diagnostics = diagnostics;
+    const ran = lastBarForming && i === bars.length - 1 ? await onBarTick(state2, bar) !== "ignored" : await onBarClose(state2, bar, "history");
+    if (!ran)
+      continue;
     plots.push(...state2.emissions.plots);
     drawings.push(...state2.emissions.drawings);
     alerts.push(...state2.emissions.alerts);
@@ -19138,19 +19438,6 @@ async function onHistory(state2, bars) {
   state2.emissions.logs = logs;
   state2.emissions.diagnostics = diagnostics;
   state2.emissions.fromBar = fromBar;
-}
-
-// ../runtime/dist/execution/secondaryStream.js
-function appendSecondaryBar(stream, rawBar) {
-  appendBarToStream(stream, rawBar);
-}
-function replaceSecondaryHead(stream, rawBar) {
-  replaceStreamHead(stream, rawBar);
-}
-function appendSecondaryHistory(stream, bars) {
-  for (const bar of bars) {
-    appendBarToStream(stream, bar);
-  }
 }
 
 // ../runtime/dist/persistentStateStore.validate.js
@@ -19277,6 +19564,83 @@ function validateSnapshot(snap) {
     return snap.taSlotScope === void 0 || snap.taSlotScope === "runner";
   }
   return isSlotsRecord(snap.slots);
+}
+
+// ../runtime/dist/ta/fixed-range/persistence.js
+function isFixedRangeSlot(slot) {
+  return isRecord(slot) && slot.kind === FIXED_RANGE_SLOT_KIND;
+}
+function serialiseFixedRangeSlot(slot) {
+  return {
+    kind: FIXED_RANGE_SLOT_KIND,
+    pocBuffer: serialiseBuffer(slot.pocBuffer),
+    valHighBuffer: serialiseBuffer(slot.valHighBuffer),
+    valLowBuffer: serialiseBuffer(slot.valLowBuffer),
+    finished: slot.finished === null ? null : serialiseFinished(slot.finished)
+  };
+}
+function serialiseFinished({ profile, from, to, rowSize, valueAreaPct }) {
+  const entry = {
+    from,
+    to,
+    rowSize,
+    valueAreaPct,
+    profile: {
+      buckets: profile.buckets.map((bucket) => ({ ...bucket })),
+      poc: finiteOrNull(profile.poc),
+      valHigh: finiteOrNull(profile.valHigh),
+      valLow: finiteOrNull(profile.valLow)
+    }
+  };
+  return readFinished(entry) === void 0 ? null : entry;
+}
+function restoreFixedRangeSlot(snapshot6) {
+  const pocBuffer = restoreRing(snapshot6.pocBuffer);
+  const valHighBuffer = restoreRing(snapshot6.valHighBuffer);
+  const valLowBuffer = restoreRing(snapshot6.valLowBuffer);
+  const finished = snapshot6.finished === null ? null : readFinished(snapshot6.finished);
+  if (pocBuffer === null || valHighBuffer === null || valLowBuffer === null || finished === void 0) {
+    return null;
+  }
+  const slot = createFixedRangeSlot({
+    buckets: [],
+    tally: null,
+    pocBuffer,
+    valHighBuffer,
+    valLowBuffer
+  });
+  slot.finished = finished;
+  slot.restored = true;
+  return slot;
+}
+function restoreRing(value) {
+  return isBufferSnapshot(value) ? restoreBuffer(value, value.values.length) : null;
+}
+var isNumber = (value) => Number.isFinite(value);
+function readFinished(value) {
+  if (!isRecord(value))
+    return void 0;
+  const { from, to, rowSize, valueAreaPct } = value;
+  const profile = readProfile(value.profile);
+  if (!isNumber(from) || !isNumber(to) || !isNumber(rowSize) || !isNumber(valueAreaPct) || profile === void 0) {
+    return void 0;
+  }
+  return { from, to, rowSize, valueAreaPct, profile };
+}
+function readProfile(value) {
+  if (!isRecord(value))
+    return void 0;
+  const poc = restoreNumber(value.poc);
+  const valHigh = restoreNumber(value.valHigh);
+  const valLow = restoreNumber(value.valLow);
+  const { buckets } = value;
+  if (poc === null || valHigh === null || valLow === null || !isBuckets(buckets)) {
+    return void 0;
+  }
+  return { buckets, poc, valHigh, valLow };
+}
+function isBuckets(value) {
+  return Array.isArray(value) && value.length <= VOLUME_PROFILE_MAX_BUCKETS && value.every((bucket) => isRecord(bucket) && isNumber(bucket.price) && isNumber(bucket.volume) && (bucket.color === void 0 || typeof bucket.color === "string"));
 }
 
 // ../runtime/dist/ta/support-resistance/persistence.js
@@ -19631,6 +19995,8 @@ function restoreRsi(snapshot6) {
 function serialiseTaSlot(slot) {
   if (isSupportResistanceSlot(slot))
     return serialiseSupportResistanceSlot(slot);
+  if (isFixedRangeSlot(slot))
+    return serialiseFixedRangeSlot(slot);
   if (!isRecord(slot))
     return null;
   if (slot.kind === "ta.sma")
@@ -19652,6 +20018,8 @@ function restoreTaSlot(snapshot6) {
     return restoreEma(snapshot6);
   if (snapshot6.kind === "ta.rsi")
     return restoreRsi(snapshot6);
+  if (snapshot6.kind === FIXED_RANGE_SLOT_KIND)
+    return restoreFixedRangeSlot(snapshot6);
   return null;
 }
 function isTaSlotSnapshotKey(key) {
@@ -19745,6 +20113,21 @@ function captureDependencies(state2) {
   return Object.freeze(out);
 }
 function captureStateSnapshot(state2, savedAt) {
+  const streams = [state2.mainStream, ...state2.runtimeContext.secondaryStreams.values()];
+  const open = streams.flatMap(({ forming }) => forming === null ? [] : [forming.before]);
+  const runners = [...state2.depRunners, ...state2.siblingRunners].map((runner) => runner.state);
+  for (const runner of [state2, ...runners])
+    discardTentativeState(runner);
+  for (const before of open)
+    before.swap();
+  try {
+    return captureClosedBars(state2, savedAt);
+  } finally {
+    for (const before of open)
+      before.swap();
+  }
+}
+function captureClosedBars(state2, savedAt) {
   const streams = captureStreams(state2);
   const siblings = captureSiblings(state2);
   const dependencies = captureDependencies(state2);
@@ -19890,7 +20273,9 @@ function restoreStateSnapshot(state2, snapshot6) {
   state2.barIndex = Math.max(state2.barIndex, snapshot6.barIndex + 1);
   for (const runner of subRunners) {
     runner.state.barIndex = state2.barIndex;
+    runner.state.hasTentativeState = true;
   }
+  state2.hasTentativeState = true;
   if (stream !== void 0) {
     state2.mainStream.restoreFromSnapshot(stream);
   }
@@ -19932,7 +20317,7 @@ function primaryOrderPositionOf(snapshot6) {
 }
 async function saveStateSnapshot(state2, savedAt) {
   const store = state2.runtimeContext.persistentStateStore;
-  if (store === void 0)
+  if (store === void 0 || state2.holdsFormingBar === true)
     return false;
   const snapshot6 = captureStateSnapshot(state2, savedAt);
   if (snapshot6 === null) {
@@ -20031,21 +20416,43 @@ function resolveInitialExternalSeriesFeeds(args, manifest, inputOverrides) {
   }
   return externalSeriesFeedsFromInputOverrides2(manifest, inputOverrides);
 }
+async function keepErrorPlaces(state2, step2) {
+  const located = state2.emissions.diagnostics.filter((entry) => entry.positions !== void 0);
+  try {
+    return await step2();
+  } finally {
+    const now = state2.emissions.diagnostics;
+    now.unshift(...located.filter((entry) => !now.includes(entry)));
+  }
+}
+async function closeMainBar(state2, bar) {
+  if (!await keepErrorPlaces(state2, () => onBarClose(state2, bar)))
+    return;
+  await maybeSaveStateSnapshot(state2, state2.now(), state2.persistenceIntervalMs);
+}
+async function tickMainBar(state2, bar) {
+  const outcome = await keepErrorPlaces(state2, () => onBarTick(state2, bar));
+  if (outcome !== "closed")
+    return;
+  await maybeSaveStateSnapshot(state2, state2.now(), state2.persistenceIntervalMs);
+}
 async function pushMainEvent(state2, event) {
   switch (event.kind) {
     case "history":
-      await onHistory(state2, event.bars);
+      await onHistory(state2, event.bars, event.lastBarForming);
       return;
     case "close":
       if (event.forming === true) {
+        if (placeBarEvent(state2.mainStream, event.bar.time) !== "stale") {
+          state2.holdsFormingBar = true;
+        }
         await onBarClose(state2, event.bar, "forming");
         return;
       }
-      await onBarClose(state2, event.bar);
-      await maybeSaveStateSnapshot(state2, state2.now(), state2.persistenceIntervalMs);
+      await closeMainBar(state2, event.bar);
       return;
     case "tick":
-      await onBarTick(state2, event.bar);
+      await tickMainBar(state2, event.bar);
       return;
   }
 }
@@ -20065,23 +20472,33 @@ function pushSecondaryEvent(state2, streamKey, event) {
     pushUnknownSecondaryDiagnostic(state2, streamKey);
     return;
   }
-  const ctx = state2.runtimeContext;
   switch (event.kind) {
     case "history":
-      appendSecondaryHistory(stream, event.bars);
-      for (const bar of event.bars) {
-        driveSecurityExpressions(ctx, streamKey, "close", bar);
+      for (const [i, bar] of event.bars.entries()) {
+        const isOpen = event.lastBarForming === true && i === event.bars.length - 1;
+        stepSecondaryBar(state2, streamKey, stream, bar, isOpen ? "tick" : "history");
       }
       return;
     case "close":
-      appendSecondaryBar(stream, event.bar);
-      driveSecurityExpressions(ctx, streamKey, "close", event.bar);
-      return;
     case "tick":
-      replaceSecondaryHead(stream, event.bar);
-      driveSecurityExpressions(ctx, streamKey, "tick", event.bar);
+      stepSecondaryBar(state2, streamKey, stream, event.bar, event.kind);
       return;
   }
+}
+function stepSecondaryBar(state2, streamKey, stream, bar, kind) {
+  const ctx = state2.runtimeContext;
+  const placement = placeBarEvent(stream, bar.time);
+  if (placement === "stale" && (kind !== "history" || stream.forming !== null)) {
+    reportStaleBarEvent(state2, stream, streamKey, bar.time);
+    return;
+  }
+  if (placement === "supersedes" && stream.forming !== null) {
+    const openBar = stream.forming.bar;
+    writeBar(stream, openBar, true);
+    driveSecurityExpressions(ctx, streamKey, openBar, true);
+  }
+  writeBar(stream, bar, kind !== "tick");
+  driveSecurityExpressions(ctx, streamKey, bar, kind !== "tick");
 }
 function primaryOf(compiled) {
   return isCompiledScriptBundle(compiled) ? compiled.primary : compiled;
@@ -20138,7 +20555,9 @@ function buildPrimaryState(args, primary, sizingExternalSeriesFeeds) {
       emissions,
       barIndex: () => state2.barIndex,
       isTick: false,
+      commits: false,
       drawingSlots: /* @__PURE__ */ new Map(),
+      openBar: null,
       drawingSubIdCounters: /* @__PURE__ */ new Map(),
       drawingBucketCounters: {
         lines: 0,
@@ -20196,7 +20615,7 @@ function buildPrimaryState(args, primary, sizingExternalSeriesFeeds) {
   state2.primary = primary;
   return state2;
 }
-function attachBundle(primary, bundle, capabilities2, now) {
+function attachBundle(primary, bundle, capabilities2, now, locateScriptError) {
   const consumerLookback = Math.max(primary.manifest.maxLookback, ...bundle.siblings.map((s) => s.compiled.manifest.maxLookback));
   const storeCapacity = Math.max(consumerLookback + 1, primary.mainStream.ohlcv.close.capacity);
   const producers = [
@@ -20225,7 +20644,8 @@ function attachBundle(primary, bundle, capabilities2, now) {
     depOutputStore: store,
     inputOverrides: entry.inputOverrides ?? Object.freeze({}),
     sessionCalendar: primary.runtimeContext.sessionCalendar,
-    now
+    now,
+    locateScriptError
   }));
   const siblingRunners = bundle.siblings.map((entry) => createSiblingRunner({
     compiled: entry.compiled,
@@ -20241,7 +20661,8 @@ function attachBundle(primary, bundle, capabilities2, now) {
     depOutputStore: store,
     inputOverrides: Object.freeze({}),
     sessionCalendar: primary.runtimeContext.sessionCalendar,
-    now
+    now,
+    locateScriptError
   }));
   Object.assign(primary, {
     depRunners,
@@ -20259,7 +20680,7 @@ function resetStateForHistoryReseed(state2) {
   const livePlotOverrides = state2.runtimeContext.plotOverrides;
   const rebuilt = buildPrimaryState(args, primary, liveExternalSeriesFeeds);
   if (isCompiledScriptBundle(args.compiled)) {
-    attachBundle(rebuilt, args.compiled, args.capabilities, rebuilt.now);
+    attachBundle(rebuilt, args.compiled, args.capabilities, rebuilt.now, args.locateScriptError);
   }
   Object.assign(state2, rebuilt);
   Object.assign(state2.runtimeContext, { barIndex: () => state2.barIndex });
@@ -20270,18 +20691,17 @@ function createScriptRunner(args) {
   const primary = primaryOf(args.compiled);
   const state2 = buildPrimaryState(args, primary);
   if (isCompiledScriptBundle(args.compiled)) {
-    attachBundle(state2, args.compiled, args.capabilities, state2.now);
+    attachBundle(state2, args.compiled, args.capabilities, state2.now, args.locateScriptError);
   }
   return Object.freeze({
     async onHistory(bars) {
       await onHistory(state2, bars);
     },
     async onBarClose(bar) {
-      await onBarClose(state2, bar);
-      await maybeSaveStateSnapshot(state2, state2.now(), state2.persistenceIntervalMs);
+      await closeMainBar(state2, bar);
     },
     async onBarTick(bar) {
-      await onBarTick(state2, bar);
+      await tickMainBar(state2, bar);
     },
     async push(event) {
       if (event.streamKey === void 0) {

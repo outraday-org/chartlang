@@ -26,6 +26,9 @@ GitHub-specific configuration: CI workflow and pull-request template.
   `pnpm skills:gate`: it proves on every Node leg that the runtime's timezone
   table is untampered (`compiler:version:gate`, its local neighbour, is not a
   CI step) (repo tooling);
+  (4d) the live-bar task set adds a `pnpm worker-boot:gate` step before
+  `pnpm tz:gate`: the built `worker-boot.js` names the workspace's own runtime,
+  core and adapter-kit (repo tooling);
   (5) the landing-site task set adds
   `pnpm --filter chartlang-site typecheck` + `… build` steps (after the
   conformance block, before `pnpm bench:ci`) so a broken marketing site

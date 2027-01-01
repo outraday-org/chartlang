@@ -16,7 +16,7 @@ function findDescriptor(
 
 /**
  * Refresh per-step runtime views after the mutable bar view has been updated
- * and before `compute` runs.
+ * and before `compute` runs. `revises` says an earlier step of the same bar ran.
  *
  * @since 0.4
  * @stable
@@ -25,13 +25,18 @@ function findDescriptor(
  *     const fn: typeof refreshRuntimeViews = refreshRuntimeViews;
  *     void fn;
  */
-export function refreshRuntimeViews(state: RunnerState, eventKind: EventKind): void {
+export function refreshRuntimeViews(
+    state: RunnerState,
+    eventKind: EventKind,
+    revises = false,
+): void {
     const { runtimeContext } = state;
     const interval = runtimeContext.stream.bar.interval;
     runtimeContext.views.barstate = makeBarStateView({
         eventKind,
         barIndex: runtimeContext.barIndex(),
         isLastBar: eventKind !== "history",
+        revises,
     });
     runtimeContext.views.timeframe = makeTimeframeView(
         interval,

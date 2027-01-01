@@ -23,7 +23,15 @@ export default defineConfig({
     baseURL: BASE_URL,
     trace: "on-first-retry",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    // One spec: each engine writes an error's stack in its own form.
+    {
+      name: "webkit",
+      use: { ...devices["Desktop Safari"] },
+      testMatch: "script-error-line.spec.ts",
+    },
+  ],
   webServer: {
     command: `vite build && vite preview --port ${PORT} --strictPort`,
     url: BASE_URL,

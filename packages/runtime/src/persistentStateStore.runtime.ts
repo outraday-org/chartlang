@@ -11,6 +11,7 @@ import type {
 } from "@invinite-org/chartlang-core";
 
 import type { RunnerState } from "./createScriptRunner.js";
+import { discardTentativeState } from "./execution/runComputeStep.js";
 import { pushDiagnostic } from "./emit/index.js";
 import { validateSnapshot } from "./persistentStateStore.validate.js";
 import { type StreamState, createStreamState } from "./streamState.js";
@@ -133,6 +134,10 @@ function captureDependencies(
  * what `StateSnapshot.barIndex` carries, hence `-1` on a runner that has
  * not closed a bar yet.
  *
+ * Nothing of an open bar is in the snapshot: for the time of the capture its
+ * clock is put back to before that bar. A restored runner takes the bar up again
+ * with the next tick or close of it.
+ *
  * @since 0.5 — widened to per-runner sections in 0.7, stamps `barIndex` in 1.10.
  * @internal
  * @example
@@ -141,6 +146,19 @@ function captureDependencies(
  *     void captured;
  */
 export function captureStateSnapshot(state: RunnerState, savedAt: number): StateSnapshot | null {
+    const streams = [state.mainStream, ...state.runtimeContext.secondaryStreams.values()];
+    const open = streams.flatMap(({ forming }) => (forming === null ? [] : [forming.before]));
+    const runners = [...state.depRunners, ...state.siblingRunners].map((runner) => runner.state);
+    for (const runner of [state, ...runners]) discardTentativeState(runner);
+    for (const before of open) before.swap();
+    try {
+        return captureClosedBars(state, savedAt);
+    } finally {
+        for (const before of open) before.swap();
+    }
+}
+
+function captureClosedBars(state: RunnerState, savedAt: number): StateSnapshot | null {
     const streams = captureStreams(state);
     const siblings = captureSiblings(state);
     const dependencies = captureDependencies(state);
@@ -389,7 +407,11 @@ export function restoreStateSnapshot(state: RunnerState, snapshot: StateSnapshot
     // Every runner of a bundle counts the same bars.
     for (const runner of subRunners) {
         runner.state.barIndex = state.barIndex;
+        runner.state.hasTentativeState = true;
     }
+    // Runtimes before 1.22 could save in the middle of a bar, with the tentative
+    // `state.*` values of its last tick; the next step must not see them.
+    state.hasTentativeState = true;
     if (stream !== undefined) {
         state.mainStream.restoreFromSnapshot(stream);
     }
@@ -464,7 +486,7 @@ function primaryOrderPositionOf(snapshot: StateSnapshot): OrderPosition {
  */
 export async function saveStateSnapshot(state: RunnerState, savedAt: number): Promise<boolean> {
     const store = state.runtimeContext.persistentStateStore;
-    if (store === undefined) return false;
+    if (store === undefined || state.holdsFormingBar === true) return false;
     const snapshot = captureStateSnapshot(state, savedAt);
     if (snapshot === null) {
         pushDiagnostic(state.emissions, {

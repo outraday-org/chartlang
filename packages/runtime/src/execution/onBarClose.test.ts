@@ -295,7 +295,9 @@ describe("onBarClose — §6.7 property invariants", () => {
                     compiled: { ...compiled, manifest: { ...compiled.manifest, maxLookback: 5 } },
                     capabilities: makeCapabilities(),
                 });
-                for (const bar of bars) await runner.onBarClose(bar);
+                for (const [time, bar] of bars.entries()) {
+                    await runner.onBarClose({ ...bar, time });
+                }
                 runner.dispose();
                 return matches.every(Boolean);
             }),
@@ -332,7 +334,9 @@ describe("onBarClose — §6.7 property invariants", () => {
                     compiled: { ...compiled, manifest: { ...compiled.manifest, maxLookback: 5 } },
                     capabilities: makeCapabilities(),
                 });
-                for (const bar of bars) await runner.onBarClose(bar);
+                for (const [time, bar] of bars.entries()) {
+                    await runner.onBarClose({ ...bar, time });
+                }
                 runner.dispose();
                 return lengths.every((lens) => lens.every((l) => l === lens[0]));
             }),

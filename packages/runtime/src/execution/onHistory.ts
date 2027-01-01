@@ -4,7 +4,15 @@
 import type { Bar } from "@invinite-org/chartlang-core";
 
 import { type RunnerState, resetStateForHistoryReseed } from "../createScriptRunner.js";
+import { lastClosedTime } from "../streamState.js";
 import { onBarClose } from "./onBarClose.js";
+import { onBarTick } from "./onBarTick.js";
+
+function overlapsProcessedBars(state: RunnerState, time: number): boolean {
+    if (state.barIndex > 0) return time <= lastClosedTime(state.mainStream);
+    const { forming } = state.mainStream;
+    return forming !== null && time < forming.bar.time;
+}
 
 /**
  * Bulk-fill warmup. Walks `bars` forward and runs `onBarClose` per
@@ -44,23 +52,33 @@ import { onBarClose } from "./onBarClose.js";
  * `runner.push({ kind: "history" })` route through — so neither entry point
  * can skip it.
  *
+ * **While a bar is open** (ticks came first), the batch's own bar at that time
+ * confirms it and a newer one finishes it. Bars older than the open one but
+ * newer than the last closed bar cannot be inserted: they are ignored with a
+ * `stale-bar-event`. When nothing is closed yet there is nothing to lose, so a
+ * batch that starts before the open bar re-seeds.
+ *
+ * **`lastBarForming`** says that the batch's last bar is still open. It runs as
+ * the tick that opens it: nothing of it commits, and its emissions stay in the
+ * batch's drain. Without the flag every bar is closed.
+ *
  * @since 0.1
  * @example
  *     // import { onHistory } from "@invinite-org/chartlang-runtime";
  *     // await onHistory(state, historicalBars);
  *     // const out = drain(state); // every bar's emissions, not just the last.
  */
-export async function onHistory(state: RunnerState, bars: ReadonlyArray<Bar>): Promise<void> {
+export async function onHistory(
+    state: RunnerState,
+    bars: ReadonlyArray<Bar>,
+    lastBarForming = false,
+): Promise<void> {
     if (bars.length === 0) return;
     // Re-seed only when the batch OVERLAPS already-processed history (its
     // first bar does not land strictly after the last closed bar). A forward
     // continuation (all bars newer) is an append — hosts chunk history loads.
     const firstBar = bars[0];
-    if (
-        state.barIndex > 0 &&
-        firstBar !== undefined &&
-        firstBar.time <= state.mainStream.ohlcv.time.at(0)
-    ) {
+    if (firstBar !== undefined && overlapsProcessedBars(state, firstBar.time)) {
         resetStateForHistoryReseed(state);
     }
     const fromBar = state.barIndex;
@@ -75,8 +93,15 @@ export async function onHistory(state: RunnerState, bars: ReadonlyArray<Bar>): P
     const orders = state.emissions.orders;
     const logs = state.emissions.logs;
     const diagnostics = state.emissions.diagnostics;
-    for (const bar of bars) {
-        await onBarClose(state, bar, "history");
+    for (const [i, bar] of bars.entries()) {
+        // An ignored bar runs no step and only reports: straight into the
+        // accumulator, since the step before it is hoisted already.
+        state.emissions.diagnostics = diagnostics;
+        const ran =
+            lastBarForming && i === bars.length - 1
+                ? (await onBarTick(state, bar)) !== "ignored"
+                : await onBarClose(state, bar, "history");
+        if (!ran) continue;
         plots.push(...state.emissions.plots);
         drawings.push(...state.emissions.drawings);
         alerts.push(...state.emissions.alerts);

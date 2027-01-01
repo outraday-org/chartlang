@@ -12,7 +12,6 @@ import type {
 } from "@invinite-org/chartlang-core";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { appendSecondaryBar } from "../execution/secondaryStream.js";
 import {
     ACTIVE_RUNTIME_CONTEXT,
     type MutableRunnerEmissions,
@@ -88,6 +87,7 @@ function makeContext(multiTimeframe = true, multiSymbol = true): RuntimeContext 
         emissions: makeEmissions(),
         barIndex: () => 3,
         isTick: false,
+        commits: true,
         drawingSlots: new Map(),
         drawingSubIdCounters: new Map(),
         drawingBucketCounters: {
@@ -115,7 +115,7 @@ function makeContext(multiTimeframe = true, multiSymbol = true): RuntimeContext 
 }
 
 function pushBars(ctx: RuntimeContext): void {
-    appendSecondaryBar(
+    appendBarToStream(
         ctx.secondaryStreams.get("1D") ??
             createStreamState({ interval: "1D", capacity: 5, symbol: "AAPL" }),
         {
@@ -157,7 +157,7 @@ function pushMainClose(ctx: RuntimeContext, time: number): void {
 function pushLtfClose(ctx: RuntimeContext, time: number): void {
     const stream = ctx.secondaryStreams.get("30s");
     if (stream === undefined) throw new Error("missing 30s stream");
-    appendSecondaryBar(stream, {
+    appendBarToStream(stream, {
         time,
         open: 50,
         high: 51,
@@ -420,7 +420,7 @@ describe("buildRequestNamespace", () => {
         // SPY @ 1D registered under the composite key; AAPL @ 1D under the bare
         // interval (chart symbol). `feedKey` builds both.
         const spy = createStreamState({ interval: "1D", capacity: 5, symbol: "AMEX:SPY" });
-        appendSecondaryBar(spy, {
+        appendBarToStream(spy, {
             time: 1_700_000_000_000,
             open: 400,
             high: 405,
@@ -656,7 +656,7 @@ describe("buildRequestNamespace", () => {
         // request flows past the interval gate and reads the registered stream.
         const ctx = makeContext(true, true);
         const spy = createStreamState({ interval: "", capacity: 5, symbol: "AMEX:SPY" });
-        appendSecondaryBar(spy, {
+        appendBarToStream(spy, {
             time: 1_700_000_000_000,
             open: 400,
             high: 405,

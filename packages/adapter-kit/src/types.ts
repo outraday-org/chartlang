@@ -26,8 +26,10 @@ export type { ExternalSeriesFeed, ExternalSeriesFeedMap } from "@invinite-org/ch
 /**
  * Adapter-supplied candle event the runtime consumes through
  * `Adapter.candles(...)`. `history` is a batched warm-up payload; `close`
- * carries a finalised bar; `tick` carries an intra-bar update that the
- * runtime applies to the current bar's head slot.
+ * carries a finalised bar; `tick` carries an update of the bar that is still
+ * open. `bar.time` decides where they land: the first tick of a new time opens
+ * a bar, the `close` with that time confirms it, a newer time finishes it, and
+ * an event for a closed bar is ignored with a `stale-bar-event` diagnostic.
  *
  * @since 0.1
  * @stable
@@ -38,6 +40,19 @@ export type CandleEvent =
     | {
           readonly kind: "history";
           readonly bars: ReadonlyArray<Bar>;
+          /**
+           * The last bar is still open. It is evaluated like the first tick of
+           * that bar: nothing of it is committed, `barstate.isrealtime` is true
+           * and `isconfirmed` false. Go on with a `tick` or the `close` of the same
+           * bar. Absent means every bar is closed. Works on a secondary stream
+           * too.
+           *
+           * Not the `forming` of a `close`, which COMMITS an open bar on a
+           * throwaway copy.
+           *
+           * @since 1.16
+           */
+          readonly lastBarForming?: true;
           /**
            * Secondary-stream feed key. Omit for the main stream; otherwise set
            * to the composite key built by core's `feedKey(symbol, interval)` —
@@ -59,9 +74,10 @@ export type CandleEvent =
            *
            * Only for a run on a throwaway copy before the close (what the
            * alert runner's `onPreClose` does): the bar is committed, so on a
-           * live runner the real close of the same bar would follow a
-           * committed bar with the same time. Main stream only; a secondary
-           * stream ignores it.
+           * live runner the real close of the same bar would be ignored as a
+           * `stale-bar-event`. Main stream only; a secondary
+           * stream ignores it. To load an open bar without committing it, use
+           * `lastBarForming` on a `history` event instead.
            *
            * @since 1.15
            */
@@ -1033,6 +1049,7 @@ export type DiagnosticCode =
     | "multi-timeframe-not-supported"
     | "multi-symbol-not-supported"
     | "unknown-secondary-stream"
+    | "stale-bar-event"
     | "lookback-exceeded"
     | "drawing-budget-exceeded"
     | "dropped-by-policy"
@@ -1085,6 +1102,17 @@ export type RuntimeDiagnostic = {
     readonly message: string;
     readonly slotId: string | null;
     readonly bar: number | null;
+    /**
+     * On the first `dep-error` of its kind: the places in the compiled module
+     * the error passed through, innermost first, 1-based. Only with a runner
+     * that was given `locateScriptError`. @since 1.16
+     */
+    readonly positions?: ReadonlyArray<Readonly<{ line: number; column: number }>>;
+    /**
+     * `positions` led back to the author's text, 1-based. Filled in by
+     * `createWorkerHost` for a script loaded with its sourcemap. @since 1.16
+     */
+    readonly sourcePosition?: Readonly<{ source: string; line: number; column: number }>;
 };
 
 /**

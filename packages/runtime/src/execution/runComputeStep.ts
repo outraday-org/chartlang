@@ -4,7 +4,12 @@
 import { buildComputeContext } from "../buildComputeContext.js";
 import type { RunnerState } from "../createScriptRunner.js";
 import { resetSubIdCounters } from "../emit/draw/index.js";
-import { foldConfirmedOrders, isRuntimeErrorHalt, pushDiagnostic } from "../emit/index.js";
+import {
+    beginOpenBarStep,
+    foldConfirmedOrders,
+    isRuntimeErrorHalt,
+    pushDiagnostic,
+} from "../emit/index.js";
 import { ACTIVE_RUNTIME_CONTEXT } from "../runtimeContext.js";
 import {
     advanceObjectSeriesSlots,
@@ -15,8 +20,6 @@ import {
     commitSeriesSlots,
     commitStateSlots,
     flushStateSlots,
-    resetObjectSeriesHeads,
-    resetSeriesHeads,
     resetTentativeArraySlots,
     resetTentativeMapSlots,
     resetTentativeStateSlots,
@@ -40,21 +43,52 @@ export type RunComputeStepOutcome =
     | Readonly<{ kind: "halt"; readonly message: string }>;
 
 /**
- * Configuration for {@link runComputeStep}. `eventKind` reaches the
- * runtime views so `barstate.*` picks up the right snapshot; `isTick`
- * discriminates the close-vs-tick state-slot lifecycle.
+ * One step of a bar. `commit` closes the bar. `revises` says an earlier step of
+ * the same bar ran before; the clock's state is back to before the bar by then.
+ *
+ * @since 1.22
+ * @example
+ *     const openingTick: BarStep = { commit: false, revises: false };
+ *     void openingTick;
+ */
+export type BarStep = Readonly<{ commit: boolean; revises: boolean }>;
+
+/**
+ * Configuration for {@link runComputeBody}. `eventKind` reaches the
+ * runtime views so `barstate.*` picks up the right snapshot.
  *
  * @since 0.7
  * @stable
  * @example
- *     const args = { state, eventKind: "close" as const, isTick: false };
+ *     const args = { state, eventKind: "close" as const, commit: true, revises: false };
  *     void args;
  */
 export type RunComputeStepArgs = Readonly<{
     readonly state: RunnerState;
     readonly eventKind: EventKind;
-    readonly isTick: boolean;
-}>;
+}> &
+    BarStep;
+
+/**
+ * Drop everything a failed step would have drawn, alerted, logged or ordered;
+ * diagnostics stay. Orders are signals rather than visuals, which is why they
+ * survive DEDUP, but a halted step's intents are not trustworthy, and
+ * `pendingOrders` goes with them or the position would fold an order that never
+ * reached the wire.
+ *
+ * @since 1.22
+ * @example
+ *     // clearRenderableEmissions(state);
+ */
+export function clearRenderableEmissions(state: RunnerState): void {
+    state.emissions.plots = [];
+    state.emissions.drawings = [];
+    state.emissions.alerts = [];
+    state.emissions.alertConditions = [];
+    state.emissions.orders = [];
+    state.runtimeContext.pendingOrders = [];
+    state.emissions.logs = [];
+}
 
 /**
  * Reset the per-bar emission queues on a runner before its compute
@@ -89,6 +123,32 @@ export function resetBarEmissions(state: RunnerState): void {
 }
 
 /**
+ * Forget what the last tick wrote to the `state.*` slots. Runs before every step
+ * that follows a tick, and before a snapshot, which holds closed bars only.
+ *
+ * @since 1.22
+ * @example
+ *     // discardTentativeState(state);
+ */
+export function discardTentativeState(state: RunnerState): void {
+    if (state.hasTentativeState !== true) return;
+    resetTentativeStateSlots(state.runtimeContext);
+    resetTentativeArraySlots(state.runtimeContext);
+    resetTentativeMapSlots(state.runtimeContext);
+    state.hasTentativeState = false;
+}
+
+function commitSlots(state: RunnerState): void {
+    const ctx = state.runtimeContext;
+    commitStateSlots(ctx);
+    flushStateSlots(ctx);
+    commitSeriesSlots(ctx);
+    commitObjectSeriesSlots(ctx);
+    commitArraySlots(ctx);
+    commitMapSlots(ctx);
+}
+
+/**
  * Run the inner compute body of `state.compute` — set
  * `ACTIVE_RUNTIME_CONTEXT`, reset sub-id counters, optionally reset
  * tentative state slots, refresh views, invoke `compute`, commit /
@@ -100,7 +160,7 @@ export function resetBarEmissions(state: RunnerState): void {
  * single-script behaviour byte-for-byte. Non-halt throws propagate
  * out unchanged.
  *
- * On a **confirmed** step (`history` / `close`) that neither halted nor lost a
+ * On a **confirmed** step (one that commits) that neither halted nor lost a
  * dep, the tail folds the step's accepted `order.*` intents into the runner's
  * nominal position and auto-renders their markers — see the comment at the
  * call site for why each suppressing condition is there.
@@ -108,55 +168,31 @@ export function resetBarEmissions(state: RunnerState): void {
  * @since 0.7
  * @stable
  * @example
- *     // const outcome = await runComputeBody({ state, eventKind: "close", isTick: false });
+ *     // const outcome = await runComputeBody({ state, eventKind: "close", commit: true, revises: false });
  *     // void outcome;
  */
 export async function runComputeBody(args: RunComputeStepArgs): Promise<RunComputeStepOutcome> {
-    const { state, eventKind, isTick } = args;
+    const { state, eventKind, commit } = args;
     ACTIVE_RUNTIME_CONTEXT.current = state.runtimeContext;
-    state.runtimeContext.isTick = isTick;
+    state.runtimeContext.commits = commit;
     let outcome: RunComputeStepOutcome = { kind: "ok" };
     try {
         resetSubIdCounters(state.runtimeContext);
-        if (isTick) {
-            resetTentativeStateSlots(state.runtimeContext);
-            resetSeriesHeads(state.runtimeContext);
-            resetObjectSeriesHeads(state.runtimeContext);
-            resetTentativeArraySlots(state.runtimeContext);
-            resetTentativeMapSlots(state.runtimeContext);
-        } else {
-            // Advance every already-allocated series ring with a fresh
-            // sentinel head (NaN for numeric, `false`/`""` for non-numeric)
-            // BEFORE compute, so a slot first allocated mid-compute (it
-            // already holds its seeded head) is not double-advanced.
-            advanceSeriesSlots(state.runtimeContext);
-            advanceObjectSeriesSlots(state.runtimeContext);
-        }
-        refreshRuntimeViews(state, eventKind);
+        discardTentativeState(state);
+        state.hasTentativeState = !commit;
+        beginOpenBarStep(state.runtimeContext, args);
+        // Advance every already-allocated series ring with a fresh
+        // sentinel head (NaN for numeric, `false`/`""` for non-numeric)
+        // BEFORE compute, so a slot first allocated mid-compute (it
+        // already holds its seeded head) is not double-advanced.
+        advanceSeriesSlots(state.runtimeContext);
+        advanceObjectSeriesSlots(state.runtimeContext);
+        refreshRuntimeViews(state, eventKind, args.revises);
         try {
             await Promise.resolve(state.compute(buildComputeContext(state)));
-            if (!isTick) {
-                commitStateSlots(state.runtimeContext);
-                flushStateSlots(state.runtimeContext);
-                commitSeriesSlots(state.runtimeContext);
-                commitObjectSeriesSlots(state.runtimeContext);
-                commitArraySlots(state.runtimeContext);
-                commitMapSlots(state.runtimeContext);
-            }
         } catch (err) {
             if (!isRuntimeErrorHalt(err)) throw err;
-            state.emissions.plots = [];
-            state.emissions.drawings = [];
-            state.emissions.alerts = [];
-            state.emissions.alertConditions = [];
-            // Orders are signals rather than visuals, which is why they survive
-            // DEDUP — but that framing buys them nothing against a HALT: a
-            // halted bar's intents are not trustworthy, so they are discarded
-            // with the visual queues, and `pendingOrders` goes with them or the
-            // position would fold an order that never reached the wire.
-            state.emissions.orders = [];
-            state.runtimeContext.pendingOrders = [];
-            state.emissions.logs = [];
+            clearRenderableEmissions(state);
             pushDiagnostic(state.emissions, {
                 kind: "diagnostic",
                 severity: "error",
@@ -168,24 +204,27 @@ export async function runComputeBody(args: RunComputeStepArgs): Promise<RunCompu
             outcome = { kind: "halt", message: err.message };
         }
     } finally {
-        if (isTick) state.runtimeContext.isTick = false;
+        // Also after a halt or a throw: what the script wrote before it has
+        // always reached the next bar, and a live bar after it must start from
+        // the same values as a replayed one.
+        if (commit) commitSlots(state);
         ACTIVE_RUNTIME_CONTEXT.current = null;
     }
     // THE confirmed-step fold seam (RFC 0002 §7). Runs per runner — primary,
     // dep and sibling all drive their compute through this one function — so
     // each runner's `order.position()` matches its own emitted stream. Two
     // suppressing conditions, and one that needs no term:
-    //   - `isTick`: ticks are REPLACED, not accumulated, so a folding tick would
+    //   - no `commit`: ticks are REPLACED, not accumulated, so folding one would
     //     double-apply the moment the head bar is re-ticked. The intents still
     //     reached the wire; only the position stands still.
-    //   - `depErroredThisBar`: `clearVisualEmissions` runs in `onBarClose` /
-    //     `onBarTick` AFTER this function returns, so folding first would apply
+    //   - `depErroredThisBar`: `runMainStep` clears the queues AFTER this
+    //     function returns, so folding first would apply
     //     orders that never reach the wire. (Sub-runner states never set it.)
     //   - a HALT needs no term: the catch arm above already emptied
     //     `pendingOrders`, which makes the fold a no-op by construction.
     // Deliberately OUTSIDE the `finally`: the fold takes its context explicitly
     // and must not resurrect `ACTIVE_RUNTIME_CONTEXT`.
-    if (!isTick && !state.depErroredThisBar) {
+    if (commit && !state.depErroredThisBar) {
         foldConfirmedOrders(state.runtimeContext);
     }
     return outcome;
