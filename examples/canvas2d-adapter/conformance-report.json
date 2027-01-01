@@ -1,6 +1,6 @@
 {
     "adapterName": "Canvas 2D Reference Adapter (default)",
-    "generatedBy": "@invinite-org/chartlang-conformance@1.8.1",
+    "generatedBy": "@invinite-org/chartlang-conformance@1.8.2",
     "passed": 268,
     "failed": 0,
     "scenarios": [
