@@ -28,6 +28,7 @@ import {
 import {
     type DepOutputStore,
     type DepRunner,
+    type LocateScriptError,
     type SiblingRunner,
     createDepOutputStore,
     createDepRunner,
@@ -304,6 +305,16 @@ export type CreateScriptRunnerArgs = {
      * @since 1.10
      */
     readonly sessionCalendar?: ReadonlyArray<SessionCalendarDay>;
+    /**
+     * Where in the compiled module an error was thrown. A throwing dependency
+     * or second export does not stop the script; with this its `dep-error`
+     * diagnostic carries the answer as `positions`. The runtime knows neither
+     * the module's address nor the engine's stack format, so the host says it
+     * (`readScriptErrorPositions` in host-worker).
+     *
+     * @since 1.22
+     */
+    readonly locateScriptError?: LocateScriptError;
 };
 
 function resolveCapacity(manifest: ScriptManifest): number {
@@ -676,6 +687,7 @@ function attachBundle(
     bundle: CompiledScriptBundle,
     capabilities: Capabilities,
     now: () => number,
+    locateScriptError: LocateScriptError | undefined,
 ): void {
     const consumerLookback = Math.max(
         primary.manifest.maxLookback,
@@ -712,6 +724,7 @@ function attachBundle(
             inputOverrides: entry.inputOverrides ?? Object.freeze({}),
             sessionCalendar: primary.runtimeContext.sessionCalendar,
             now,
+            locateScriptError,
         }),
     );
     const siblingRunners: SiblingRunner[] = bundle.siblings.map((entry) =>
@@ -730,6 +743,7 @@ function attachBundle(
             inputOverrides: Object.freeze({}),
             sessionCalendar: primary.runtimeContext.sessionCalendar,
             now,
+            locateScriptError,
         }),
     );
     Object.assign(primary, {
@@ -810,7 +824,13 @@ export function resetStateForHistoryReseed(state: RunnerState): void {
     // external buffer. The live feeds are restored as the runtime feeds below.
     const rebuilt = buildPrimaryState(args, primary, liveExternalSeriesFeeds);
     if (isCompiledScriptBundle(args.compiled)) {
-        attachBundle(rebuilt, args.compiled, args.capabilities, rebuilt.now);
+        attachBundle(
+            rebuilt,
+            args.compiled,
+            args.capabilities,
+            rebuilt.now,
+            args.locateScriptError,
+        );
     }
 
     // In-place swap: keep the live `state` identity, overwrite its fields with
@@ -857,7 +877,7 @@ export function createScriptRunner(args: CreateScriptRunnerArgs): ScriptRunner {
     const primary = primaryOf(args.compiled);
     const state = buildPrimaryState(args, primary);
     if (isCompiledScriptBundle(args.compiled)) {
-        attachBundle(state, args.compiled, args.capabilities, state.now);
+        attachBundle(state, args.compiled, args.capabilities, state.now, args.locateScriptError);
     }
 
     return Object.freeze({

@@ -90,7 +90,10 @@ same `ScriptHost` shape with real preemption + hard heap caps.
   `positions` on `fatal` also MARKS a script error: it is there, maybe empty,
   only when `runner.push` threw, and decides between `onScriptError` and
   `onWorkerError`. It is a list because core's stubs throw inside the bundle;
-  the first place that maps is the author's. Stack forms cannot be proven in
+  the first place that maps is the author's. A throwing dependency or second
+  export never gets here: the runner catches it and puts `positions` on its
+  `dep-error` diagnostic through `locateScriptError`, and `createWorkerHost` adds
+  `sourcePosition` on `emissions`. Stack forms cannot be proven in
   Node: `apps/site/tests/e2e/script-error-line.spec.ts` runs them in Chromium
   and WebKit. invinite's chart has its own worker and uses both exports.
 - **Frames are processed one at a time through a single promise

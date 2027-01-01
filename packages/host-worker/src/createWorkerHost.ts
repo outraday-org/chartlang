@@ -165,6 +165,20 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
         return true;
     }
 
+    /** Name the author's line on the diagnostics that carry places in the module. */
+    function withSourcePositions(emissions: RunnerEmissions): RunnerEmissions {
+        if (emissions.diagnostics.every(({ positions }) => positions === undefined)) {
+            return emissions;
+        }
+        return {
+            ...emissions,
+            diagnostics: emissions.diagnostics.map((diagnostic) => {
+                const sourcePosition = toSource?.(diagnostic.positions ?? []) ?? null;
+                return sourcePosition === null ? diagnostic : { ...diagnostic, sourcePosition };
+            }),
+        };
+    }
+
     function clearLoadTimeout(): void {
         if (loadTimeoutHandle !== null) {
             clearTimeout(loadTimeoutHandle);
@@ -198,7 +212,7 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
                 const resolve = pendingDrains.get(msg.nonce);
                 if (resolve !== undefined) {
                     pendingDrains.delete(msg.nonce);
-                    resolve(msg.emissions);
+                    resolve(withSourcePositions(msg.emissions));
                 }
                 break;
             }

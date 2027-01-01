@@ -131,6 +131,7 @@ export function createWorkerBoot(scope: WorkerBootScope): void {
                     ? { externalSeriesFeeds: msg.externalSeriesFeeds }
                     : {}),
                 ...(store === undefined ? {} : { persistentStateStore: store }),
+                locateScriptError: readScriptErrorPositions,
                 ...(msg.sessionCalendar === undefined
                     ? {}
                     : { sessionCalendar: msg.sessionCalendar }),

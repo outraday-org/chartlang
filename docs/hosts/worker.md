@@ -181,8 +181,9 @@ await host.load(compiled);
   it. Do not send it to somebody who may not read the script.
 
 An error in the `compute` of a dependency or of a second export does not stop
-the script. It arrives as a `dep-error` diagnostic with its message and, so far,
-without a line.
+the script. It arrives as a `dep-error` diagnostic on every bar. The first one
+with a given message carries `sourcePosition: { source, line, column }` (up to
+eight different messages per dependency or export).
 
 ### With a worker of your own
 
@@ -191,6 +192,11 @@ the places in the compiled module from the error's stack, as V8, WebKit and
 Firefox write it. The module has to be imported from a
 `data:text/javascript` address. `lineOffset` is the number of lines your worker
 puts in front of the module.
+
+Pass it to `createScriptRunner` as `locateScriptError` too, and the diagnostics
+of dependencies and second exports carry their `positions`:
+`locateScriptError: (error) => readScriptErrorPositions(error, { lineOffset: 1 })`.
+`createWorkerHost` turns them into `sourcePosition`.
 
 `createScriptPositionMapper({ moduleSource, sourcemap })` runs on the page and
 turns them into the author's line:

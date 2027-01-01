@@ -5,6 +5,10 @@
 
 ## Invariants
 
+- **A throwing dependency or second export is located once per message.**
+  `locateScriptError` comes from the host; `DepRunner` asks it for the first
+  eight different messages only, because the script throws on every bar and
+  reading one stack means formatting megabytes of `data:` address.
 - **Zone TA slots are close-only and explicitly persisted.** Terminal breaks
   reserve prior selector slots before active rank allocation; at most eight
   selectors are nonempty, independent of the eight current geometry zones.

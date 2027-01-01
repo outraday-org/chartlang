@@ -1102,6 +1102,17 @@ export type RuntimeDiagnostic = {
     readonly message: string;
     readonly slotId: string | null;
     readonly bar: number | null;
+    /**
+     * On the first `dep-error` of its kind: the places in the compiled module
+     * the error passed through, innermost first, 1-based. Only with a runner
+     * that was given `locateScriptError`. @since 1.16
+     */
+    readonly positions?: ReadonlyArray<Readonly<{ line: number; column: number }>>;
+    /**
+     * `positions` led back to the author's text, 1-based. Filled in by
+     * `createWorkerHost` for a script loaded with its sourcemap. @since 1.16
+     */
+    readonly sourcePosition?: Readonly<{ source: string; line: number; column: number }>;
 };
 
 /**

@@ -2,7 +2,7 @@
 // See the LICENSE file in the repo root for full license text.
 
 import { capabilities } from "@invinite-org/chartlang-adapter-kit";
-import type { Capabilities } from "@invinite-org/chartlang-adapter-kit";
+import type { Capabilities, RuntimeDiagnostic } from "@invinite-org/chartlang-adapter-kit";
 import type { Bar } from "@invinite-org/chartlang-core";
 import { describe, expect, it, vi } from "vitest";
 
@@ -242,6 +242,87 @@ const barWith = (close: number): Bar => ({
     volume: 1,
     symbol: "X",
     interval: "1m",
+});
+
+const DEPENDENCY = `import { defineIndicator } from "@invinite-org/chartlang-core";
+
+export default defineIndicator({
+    name: "base",
+    apiVersion: 1,
+    compute: ({ bar, plot }) => {
+        plot(bar.close, { title: "line" });
+        if (bar.close.current > 1) {
+            throw new Error("in the dependency");
+        }
+    },
+});
+`;
+
+const COMPOSED = `import { defineIndicator } from "@invinite-org/chartlang-core";
+import base from "./base.chart";
+
+export const second = defineIndicator({
+    name: "second",
+    apiVersion: 1,
+    compute: ({ bar }) => {
+        if (bar.close.current > 1) throw new Error("in the second export");
+    },
+});
+
+export default defineIndicator({
+    name: "first",
+    apiVersion: 1,
+    compute: ({ plot }) => {
+        plot(base.output("line").current);
+    },
+});
+`;
+
+describe("an error in a dependency or a second export", () => {
+    const diagnosticsOf = async (
+        load: (compiled: CompiledScript) => HostCompiledScript,
+    ): Promise<ReadonlyArray<RuntimeDiagnostic>> => {
+        const compiled = await compile(COMPOSED, {
+            apiVersion: 1,
+            sourcePath: "scripts/composed.chart.ts",
+            sourcemap: "external",
+            inMemoryChartSources: { "./base.chart": DEPENDENCY },
+        });
+        const { host } = boot();
+        await host.load(load(compiled));
+        const diagnostics: RuntimeDiagnostic[] = [];
+        for (const [index, close] of [1, 2, 3].entries()) {
+            const bar = { ...barWith(close), time: 60_000 * (index + 1) };
+            await host.push({ kind: "close", bar });
+            diagnostics.push(...(await host.drain()).diagnostics);
+        }
+        return diagnostics.filter(({ code }) => code === "dep-error");
+    };
+
+    it("is named with its line, once, and the script goes on", async () => {
+        const diagnostics = await diagnosticsOf((compiled) => compiled);
+        expect(
+            diagnostics.map(({ bar, message, sourcePosition }) => ({
+                bar,
+                message,
+                at: sourcePosition && `${sourcePosition.source}:${sourcePosition.line}`,
+            })),
+        ).toEqual([
+            { bar: 1, message: "in the dependency", at: "scripts/base.chart.ts:9" },
+            { bar: 1, message: "in the second export", at: "scripts/composed.chart.ts:8" },
+            { bar: 2, message: "in the dependency", at: undefined },
+            { bar: 2, message: "in the second export", at: undefined },
+        ]);
+    });
+
+    it("has no line without the sourcemap", async () => {
+        const diagnostics = await diagnosticsOf(({ moduleSource, manifest }) => ({
+            moduleSource,
+            manifest,
+        }));
+        expect(diagnostics).toHaveLength(4);
+        expect(diagnostics.every((entry) => entry.sourcePosition === undefined)).toBe(true);
+    });
 });
 
 describe("an error a script throws", () => {

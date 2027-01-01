@@ -18908,6 +18908,17 @@ function applyDepEmissionPolicy(runner, parentEmissions, depOutputStore) {
 }
 
 // ../runtime/dist/dep/DepRunner.js
+var MAX_LOCATED_ERRORS = 8;
+function locateFirst(locate) {
+  const seen = /* @__PURE__ */ new Set();
+  return (error, message2) => {
+    if (locate === void 0 || seen.size >= MAX_LOCATED_ERRORS || seen.has(message2))
+      return {};
+    seen.add(message2);
+    const positions = locate(error);
+    return positions.length === 0 ? {} : { positions };
+  };
+}
 function freshEmissions(barIndex) {
   return {
     plots: [],
@@ -19052,6 +19063,7 @@ function createDepRunner(args) {
     localId: args.localId,
     slotIdPrefix,
     declaredOutputs: declaredOutputTitles(args.compiled),
+    locateError: locateFirst(args.locateScriptError),
     state: buildSubRunnerState(args, slotIdPrefix, true)
   });
 }
@@ -19062,6 +19074,7 @@ function createSiblingRunner(args) {
     exportName: args.exportName,
     slotIdPrefix,
     declaredOutputs: args.capturesOutputs === false ? [] : declaredOutputTitles(args.compiled),
+    locateError: locateFirst(args.locateScriptError),
     state: buildSubRunnerState(args, slotIdPrefix, false)
   });
 }
@@ -19083,32 +19096,32 @@ function siblingRunnerLike(sib) {
     emissions: sib.state.emissions
   };
 }
-async function executeSubStep(state2, eventKind, step2) {
+async function executeSubStep({ state: state2, locateError }, eventKind, step2) {
   advanceExternalSeriesFeeds(state2.runtimeContext.externalSeriesSlots, state2.runtimeContext.externalSeriesFeeds, state2.barIndex);
   resetBarEmissions(state2);
   try {
     const outcome = await runComputeBody({ state: state2, eventKind, ...step2 });
     settleOpenBarStep(state2.runtimeContext, step2.commit);
-    return outcome.kind === "halt" ? { halted: true, message: outcome.message } : { halted: false, message: "" };
+    return outcome.kind === "halt" ? { message: outcome.message } : null;
   } catch (err) {
     settleOpenBarStep(state2.runtimeContext, step2.commit);
     const message2 = err instanceof Error ? err.message : String(err);
-    return { halted: true, message: message2 };
+    return { message: message2, ...locateError(err, message2) };
   }
 }
 async function runDepStep(dep, parentState, eventKind, step2) {
   if (parentState.depOutputStore === null) {
     throw new Error("runDepStep called on a runner with no dep output store");
   }
-  const result = await executeSubStep(dep.state, eventKind, step2);
-  if (result.halted) {
+  const failure = await executeSubStep(dep, eventKind, step2);
+  if (failure !== null) {
     pushDiagnostic(dep.state.emissions, {
       kind: "diagnostic",
       severity: "error",
       code: "dep-error",
-      message: result.message,
       slotId: "",
-      bar: dep.state.barIndex
+      bar: dep.state.barIndex,
+      ...failure
     });
     parentState.depErroredThisBar = true;
   }
@@ -19121,15 +19134,15 @@ async function runSiblingStep(sibling, parentState, eventKind, step2) {
   if (parentState.depOutputStore === null) {
     throw new Error("runSiblingStep called on a runner with no dep output store");
   }
-  const result = await executeSubStep(sibling.state, eventKind, step2);
-  if (result.halted) {
+  const failure = await executeSubStep(sibling, eventKind, step2);
+  if (failure !== null) {
     pushDiagnostic(sibling.state.emissions, {
       kind: "diagnostic",
       severity: "error",
       code: "dep-error",
-      message: result.message,
       slotId: "",
-      bar: sibling.state.barIndex
+      bar: sibling.state.barIndex,
+      ...failure
     });
   }
   if (step2.commit) {
@@ -20571,7 +20584,7 @@ function buildPrimaryState(args, primary, sizingExternalSeriesFeeds) {
   state2.primary = primary;
   return state2;
 }
-function attachBundle(primary, bundle, capabilities2, now) {
+function attachBundle(primary, bundle, capabilities2, now, locateScriptError) {
   const consumerLookback = Math.max(primary.manifest.maxLookback, ...bundle.siblings.map((s) => s.compiled.manifest.maxLookback));
   const storeCapacity = Math.max(consumerLookback + 1, primary.mainStream.ohlcv.close.capacity);
   const producers = [
@@ -20600,7 +20613,8 @@ function attachBundle(primary, bundle, capabilities2, now) {
     depOutputStore: store,
     inputOverrides: entry.inputOverrides ?? Object.freeze({}),
     sessionCalendar: primary.runtimeContext.sessionCalendar,
-    now
+    now,
+    locateScriptError
   }));
   const siblingRunners = bundle.siblings.map((entry) => createSiblingRunner({
     compiled: entry.compiled,
@@ -20616,7 +20630,8 @@ function attachBundle(primary, bundle, capabilities2, now) {
     depOutputStore: store,
     inputOverrides: Object.freeze({}),
     sessionCalendar: primary.runtimeContext.sessionCalendar,
-    now
+    now,
+    locateScriptError
   }));
   Object.assign(primary, {
     depRunners,
@@ -20634,7 +20649,7 @@ function resetStateForHistoryReseed(state2) {
   const livePlotOverrides = state2.runtimeContext.plotOverrides;
   const rebuilt = buildPrimaryState(args, primary, liveExternalSeriesFeeds);
   if (isCompiledScriptBundle(args.compiled)) {
-    attachBundle(rebuilt, args.compiled, args.capabilities, rebuilt.now);
+    attachBundle(rebuilt, args.compiled, args.capabilities, rebuilt.now, args.locateScriptError);
   }
   Object.assign(state2, rebuilt);
   Object.assign(state2.runtimeContext, { barIndex: () => state2.barIndex });
@@ -20645,7 +20660,7 @@ function createScriptRunner(args) {
   const primary = primaryOf(args.compiled);
   const state2 = buildPrimaryState(args, primary);
   if (isCompiledScriptBundle(args.compiled)) {
-    attachBundle(state2, args.compiled, args.capabilities, state2.now);
+    attachBundle(state2, args.compiled, args.capabilities, state2.now, args.locateScriptError);
   }
   return Object.freeze({
     async onHistory(bars) {

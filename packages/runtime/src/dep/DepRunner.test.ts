@@ -419,6 +419,65 @@ describe("runDepStep / runSiblingStep — end-to-end via createScriptRunner", ()
         await runner.dispose();
     });
 
+    it("locates each message of a throwing dep once, and only the first few", async () => {
+        let count = 0;
+        const bundle: CompiledScriptBundle = Object.freeze({
+            primary: defineIndicator({
+                name: "primary",
+                apiVersion: 1,
+                compute: () => undefined,
+            }),
+            dependencies: [
+                {
+                    localId: "broken",
+                    compiled: defineIndicator({
+                        name: "broken",
+                        apiVersion: 1,
+                        compute: () => {
+                            count += 1;
+                            // Twice the same message, then a new one on every bar.
+                            throw new Error(count <= 2 ? "same" : `value ${count}`);
+                        },
+                    }),
+                },
+            ],
+            siblings: [],
+        });
+        const located: string[] = [];
+        const runner = createScriptRunner({
+            compiled: bundle,
+            capabilities: makeCapabilities(),
+            locateScriptError: (error) => {
+                const { message } = error as Error;
+                located.push(message);
+                return message === "value 3" ? [] : [{ line: 7, column: 2 }];
+            },
+        });
+        const positions: unknown[] = [];
+        for (let index = 0; index < 12; index += 1) {
+            const bar = makeBar();
+            await runner.onBarClose({ ...bar, time: bar.time + index * 60_000 });
+            positions.push(...runner.drain().diagnostics.map((entry) => entry.positions));
+        }
+        const at = [{ line: 7, column: 2 }];
+        expect(located).toHaveLength(8);
+        expect(positions).toEqual([
+            at,
+            undefined,
+            undefined,
+            at,
+            at,
+            at,
+            at,
+            at,
+            at,
+            undefined,
+            undefined,
+            undefined,
+        ]);
+        await runner.dispose();
+    });
+
     it("non-halt throw from a sibling is also captured as dep-error", async () => {
         const sibling = withTitledOutput(
             "line",

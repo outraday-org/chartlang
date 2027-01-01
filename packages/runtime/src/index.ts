@@ -50,6 +50,7 @@ export type {
     DepOutputStore,
     DepRunner,
     DepRunnerLike,
+    LocateScriptError,
     SiblingRunner,
     SiblingRunnerLike,
 } from "./dep/index.js";

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Invinite. Licensed under the MIT License.
 // See the LICENSE file in the repo root for full license text.
 
-import type { Capabilities } from "@invinite-org/chartlang-adapter-kit";
+import type { Capabilities, RuntimeDiagnostic } from "@invinite-org/chartlang-adapter-kit";
 import type { CompiledScriptObject, SessionCalendar } from "@invinite-org/chartlang-core";
 
 import type { RunnerState } from "../createScriptRunner.js";
@@ -49,6 +49,7 @@ export type DepRunner = Readonly<{
     readonly localId: string;
     readonly slotIdPrefix: string;
     readonly declaredOutputs: ReadonlyArray<string>;
+    readonly locateError: ReturnType<typeof locateFirst>;
     readonly state: RunnerState;
 }>;
 
@@ -71,6 +72,7 @@ export type SiblingRunner = Readonly<{
     readonly exportName: string;
     readonly slotIdPrefix: string;
     readonly declaredOutputs: ReadonlyArray<string>;
+    readonly locateError: ReturnType<typeof locateFirst>;
     readonly state: RunnerState;
 }>;
 
@@ -116,7 +118,37 @@ export type CreateDepRunnerArgs = Readonly<{
      */
     readonly sessionCalendar?: SessionCalendar | undefined;
     readonly now: () => number;
+    /** See `CreateScriptRunnerArgs.locateScriptError`. @since 1.22 */
+    readonly locateScriptError?: LocateScriptError | undefined;
 }>;
+
+/**
+ * The places in the compiled module an error passed through, innermost first.
+ *
+ * @since 1.22
+ * @stable
+ * @example
+ *     const locate: LocateScriptError = () => [{ line: 12, column: 5 }];
+ *     void locate;
+ */
+export type LocateScriptError = (error: unknown) => NonNullable<RuntimeDiagnostic["positions"]>;
+
+// A script that throws does so on every bar, and reading a stack is slow (each
+// frame spells out the module's whole address). So each message is located once,
+// and only the first few: messages may hold values.
+const MAX_LOCATED_ERRORS = 8;
+
+function locateFirst(
+    locate: LocateScriptError | undefined,
+): (error: unknown, message: string) => Pick<RuntimeDiagnostic, "positions"> {
+    const seen = new Set<string>();
+    return (error, message) => {
+        if (locate === undefined || seen.size >= MAX_LOCATED_ERRORS || seen.has(message)) return {};
+        seen.add(message);
+        const positions = locate(error);
+        return positions.length === 0 ? {} : { positions };
+    };
+}
 
 function freshEmissions(barIndex: number): MutableRunnerEmissions {
     return {
@@ -314,6 +346,7 @@ export function createDepRunner(
         localId: args.localId,
         slotIdPrefix,
         declaredOutputs: declaredOutputTitles(args.compiled),
+        locateError: locateFirst(args.locateScriptError),
         state: buildSubRunnerState(args, slotIdPrefix, true),
     });
 }
@@ -344,6 +377,7 @@ export function createSiblingRunner(
         exportName: args.exportName,
         slotIdPrefix,
         declaredOutputs: args.capturesOutputs === false ? [] : declaredOutputTitles(args.compiled),
+        locateError: locateFirst(args.locateScriptError),
         state: buildSubRunnerState(args, slotIdPrefix, false),
     });
 }
@@ -368,11 +402,14 @@ function siblingRunnerLike(sib: SiblingRunner): SiblingRunnerLike {
     };
 }
 
+type SubStepFailure = Readonly<{ message: string }> & Pick<RuntimeDiagnostic, "positions">;
+
+/** Run one bar of a sub-runner. `null`: it did not fail. */
 async function executeSubStep(
-    state: RunnerState,
+    { state, locateError }: DepRunner | SiblingRunner,
     eventKind: EventKind,
     step: BarStep,
-): Promise<{ readonly halted: boolean; readonly message: string }> {
+): Promise<SubStepFailure | null> {
     advanceExternalSeriesFeeds(
         state.runtimeContext.externalSeriesSlots,
         state.runtimeContext.externalSeriesFeeds,
@@ -382,13 +419,11 @@ async function executeSubStep(
     try {
         const outcome = await runComputeBody({ state, eventKind, ...step });
         settleOpenBarStep(state.runtimeContext, step.commit);
-        return outcome.kind === "halt"
-            ? { halted: true, message: outcome.message }
-            : { halted: false, message: "" };
+        return outcome.kind === "halt" ? { message: outcome.message } : null;
     } catch (err) {
         settleOpenBarStep(state.runtimeContext, step.commit);
         const message = err instanceof Error ? err.message : String(err);
-        return { halted: true, message };
+        return { message, ...locateError(err, message) };
     }
 }
 
@@ -416,8 +451,8 @@ export async function runDepStep(
     if (parentState.depOutputStore === null) {
         throw new Error("runDepStep called on a runner with no dep output store");
     }
-    const result = await executeSubStep(dep.state, eventKind, step);
-    if (result.halted) {
+    const failure = await executeSubStep(dep, eventKind, step);
+    if (failure !== null) {
         // Use an empty slot id so the filter's prefix call produces the
         // runner's slotIdPrefix (`dep:<localId>/`) — preserves the
         // distinguished slotId in the parent's diagnostic queue.
@@ -425,9 +460,9 @@ export async function runDepStep(
             kind: "diagnostic",
             severity: "error",
             code: "dep-error",
-            message: result.message,
             slotId: "",
             bar: dep.state.barIndex,
+            ...failure,
         });
         parentState.depErroredThisBar = true;
     }
@@ -460,15 +495,15 @@ export async function runSiblingStep(
     if (parentState.depOutputStore === null) {
         throw new Error("runSiblingStep called on a runner with no dep output store");
     }
-    const result = await executeSubStep(sibling.state, eventKind, step);
-    if (result.halted) {
+    const failure = await executeSubStep(sibling, eventKind, step);
+    if (failure !== null) {
         pushDiagnostic(sibling.state.emissions, {
             kind: "diagnostic",
             severity: "error",
             code: "dep-error",
-            message: result.message,
             slotId: "",
             bar: sibling.state.barIndex,
+            ...failure,
         });
         // sibling halt does NOT set parentState.depErroredThisBar.
     }
