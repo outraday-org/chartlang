@@ -43,10 +43,24 @@ export type ScriptError = Readonly<{ message: string }> & Partial<ScriptSourcePo
 
 // V8 writes `at f (<url>:<line>:<column>)`, WebKit and Firefox
 // `f@<url>:<line>:<column>`. The module sits percent-encoded in its own
-// address, so the address holds neither a blank nor a further colon.
-const MODULE_FRAME = /data:text\/javascript[^\s:]*:(\d+):(\d+)/g;
+// address, so the address holds neither a blank nor a further colon. Only a
+// line that is a frame counts: V8 opens the stack with the message, which may
+// quote anything.
+const MODULE_FRAME =
+    /^\s*(?:at (?:async )?(?:.*\()?|.*@|)data:text\/javascript[^\s:]*:(\d+):(\d+)\)?$/gm;
 
 const MODULE_ADDRESS = /data:text\/javascript\S*/g;
+
+// A script may throw anything, also an object whose fields throw.
+function framesOf(error: unknown): string {
+    try {
+        if (!(error instanceof Error) || typeof error.stack !== "string") return "";
+        const header = String(error);
+        return error.stack.startsWith(header) ? error.stack.slice(header.length) : error.stack;
+    } catch {
+        return "";
+    }
+}
 
 /**
  * The places inside the script's `data:` module an error passed through,
@@ -68,10 +82,7 @@ export function readScriptErrorPositions(
     error: unknown,
     options: Readonly<{ lineOffset?: number }> = {},
 ): ReadonlyArray<ScriptPosition> {
-    if (!(error instanceof Error) || typeof error.stack !== "string") return [];
-    // V8 opens the stack with the message, which may quote anything.
-    const header = String(error);
-    const frames = error.stack.startsWith(header) ? error.stack.slice(header.length) : error.stack;
+    const frames = framesOf(error);
     const lineOffset = options.lineOffset ?? 0;
     return [...frames.matchAll(MODULE_FRAME)]
         .map(([, line, column]) => ({ line: Number(line) - lineOffset, column: Number(column) }))
@@ -87,8 +98,12 @@ export function readScriptErrorPositions(
  *     scriptErrorMessage(new Error("boom")); // "boom"
  */
 export function scriptErrorMessage(error: unknown): string {
-    const message = error instanceof Error ? error.message : String(error);
-    return message.replace(MODULE_ADDRESS, "the script");
+    try {
+        const message = error instanceof Error ? error.message : String(error);
+        return message.replace(MODULE_ADDRESS, "the script");
+    } catch {
+        return "unknown script error";
+    }
 }
 
 // Where the compiler's own tail begins: the first text after the bundle.
@@ -99,6 +114,15 @@ type DecodedMap = Readonly<{
     mappings: ReturnType<typeof decode>;
 }>;
 
+// FNV-1a, as the compiler's `scriptMap.ts` writes it.
+function hashOf(text: string): number {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i += 1) {
+        hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+    }
+    return hash >>> 0;
+}
+
 function decodeMap(
     compiled: Pick<HostCompiledScript, "moduleSource" | "sourcemap">,
 ): DecodedMap | null {
@@ -108,14 +132,15 @@ function decodeMap(
             readonly sources: ReadonlyArray<string>;
             readonly mappings: string;
             readonly x_chartlang_bundleLength?: number;
+            readonly x_chartlang_bundleHash?: number;
         };
         // Another compile's map, a module changed before its tail, or a map of
         // a compiler that counted in its own printed text: each would name a
         // wrong line.
-        if (map.x_chartlang_bundleLength === undefined) return null;
-        if (!compiled.moduleSource.startsWith(COMPILER_TAIL, map.x_chartlang_bundleLength)) {
-            return null;
-        }
+        const { moduleSource } = compiled;
+        const length = map.x_chartlang_bundleLength;
+        if (length === undefined || !moduleSource.startsWith(COMPILER_TAIL, length)) return null;
+        if (hashOf(moduleSource.slice(0, length)) !== map.x_chartlang_bundleHash) return null;
         return { sources: map.sources, mappings: decode(map.mappings) };
     } catch {
         return null;

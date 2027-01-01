@@ -173,6 +173,8 @@ await host.load(compiled);
   several lines Firefox names its first.
 - A script that throws while it loads (at the top of the file) rejects `load()`
   as before and is reported to `onScriptError` too.
+- An event the host itself got wrong (a `close` without a bar, say) fails inside
+  the same step and arrives here too, without a line.
 - Without `onScriptError` every error goes to `onWorkerError`.
 - `moduleSource` is the same text with and without a map, so a module compiled
   earlier can be given its map later by compiling the same source again with
@@ -220,6 +222,8 @@ void place; // { source, line, column } or null
 If you rewrite the module, rewrite only what follows `export const __manifest`,
 or keep the line breaks before it and pass the mapper the module as the compiler
 wrote it. A module that does not fit its map gets no line instead of a wrong one.
+Keep a script's map and module from the same compile: an edit that changes only
+comments can give the same module with other lines.
 
 ## Session calendar
 

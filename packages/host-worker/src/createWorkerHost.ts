@@ -153,15 +153,20 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
     // refuses to wait on a dead worker (no `loaded` reply will ever arrive).
     let fatalError: string | null = null;
 
-    let toSource: ReturnType<typeof createScriptPositionMapper> | null = null;
+    type PositionMapper = ReturnType<typeof createScriptPositionMapper>;
+    // The worker answers in order: until it says `loaded`, what arrives is the
+    // script before, and after a failed load that one goes on.
+    let toSource: PositionMapper | null = null;
+    const loading: PositionMapper[] = [];
 
     /** Whether the error was the script's and somebody took it. */
     function reportScriptError(
         message: string,
         positions: ReadonlyArray<ScriptPosition> | undefined,
+        mapper: PositionMapper | null,
     ): boolean {
         if (opts.onScriptError === undefined || positions === undefined) return false;
-        opts.onScriptError({ message, ...toSource?.(positions) });
+        opts.onScriptError({ message, ...mapper?.(positions) });
         return true;
     }
 
@@ -197,6 +202,7 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
         const msg = ev.data as WorkerToHost;
         switch (msg.kind) {
             case "loaded": {
+                toSource = loading.shift() ?? toSource;
                 clearLoadTimeout();
                 loadedResolve?.();
                 loadedResolve = null;
@@ -205,7 +211,7 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
             }
             case "loadError": {
                 failLoad(new Error(msg.message));
-                reportScriptError(msg.message, msg.positions);
+                reportScriptError(msg.message, msg.positions, loading.shift() ?? null);
                 break;
             }
             case "emissions": {
@@ -252,7 +258,7 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
                 break;
             }
             case "fatal": {
-                if (!reportScriptError(msg.message, msg.positions)) {
+                if (!reportScriptError(msg.message, msg.positions, toSource)) {
                     opts.onWorkerError?.(msg.message);
                 }
                 break;
@@ -288,7 +294,7 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
                     reject(new Error("load() already in flight"));
                     return;
                 }
-                toSource = createScriptPositionMapper(compiled);
+                loading.push(createScriptPositionMapper(compiled));
                 loadedResolve = resolve;
                 loadedReject = reject;
                 loadTimeoutHandle = setTimeout(() => {

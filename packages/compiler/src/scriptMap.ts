@@ -19,6 +19,15 @@ export type BundledPiece = Readonly<{ text: string; origin?: ScriptOrigin }>;
 // What the TypeScript scanner and esbuild both count as the end of a line.
 const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/;
 
+// FNV-1a. host-worker's `scriptError.ts` counts the same way.
+function hashOf(text: string): number {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i += 1) {
+        hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+    }
+    return hash >>> 0;
+}
+
 /**
  * Turn the bundler's own map (bundle → the text it was handed) into a map to
  * the text the author wrote. Everything that is not the author's — core, the
@@ -26,8 +35,9 @@ const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/;
  * segment WITHOUT a source, so a position there answers nothing instead of
  * the author's line before it.
  *
- * `bundleLength` binds the map to its module: the compiler's own tail
- * (`export const __manifest = …`) begins at exactly that offset.
+ * `bundle` binds the map to its module: the compiler's own tail
+ * (`export const __manifest = …`) begins where it ends, and its hash tells one
+ * version of a script from the next.
  *
  * @since 1.22
  * @example
@@ -38,7 +48,7 @@ export function composeScriptMap(
     opts: Readonly<{
         bundlerMap: string;
         pieces: ReadonlyArray<BundledPiece>;
-        bundleLength?: number;
+        bundle?: string;
     }>,
 ): string {
     const bundledText = opts.pieces.map((piece) => piece.text).join("\n");
@@ -90,6 +100,11 @@ export function composeScriptMap(
         sourcesContent: origins.map((origin) => origin.source),
         names: [],
         mappings: encode(mappings),
-        ...(opts.bundleLength === undefined ? {} : { x_chartlang_bundleLength: opts.bundleLength }),
+        ...(opts.bundle === undefined
+            ? {}
+            : {
+                  x_chartlang_bundleLength: opts.bundle.length,
+                  x_chartlang_bundleHash: hashOf(opts.bundle),
+              }),
     });
 }

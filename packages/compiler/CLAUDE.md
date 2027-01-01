@@ -496,8 +496,8 @@
   the transformed tree side by side. Keep three things: where the two trees
   part there is no origin (never a neighbour's, that is a wrong line); code that
   is not the author's stays as a segment without a source; and
-  `x_chartlang_bundleLength` is the offset of the `__manifest` tail, by which
-  host-worker refuses a map of another module. A transformer that makes up a node
+  `x_chartlang_bundleLength` (the offset of the `__manifest` tail) and
+  `x_chartlang_bundleHash` are how host-worker refuses a map of another module. A transformer that makes up a node
   in an author's place calls `ts.setOriginalNode`. A new text rewrite
   after the print needs its origins too (`rewriteProducer` keeps
   `bodyOrigins`).

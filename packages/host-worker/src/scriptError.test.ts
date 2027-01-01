@@ -80,6 +80,24 @@ async*@http://localhost:3999/w.js:1:1
         ).toEqual([{ line: 8, column: 9 }]);
     });
 
+    it("does not read a place out of a message that was changed later", () => {
+        // V8 keeps the message of the moment the error was made.
+        const stack = `Error: see ${MODULE}:5:3\n    at f (${MODULE}:8:9)`;
+        expect(readScriptErrorPositions(errorWith(stack, "other"))).toEqual([
+            { line: 8, column: 9 },
+        ]);
+    });
+
+    it("answers nothing for an error that cannot be read", () => {
+        const hostile = new Error("x");
+        Object.defineProperty(hostile, "stack", {
+            get: () => {
+                throw new Error("gotcha");
+            },
+        });
+        expect(readScriptErrorPositions(hostile)).toEqual([]);
+    });
+
     it("answers nothing without a frame of the module", () => {
         expect(readScriptErrorPositions(errorWith("repeat@[native code]"))).toEqual([]);
         expect(readScriptErrorPositions("thrown text")).toEqual([]);
@@ -95,6 +113,7 @@ describe("scriptErrorMessage", () => {
             "Failed to import the script",
         );
         expect(scriptErrorMessage("thrown text")).toBe("thrown text");
+        expect(scriptErrorMessage(Object.create(null))).toBe("unknown script error");
     });
 });
 
@@ -160,6 +179,16 @@ describe("createScriptPositionMapper", () => {
         expect(toSource([inCore])).toBeNull();
         expect(toSource([inCore, inScript])).toMatchObject({ line: 12, column: 12 });
         expect(toSource([{ line: 1_000_000, column: 1 }])).toBeNull();
+    });
+
+    it("refuses the map of an edit that kept the length", async () => {
+        const old = await compileLines();
+        const edited = await compileLines(SCRIPT.replace("thrown text", "other words"));
+        const at = positionOf(edited.moduleSource, 'new Error("in compute")');
+        expect(edited.moduleSource).toHaveLength(old.moduleSource.length);
+        expect(createScriptPositionMapper(edited)([at])).toMatchObject({ line: 22 });
+        const stale = { ...edited, sourcemap: old.sourcemap ?? "" };
+        expect(createScriptPositionMapper(stale)([at])).toBeNull();
     });
 
     it("answers nothing rather than a wrong line", async () => {
@@ -374,6 +403,34 @@ describe("an error a script throws", () => {
         await expect(host.load(compiled)).rejects.toThrow("Cannot read properties of undefined");
         expect(onScriptError).toHaveBeenCalledTimes(1);
         expect(onScriptError.mock.calls[0]?.[0]).toMatchObject({ source: SOURCE_PATH, line: 13 });
+    });
+
+    it("is mapped with its own script's map while the next one loads", async () => {
+        const onScriptError = vi.fn<(error: ScriptError) => void>();
+        const { host } = boot({ onScriptError });
+        await host.load(await compileLines());
+        const next = await compile(`// next\n${SCRIPT}`, {
+            apiVersion: 1,
+            sourcePath: "next.chart.ts",
+            sourcemap: "external",
+        });
+        void host.push({ kind: "close", bar: barWith(2) });
+        await host.load(next);
+        await host.push({ kind: "close", bar: barWith(2) });
+        await host.drain();
+        expect(onScriptError.mock.calls.map(([error]) => [error.source, error.line])).toEqual([
+            [SOURCE_PATH, 22],
+            ["next.chart.ts", 23],
+        ]);
+    });
+
+    it("leaves the worker usable when a file throws something unreadable", async () => {
+        const { host } = boot();
+        const hostile = await compileLines(
+            SCRIPT.replace("\nfunction lengthOf", "throw Object.create(null);\nfunction lengthOf"),
+        );
+        await expect(host.load(hostile)).rejects.toThrow("unknown script error");
+        await host.load(await compileLines());
     });
 
     it("goes to onWorkerError as before when nobody asked for script errors", async () => {

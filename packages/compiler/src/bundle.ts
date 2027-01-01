@@ -225,7 +225,7 @@ export async function bundleModule(opts: BundleModuleOptions): Promise<BundleMod
         sourcemap: composeScriptMap({
             bundlerMap: mapFile.text,
             pieces,
-            bundleLength: jsFile.text.length,
+            bundle: jsFile.text,
         }),
     });
 }
