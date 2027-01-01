@@ -15,5 +15,6 @@ The runtime knows the bar that is still open. The first `tick` of a bar opens it
 - A dependency's output no longer grows by one value per tick.
 - A `state.series` slot that a tick does not write reads `NaN`, as in a replay, not the value of the last closed bar.
 - A snapshot taken while a bar is open stores it (`StreamSnapshot.forming`) and is `snapshotVersion: 3`. All other snapshots stay at version 2 and load as before.
+- For code that drives the runtime's internals: `RuntimeContext` has a second flag, `commits`; `runDepStep` / `runSiblingStep` take a step `{ advance, commit }` instead of the bar and `isTick`; `DepOutputStore` has `replaceHead`.
 
 Closed bars and full replays compute the same values as before.
