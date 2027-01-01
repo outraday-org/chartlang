@@ -2,6 +2,7 @@
 // See the LICENSE file in the repo root for full license text.
 
 import {
+    applyBarEvent,
     type Adapter,
     type AlertConditionEmission,
     type CandleEvent,
@@ -1414,31 +1415,10 @@ function paintSortableMark(
 }
 
 function applyCandleEvent(state: AdapterState, event: CandleEvent): void {
-    if (event.streamKey !== undefined) return;
-    if (event.kind === "history") {
-        for (const bar of event.bars) {
-            state.bars.push(bar);
-            state.barsByTime.set(bar.time, bar);
-        }
-        return;
+    if (!applyBarEvent(state.bars, event)) return;
+    for (const bar of event.kind === "history" ? event.bars : [event.bar]) {
+        state.barsByTime.set(bar.time, bar);
     }
-    if (event.kind === "tick") {
-        if (state.bars.length === 0) {
-            state.bars.push(event.bar);
-            state.barsByTime.set(event.bar.time, event.bar);
-            return;
-        }
-        // A tick replaces the in-progress last bar: drop its prior time
-        // mapping before re-indexing, so a tick that re-times the bar does
-        // not leave a stale entry.
-        const prev = state.bars[state.bars.length - 1];
-        state.barsByTime.delete(prev.time);
-        state.bars[state.bars.length - 1] = event.bar;
-        state.barsByTime.set(event.bar.time, event.bar);
-        return;
-    }
-    state.bars.push(event.bar);
-    state.barsByTime.set(event.bar.time, event.bar);
 }
 
 /**

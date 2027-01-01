@@ -17,7 +17,8 @@ import type { BarStateView } from "@invinite-org/chartlang-core";
 export type EventKind = "history" | "close" | "forming" | "tick";
 
 /**
- * Inputs needed to build a `barstate.*` runtime view.
+ * Inputs needed to build a `barstate.*` runtime view. `revises` says that an
+ * earlier step of the same bar ran before this one; absent means it did not.
  *
  * @since 0.4
  * @stable
@@ -33,6 +34,7 @@ export type BarStateInputs = Readonly<{
     eventKind: EventKind;
     barIndex: number;
     isLastBar: boolean;
+    revises?: boolean;
 }>;
 
 /**
@@ -49,16 +51,17 @@ export type BarStateInputs = Readonly<{
  *     void view.isrealtime;
  */
 export function makeBarStateView(inputs: BarStateInputs): BarStateView {
-    const { eventKind, barIndex, isLastBar } = inputs;
+    const { eventKind, barIndex, isLastBar, revises = false } = inputs;
     return Object.freeze({
         isfirst: barIndex === 0,
         islast: isLastBar,
-        // Every step but a tick is the first step of its bar. That holds for
-        // `"forming"` too: no tick came before it on the throwaway copy.
-        isnew: eventKind !== "tick",
+        // Also on the step that closes a bar ticks had opened: `state.*` is back to
+        // before the bar there, so what a script does once per new bar has to
+        // happen again, or this bar would differ from a replayed one.
+        isnew: eventKind !== "tick" || !revises,
         ishistory: eventKind === "history",
         isrealtime: eventKind === "tick" || eventKind === "forming",
-        // A forming close commits, so it counts as confirmed.
-        isconfirmed: eventKind === "close" || eventKind === "forming",
+        // Every step that commits. A forming close does, on its throwaway copy.
+        isconfirmed: eventKind !== "tick",
     });
 }

@@ -127,7 +127,7 @@ and non-reentrant: one `compute` call finishes before the next begins.
 
 Inside one step you may:
 
-- Read `bar`, `inputs`, `barstate`, `syminfo`, `timeframe`.
+- Read `bar`, `inputs`, [`barstate`](./bar-state.md), `syminfo`, `timeframe`.
 - Read `Series<T>` values via `series.current` or numeric lookback
   (`series[1]`, `series[5]`, ...).
 - Call `ta.*` primitives — every call site allocates one stable runtime

@@ -162,7 +162,12 @@ declare function liveTickBars(): AsyncIterable<Bar>;
 Use `history` for closed warm-up bars, `close` when a bar is final, and `tick`
 when the still-open bar changes. Every event of a bar carries that bar's start
 time: the first `tick` opens the bar and the `close` with the same time confirms
-it. The open bar does not belong into `history`. Scripts that use tick state see every
+it. If your history ends with
+the open bar, add `lastBarForming: true` to the `history` event; without it that
+bar counts as closed and its ticks are ignored.
+
+Keep your own candle list in step with `applyBarEvent(bars, event)`: it adds,
+replaces or ignores a bar by its time, exactly as the runtime does. Scripts that use tick state see every
 `tick`; close-only scripts get deterministic final-bar behavior.
 
 For multi-timeframe data, tag secondary events with the requested

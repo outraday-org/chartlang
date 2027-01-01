@@ -2086,11 +2086,10 @@ function emitDeclaration(
         // A history-promoted Pine `var` still carries its last value into the
         // new bar. Runtime `state.*Series` heads intentionally start each close
         // at their element default so ordinary per-bar series can expose gaps;
-        // seed only converter-owned persistent vars from `[1]`. Do not run this
-        // on ticks: the runtime has already reset the live head to the current
-        // bar's committed value, while `[1]` is the preceding bar.
+        // seed only converter-owned persistent vars from `[1]`. On every step: each
+        // tick of a bar starts from the state before it, like the first one.
         return ctx.seriesSlots?.has(stmt.name) === true
-            ? [`if (barstate.isnew && !barstate.isfirst) { ${stateSlot}.value = ${stateSlot}[1]; }`]
+            ? [`if (!barstate.isfirst) { ${stateSlot}.value = ${stateSlot}[1]; }`]
             : [];
     }
     if (

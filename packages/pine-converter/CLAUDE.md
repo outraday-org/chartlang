@@ -1870,9 +1870,8 @@ that has no byte-identical chartlang analogue.
   siblings of `state.series`; first-bar/out-of-range `[n]` ⇒ `false`/`""`),
   using the SAME value/history/`:=` split as the numeric series. At the source
   declaration, each history-promoted `var` seeds its new-bar head from `[1]`
-  under `barstate.isnew && !barstate.isfirst`; this preserves Pine `var`
-  carry-forward without overwriting the runtime's committed current-bar head on
-  realtime ticks. A direct OHLCV/aggregate assignment into a scalar snapshots
+  under `!barstate.isfirst`, on every step: a tick starts from the state before
+  its bar, so a seed guarded by `isnew` would be missing on later ticks. A direct OHLCV/aggregate assignment into a scalar snapshots
   `.current`; storing the identity-stable `bar.close` Series view itself would
   make a Pine entry-price `var` follow every future close. Remaining gaps:
   TUPLE-element history (`macdLine[1]`, where `macdLine` is projected with

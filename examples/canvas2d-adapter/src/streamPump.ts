@@ -106,7 +106,8 @@ export function createMultiStreamCandlePump(
                         }
                         chunk.push(bar);
                     }
-                    if (chunk.length > 0) yield { kind: "history", bars: chunk };
+                    // The last chunk ends with the batch's last bar, so it takes the flag.
+                    if (chunk.length > 0) yield { ...mainEvent, bars: chunk };
                     continue;
                 }
                 // `history` is handled above; only `close` / `tick` reach

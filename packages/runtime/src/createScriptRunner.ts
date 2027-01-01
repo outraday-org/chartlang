@@ -411,14 +411,14 @@ async function closeMainBar(state: RunnerState, bar: Bar): Promise<void> {
 
 async function tickMainBar(state: RunnerState, bar: Bar): Promise<void> {
     // Only a tick that closed the bar before it is worth persisting.
-    if (!(await onBarTickImpl(state, bar))) return;
+    if ((await onBarTickImpl(state, bar)) !== "closed") return;
     await maybeSaveStateSnapshot(state, state.now(), state.persistenceIntervalMs);
 }
 
 async function pushMainEvent(state: RunnerState, event: CandleEvent): Promise<void> {
     switch (event.kind) {
         case "history":
-            await onHistoryImpl(state, event.bars);
+            await onHistoryImpl(state, event.bars, event.lastBarForming);
             return;
         case "close":
             if (event.forming === true) {
@@ -457,8 +457,10 @@ function pushSecondaryEvent(state: RunnerState, streamKey: string, event: Candle
     }
     switch (event.kind) {
         case "history":
-            for (const bar of event.bars)
-                stepSecondaryBar(state, streamKey, stream, bar, "history");
+            for (const [i, bar] of event.bars.entries()) {
+                const isOpen = event.lastBarForming === true && i === event.bars.length - 1;
+                stepSecondaryBar(state, streamKey, stream, bar, isOpen ? "tick" : "history");
+            }
             return;
         case "close":
         case "tick":

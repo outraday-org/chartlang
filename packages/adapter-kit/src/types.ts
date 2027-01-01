@@ -41,6 +41,19 @@ export type CandleEvent =
           readonly kind: "history";
           readonly bars: ReadonlyArray<Bar>;
           /**
+           * The last bar is still open. It is evaluated like the first tick of
+           * that bar: nothing of it is committed, `barstate.isrealtime` is true
+           * and `isconfirmed` false. Go on with a `tick` or the `close` of the same
+           * bar. Absent means every bar is closed. Works on a secondary stream
+           * too.
+           *
+           * Not the `forming` of a `close`, which COMMITS an open bar on a
+           * throwaway copy.
+           *
+           * @since 1.16
+           */
+          readonly lastBarForming?: true;
+          /**
            * Secondary-stream feed key. Omit for the main stream; otherwise set
            * to the composite key built by core's `feedKey(symbol, interval)` —
            * the bare interval (`"1D"`) for a higher-timeframe stream of the
@@ -63,7 +76,8 @@ export type CandleEvent =
            * alert runner's `onPreClose` does): the bar is committed, so on a
            * live runner the real close of the same bar would be ignored as a
            * `stale-bar-event`. Main stream only; a secondary
-           * stream ignores it.
+           * stream ignores it. To load an open bar without committing it, use
+           * `lastBarForming` on a `history` event instead.
            *
            * @since 1.15
            */

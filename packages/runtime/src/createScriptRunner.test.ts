@@ -902,7 +902,7 @@ describe("createScriptRunner", () => {
         expect(seen).toEqual([
             {
                 ishistory: true,
-                isconfirmed: false,
+                isconfirmed: true,
                 isrealtime: false,
                 islast: false,
                 period: "1m",

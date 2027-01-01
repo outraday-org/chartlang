@@ -164,6 +164,10 @@ In a pre-close run the script sees `barstate.isrealtime` **and**
 close. At the real close `isrealtime` is false. A script guarded by either one
 can therefore fire before the close.
 
+Warm-up bars are confirmed as well (`isconfirmed` is true, `isrealtime` false), so a
+script that keeps state on confirmed bars only is warm when the first live bar
+arrives. What a warm-up emits is never delivered.
+
 Each call is one evaluation; the host decides when it happens. A script with its
 own time window, such as
 `time.timeClose(bar.time) - time.now() <= 4 * 60 * 1000 && barstate.isrealtime`,

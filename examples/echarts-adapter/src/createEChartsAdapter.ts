@@ -2,6 +2,7 @@
 // See the LICENSE file in the repo root for full license text.
 
 import {
+    applyBarEvent,
     type Adapter,
     type AlertConditionEmission,
     type AlertEmission,
@@ -1620,20 +1621,7 @@ function ingest(
 }
 
 function applyCandleEvent(state: AdapterState, event: CandleEvent): void {
-    if (event.streamKey !== undefined) return;
-    if (event.kind === "history") {
-        state.bars.push(...event.bars);
-        return;
-    }
-    if (event.kind === "close") {
-        state.bars.push(event.bar);
-        return;
-    }
-    if (state.bars.length === 0) {
-        state.bars.push(event.bar);
-        return;
-    }
-    state.bars[state.bars.length - 1] = event.bar;
+    applyBarEvent(state.bars, event);
 }
 
 /**

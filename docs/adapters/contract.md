@@ -106,7 +106,7 @@ are what `request.security` and `request.lowerTf` ask for.
 
 | Event kind | Meaning |
 | --- | --- |
-| `history` | Batched warmup bars in source order. The runtime processes each one as a close event. |
+| `history` | Batched warmup bars in source order. The runtime processes each one as a close event. With `lastBarForming: true` the last one is still open and runs as its first tick. |
 | `close` | A finalised bar: a new one, or the forming bar that ticks opened. The runtime advances its bar index after compute. With `forming: true` the bar is still open: it is committed the same way, but the script sees `barstate.isrealtime`. Only for a throwaway copy, as in the alert runner's [pre-close](../hosts/alert-runner.md#pre-close). |
 | `tick` | An update of the bar that is still open. The first tick of a bar opens it, later ones revise it. `compute` runs but the bar index does not advance. |
 
@@ -120,8 +120,12 @@ A later tick can take something back: a plot point comes as `value: null` with
 `colorValue: null`, a drawing as `remove`. An adapter that keeps the last emission
 per `(slotId, bar)` and per drawing handle needs no extra code.
 
-`history` means closed bars. Do not put the still-open bar into `history` and
-then tick it: those ticks would be stale. Send it as the first `tick`.
+`history` means closed bars. If your last element is the still-open bar, say so
+with `lastBarForming: true` and go on with its ticks or its close; without the flag
+it counts as closed and those ticks are stale. Sending it as the first `tick`
+instead is the same thing. Decide it by the clock and the market's hours: in a
+closed market the last bar is finished. This is not the `forming` of a `close`,
+which commits an open bar on a throwaway copy.
 
 Every `Bar` may carry an optional `closeTime` — the venue's **actual**
 close instant for that bar as an absolute epoch. Supply it when you know

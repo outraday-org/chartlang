@@ -492,7 +492,7 @@ export const HOVER_REGISTRY: Readonly<Record<string, HoverRegistryEntry>> = Obje
         "fqn": "BarStateView",
         "kind": "type",
         "title": "BarStateView",
-        "summary": "Bar-state view. Mirrors Pine's `barstate.*`; all fields are derived per\nstep from runtime event type and bar-index bookkeeping.",
+        "summary": "Bar-state view, after Pine's `barstate.*`. A script runs once per closed bar\nand, on a live chart, once per tick of the open bar; these fields say which\nkind of step this is. The full table, and where Pine differs, is in\n`docs/language/bar-state.md`.",
         "examples": [
             "const view: BarStateView = barstate;\nvoid view;"
         ],

@@ -6,6 +6,7 @@ import type { Bar } from "@invinite-org/chartlang-core";
 import { type RunnerState, resetStateForHistoryReseed } from "../createScriptRunner.js";
 import { lastClosedTime } from "../streamState.js";
 import { onBarClose } from "./onBarClose.js";
+import { onBarTick } from "./onBarTick.js";
 
 function overlapsProcessedBars(state: RunnerState, time: number): boolean {
     if (state.barIndex > 0) return time <= lastClosedTime(state.mainStream);
@@ -57,13 +58,21 @@ function overlapsProcessedBars(state: RunnerState, time: number): boolean {
  * `stale-bar-event`. When nothing is closed yet there is nothing to lose, so a
  * batch that starts before the open bar re-seeds.
  *
+ * **`lastBarForming`** says that the batch's last bar is still open. It runs as
+ * the tick that opens it: nothing of it commits, and its emissions stay in the
+ * batch's drain. Without the flag every bar is closed.
+ *
  * @since 0.1
  * @example
  *     // import { onHistory } from "@invinite-org/chartlang-runtime";
  *     // await onHistory(state, historicalBars);
  *     // const out = drain(state); // every bar's emissions, not just the last.
  */
-export async function onHistory(state: RunnerState, bars: ReadonlyArray<Bar>): Promise<void> {
+export async function onHistory(
+    state: RunnerState,
+    bars: ReadonlyArray<Bar>,
+    lastBarForming = false,
+): Promise<void> {
     if (bars.length === 0) return;
     // Re-seed only when the batch OVERLAPS already-processed history (its
     // first bar does not land strictly after the last closed bar). A forward
@@ -84,10 +93,15 @@ export async function onHistory(state: RunnerState, bars: ReadonlyArray<Bar>): P
     const orders = state.emissions.orders;
     const logs = state.emissions.logs;
     const diagnostics = state.emissions.diagnostics;
-    for (const bar of bars) {
-        // Ignored bars only lead a batch, so their diagnostic already sits in
-        // the accumulator and there is no step to hoist.
-        if (!(await onBarClose(state, bar, "history"))) continue;
+    for (const [i, bar] of bars.entries()) {
+        // An ignored bar runs no step and only reports: straight into the
+        // accumulator, since the step before it is hoisted already.
+        state.emissions.diagnostics = diagnostics;
+        const ran =
+            lastBarForming && i === bars.length - 1
+                ? (await onBarTick(state, bar)) !== "ignored"
+                : await onBarClose(state, bar, "history");
+        if (!ran) continue;
         plots.push(...state.emissions.plots);
         drawings.push(...state.emissions.drawings);
         alerts.push(...state.emissions.alerts);

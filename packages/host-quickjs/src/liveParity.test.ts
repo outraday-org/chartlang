@@ -86,8 +86,19 @@ function bar(i: number, close: number): Bar {
 const BARS = Array.from({ length: 90 }, (_, i) => bar(i, 100 + 9 * Math.sin(i / 2.5)));
 const SEEDED = 50;
 
-function events(path: "closes" | "ticks, close" | "ticks only"): CandleEvent[] {
-    const out: CandleEvent[] = [{ kind: "history", bars: BARS.slice(0, SEEDED) }];
+function events(
+    path: "closes" | "ticks, close" | "ticks only" | "open bar in history",
+): CandleEvent[] {
+    const opensInHistory = path === "open bar in history";
+    const out: CandleEvent[] = [
+        opensInHistory
+            ? {
+                  kind: "history",
+                  bars: [...BARS.slice(0, SEEDED), bar(SEEDED, 130)],
+                  lastBarForming: true,
+              }
+            : { kind: "history", bars: BARS.slice(0, SEEDED) },
+    ];
     BARS.slice(SEEDED).forEach((next, i) => {
         const open = SEEDED + i;
         const isLast = open === BARS.length - 1;
@@ -162,7 +173,7 @@ describe("live equals reload behind the hosts", () => {
             BARS.length * (CALLS.length + 2),
         );
         expect(await picture(quickJsHost(), events("closes"))).toEqual(expected);
-        for (const path of ["ticks, close", "ticks only"] as const) {
+        for (const path of ["ticks, close", "ticks only", "open bar in history"] as const) {
             expect(await picture(workerHost(), events(path)), `worker: ${path}`).toEqual(expected);
             expect(await picture(quickJsHost(), events(path)), `QuickJS: ${path}`).toEqual(
                 expected,

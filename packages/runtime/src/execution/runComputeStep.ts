@@ -187,7 +187,7 @@ export async function runComputeBody(args: RunComputeStepArgs): Promise<RunCompu
         // already holds its seeded head) is not double-advanced.
         advanceSeriesSlots(state.runtimeContext);
         advanceObjectSeriesSlots(state.runtimeContext);
-        refreshRuntimeViews(state, eventKind);
+        refreshRuntimeViews(state, eventKind, args.revises);
         try {
             await Promise.resolve(state.compute(buildComputeContext(state)));
         } catch (err) {

@@ -125,6 +125,9 @@ const history = (bars: ReadonlyArray<Bar>, streamKey?: string): CandleEvent => (
     ...(streamKey === undefined ? {} : { streamKey }),
 });
 
+const isOpenHistory = (event: CandleEvent): boolean =>
+    event.kind === "history" && event.lastBarForming === true;
+
 type Mount = Omit<CreateScriptRunnerArgs, "capabilities">;
 function mount(args: Mount): ScriptRunner {
     return createScriptRunner({ capabilities: CAPABILITIES, now: () => 0, ...args });
@@ -152,8 +155,8 @@ const CLOSES = [10, 20, 33, 40, 35, 50, 42, 61];
 const BARS = CLOSES.map((value, i) => bar(i, value));
 const SEEDED = 3;
 
-type Path = "closes" | "ticks then close" | "ticks only";
-const LIVE_PATHS: ReadonlyArray<Path> = ["ticks then close", "ticks only"];
+type Path = "closes" | "ticks then close" | "ticks only" | "open bar in history";
+const LIVE_PATHS: ReadonlyArray<Path> = ["ticks then close", "ticks only", "open bar in history"];
 
 /** One live bar. Every path ends on the bar's real values. */
 function live(path: Path, b: Bar, streamKey?: string): CandleEvent[] {
@@ -164,7 +167,13 @@ function live(path: Path, b: Bar, streamKey?: string): CandleEvent[] {
         tick({ ...wrong, close: 1 }, streamKey),
         tick(b, streamKey),
     ];
-    return path === "ticks only" ? ticks : [...ticks, close(b, streamKey)];
+    if (path === "ticks only") return ticks;
+    const [first = wrong, ...later] = ticks.map((event) => (event.kind === "tick" ? event.bar : b));
+    const opening =
+        path === "open bar in history"
+            ? { ...history([first], streamKey), lastBarForming: true as const }
+            : tick(first, streamKey);
+    return [opening, ...later.map((next) => tick(next, streamKey)), close(b, streamKey)];
 }
 
 function mainEvents(path: Path): CandleEvent[] {
@@ -472,6 +481,175 @@ describe("forming bar: event order", () => {
                 close(bar(2, 30)),
             ]),
         ).toEqual(replay);
+    });
+});
+
+describe("forming bar: history that ends with the open bar", () => {
+    const flagged = (bars: ReadonlyArray<Bar>): CandleEvent => ({
+        ...history(bars),
+        lastBarForming: true as const,
+    });
+    const confirmed = script("confirmed", ({ bar: b, barstate, plot, state }) => {
+        const done = state.int("done", 0);
+        if (barstate.isconfirmed) done.value += 1;
+        plot("close", b.close.current);
+        plot("confirmed", barstate.isconfirmed ? 1 : 0);
+        plot("done", done.value);
+    });
+    const four = [bar(0, 10), bar(1, 20), bar(2, 30), bar(3, 40)];
+
+    it("confirms every bar but the flagged one, in one drain", async () => {
+        const runner = mount({ compiled: confirmed });
+        await runner.push(history(four));
+        const all = runner.drain().plots.filter((p) => p.slotId === "confirmed");
+        expect(all.map((p) => p.value)).toEqual([1, 1, 1, 1]);
+
+        const open = mount({ compiled: confirmed });
+        await open.push(flagged(four));
+        const out = open.drain();
+        expect(
+            out.plots.filter((p) => p.slotId === "confirmed").map((p) => [p.bar, p.value]),
+        ).toEqual([
+            [0, 1],
+            [1, 1],
+            [2, 1],
+            [3, 0],
+        ]);
+        expect([out.fromBar, out.toBar]).toEqual([0, 3]);
+        expect(open.exportSnapshot()).toMatchObject({ barIndex: 2, lastBarTime: 2 * MINUTE });
+    });
+
+    it("goes on with ticks and the close, like a replay", async () => {
+        const replay = await play(mount({ compiled: confirmed }), [history(four)]);
+        const live = await play(mount({ compiled: confirmed }), [
+            flagged([...four.slice(0, 3), bar(3, 99)]),
+            tick(bar(3, 41)),
+            close(bar(3, 40)),
+        ]);
+        expect(live).toEqual(replay);
+        expect(live["done@3"]).toBe(4);
+    });
+
+    it("is only an open bar when the batch has one bar", async () => {
+        const runner = mount({ compiled: confirmed });
+        expect(await play(runner, [flagged([bar(0, 10)])])).toMatchObject({ "confirmed@0": 0 });
+        expect(runner.exportSnapshot()?.barIndex).toBe(-1);
+        expect(await play(runner, [flagged([])])).toEqual({});
+    });
+
+    it("replaces the old open bar on a re-seed", async () => {
+        const runner = mount({ compiled: confirmed });
+        await play(runner, [flagged(four)]);
+        expect(await play(runner, [flagged([bar(0, 11), bar(1, 21)])])).toEqual({
+            "close@0": 11,
+            "confirmed@0": 1,
+            "done@0": 1,
+            "close@1": 21,
+            "confirmed@1": 0,
+            "done@1": 1,
+        });
+    });
+
+    it("reports a flagged bar that is not newer than the bar before it", async () => {
+        const runner = mount({ compiled: confirmed });
+        await runner.push(flagged([bar(0, 10), bar(1, 20), bar(1, 21)]));
+        const out = runner.drain();
+        expect(out.diagnostics.map((d) => d.code)).toEqual(["stale-bar-event"]);
+        expect(out.plots.filter((p) => p.slotId === "close").map((p) => p.value)).toEqual([10, 20]);
+    });
+});
+
+describe("barstate of every kind of step", () => {
+    type Row = "isnew" | "ishistory" | "isrealtime" | "isconfirmed" | "islast" | "isfirst";
+    const ROWS: ReadonlyArray<Row> = [
+        "isnew",
+        "ishistory",
+        "isrealtime",
+        "isconfirmed",
+        "islast",
+        "isfirst",
+    ];
+    /** The true fields of every step, in order; the same for a dependency and a sibling. */
+    async function steps(
+        events: ReadonlyArray<CandleEvent>,
+        snapshot?: StateSnapshot,
+    ): Promise<string[]> {
+        const seen: Record<string, string[]> = { primary: [], dep: [], sibling: [] };
+        const watch = (name: string): CompiledScriptObject =>
+            script(name, ({ barstate }) => {
+                const flags = barstate as unknown as Record<Row, boolean>;
+                seen[name]?.push(ROWS.filter((row) => flags[row]).join(" "));
+            });
+        const runner = mount({
+            compiled: {
+                primary: watch("primary"),
+                dependencies: [{ localId: "dep", compiled: watch("dep") }],
+                siblings: [{ exportName: "sibling", compiled: watch("sibling") }],
+            },
+        });
+        if (snapshot !== undefined) runner.importSnapshot(snapshot);
+        for (const event of events) await runner.push(event);
+        expect(seen.dep).toEqual(seen.primary);
+        expect(seen.sibling).toEqual(seen.primary);
+        const closed = runner.exportSnapshot();
+        if (closed !== null) snapshots.push(closed);
+        return seen.primary ?? [];
+    }
+    const snapshots: StateSnapshot[] = [];
+    const HISTORY = "isnew ishistory isconfirmed";
+    const FIRST_TICK = "isnew isrealtime islast";
+    const LATER_TICK = "isrealtime islast";
+    const CLOSE = "isnew isconfirmed islast";
+    const PRE_CLOSE = "isnew isrealtime isconfirmed islast";
+    const seed = history([bar(0, 1), bar(1, 2)]);
+    const first = [`${HISTORY} isfirst`, HISTORY];
+
+    it.each([
+        ["a close without ticks", [close(bar(2, 3))], [CLOSE]],
+        [
+            "ticks, then the close",
+            [tick(bar(2, 3)), tick(bar(2, 4)), close(bar(2, 5))],
+            [FIRST_TICK, LATER_TICK, CLOSE],
+        ],
+        [
+            "a bar finished by a newer tick",
+            [tick(bar(2, 3)), tick(bar(3, 4))],
+            [FIRST_TICK, CLOSE, FIRST_TICK],
+        ],
+        ["a pre-close run", [{ ...close(bar(2, 3)), forming: true as const }], [PRE_CLOSE]],
+        [
+            "an open last history bar",
+            [
+                { ...history([bar(2, 3), bar(3, 4)]), lastBarForming: true as const },
+                tick(bar(3, 5)),
+            ],
+            [HISTORY, FIRST_TICK, LATER_TICK],
+        ],
+        [
+            "a history batch that confirms the open bar",
+            [tick(bar(2, 3)), history([bar(2, 4)])],
+            [FIRST_TICK, HISTORY],
+        ],
+    ])("after history: %s", async (_name, events, expected) => {
+        expect(await steps([seed, ...events])).toEqual([...first, ...expected]);
+    });
+
+    it("says isfirst on every step of bar 0", async () => {
+        expect(await steps([tick(bar(0, 1)), tick(bar(0, 2)), close(bar(0, 3))])).toEqual(
+            [FIRST_TICK, LATER_TICK, CLOSE].map((row) => `${row} isfirst`),
+        );
+    });
+
+    it("goes on after a restore as if nothing had happened", async () => {
+        snapshots.length = 0;
+        await steps([seed]);
+        const [snapshot] = snapshots;
+        expect(
+            await steps(
+                [tick(bar(2, 3)), tick(bar(2, 4)), close(bar(2, 5)), close(bar(3, 6))],
+                snapshot,
+            ),
+        ).toEqual([FIRST_TICK, LATER_TICK, CLOSE, CLOSE]);
     });
 });
 

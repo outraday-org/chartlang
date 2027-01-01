@@ -185,7 +185,8 @@ export function createResamplingCandlePump(
                         }
                         chunk.push(bar);
                     }
-                    if (chunk.length > 0) yield { kind: "history", bars: chunk };
+                    // The last chunk ends with the batch's last bar, so it takes the flag.
+                    if (chunk.length > 0) yield { ...event, bars: chunk };
                     continue;
                 }
                 if (event.kind === "close") {
@@ -340,7 +341,8 @@ export function createMultiSymbolCandlePump(
                         }
                         chunk.push(srcBar);
                     }
-                    if (chunk.length > 0) yield { kind: "history", bars: chunk };
+                    // The last chunk ends with the batch's last bar, so it takes the flag.
+                    if (chunk.length > 0) yield { ...event, bars: chunk };
                     continue;
                 }
                 if (event.kind === "close") {

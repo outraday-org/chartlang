@@ -10,9 +10,9 @@ export default defineIndicator({
     compute({ bar, ta, plot, alert, barstate }) {
         const ema = ta.ema(bar.close, 20);
         plot(ema, { color: "#0d9488", title: "EMA(20)" });
-        // `barstate.isconfirmed` is true only on a closed-bar (`kind: "close"`)
-        // step, so gating the alert on it fires once per finished bar instead
-        // of repeatedly on intrabar ticks.
+        // `barstate.isconfirmed` is true on finished bars only, loaded or live,
+        // so gating the alert on it fires once per bar instead of repeatedly on
+        // intrabar ticks.
         if (barstate.isconfirmed && ta.crossover(bar.close, ema).current) {
             alert("Close crossed EMA on bar close", { severity: "info" });
         }

@@ -3545,17 +3545,18 @@ function getOrAlign(htfBars, htfSeries, ltfBars, secondaryIsFinerThanMain2 = fal
 
 // ../runtime/dist/views/barstateView.js
 function makeBarStateView(inputs) {
-  const { eventKind, barIndex, isLastBar } = inputs;
+  const { eventKind, barIndex, isLastBar, revises = false } = inputs;
   return Object.freeze({
     isfirst: barIndex === 0,
     islast: isLastBar,
-    // Every step but a tick is the first step of its bar. That holds for
-    // `"forming"` too: no tick came before it on the throwaway copy.
-    isnew: eventKind !== "tick",
+    // Also on the step that closes a bar ticks had opened: `state.*` is back to
+    // before the bar there, so what a script does once per new bar has to
+    // happen again, or this bar would differ from a replayed one.
+    isnew: eventKind !== "tick" || !revises,
     ishistory: eventKind === "history",
     isrealtime: eventKind === "tick" || eventKind === "forming",
-    // A forming close commits, so it counts as confirmed.
-    isconfirmed: eventKind === "close" || eventKind === "forming"
+    // Every step that commits. A forming close does, on its throwaway copy.
+    isconfirmed: eventKind !== "tick"
   });
 }
 
@@ -3595,13 +3596,14 @@ function makeTimeframeView(interval, descriptor) {
 function findDescriptor(intervals, interval) {
   return intervals.find((candidate) => candidate.value === interval);
 }
-function refreshRuntimeViews(state2, eventKind) {
+function refreshRuntimeViews(state2, eventKind, revises = false) {
   const { runtimeContext } = state2;
   const interval = runtimeContext.stream.bar.interval;
   runtimeContext.views.barstate = makeBarStateView({
     eventKind,
     barIndex: runtimeContext.barIndex(),
-    isLastBar: eventKind !== "history"
+    isLastBar: eventKind !== "history",
+    revises
   });
   runtimeContext.views.timeframe = makeTimeframeView(interval, findDescriptor(runtimeContext.capabilities.intervals, interval));
 }
@@ -18775,7 +18777,7 @@ async function runComputeBody(args) {
     beginOpenBarStep(state2.runtimeContext, args);
     advanceSeriesSlots(state2.runtimeContext);
     advanceObjectSeriesSlots(state2.runtimeContext);
-    refreshRuntimeViews(state2, eventKind);
+    refreshRuntimeViews(state2, eventKind, args.revises);
     try {
       await Promise.resolve(state2.compute(buildComputeContext(state2)));
     } catch (err) {
@@ -19335,14 +19337,14 @@ async function onBarTick(state2, rawBar) {
   const placement = placeBarEvent(stream, rawBar.time);
   if (placement === "stale") {
     reportStaleBarEvent(state2, stream, null, rawBar.time);
-    return false;
+    return "ignored";
   }
   if (placement === "supersedes" && stream.forming !== null) {
     await supersedeFormingBar(state2, stream.forming.bar, rawBar, "tick", false);
-    return true;
+    return "closed";
   }
   await runMainStep(state2, rawBar, "tick", false);
-  return false;
+  return "open";
 }
 
 // ../runtime/dist/execution/onHistory.js
@@ -19352,7 +19354,7 @@ function overlapsProcessedBars(state2, time3) {
   const { forming } = state2.mainStream;
   return forming !== null && time3 < forming.bar.time;
 }
-async function onHistory(state2, bars) {
+async function onHistory(state2, bars, lastBarForming = false) {
   if (bars.length === 0)
     return;
   const firstBar = bars[0];
@@ -19367,8 +19369,10 @@ async function onHistory(state2, bars) {
   const orders = state2.emissions.orders;
   const logs = state2.emissions.logs;
   const diagnostics = state2.emissions.diagnostics;
-  for (const bar of bars) {
-    if (!await onBarClose(state2, bar, "history"))
+  for (const [i, bar] of bars.entries()) {
+    state2.emissions.diagnostics = diagnostics;
+    const ran = lastBarForming && i === bars.length - 1 ? await onBarTick(state2, bar) !== "ignored" : await onBarClose(state2, bar, "history");
+    if (!ran)
       continue;
     plots.push(...state2.emissions.plots);
     drawings.push(...state2.emissions.drawings);
@@ -20289,14 +20293,14 @@ async function closeMainBar(state2, bar) {
   await maybeSaveStateSnapshot(state2, state2.now(), state2.persistenceIntervalMs);
 }
 async function tickMainBar(state2, bar) {
-  if (!await onBarTick(state2, bar))
+  if (await onBarTick(state2, bar) !== "closed")
     return;
   await maybeSaveStateSnapshot(state2, state2.now(), state2.persistenceIntervalMs);
 }
 async function pushMainEvent(state2, event) {
   switch (event.kind) {
     case "history":
-      await onHistory(state2, event.bars);
+      await onHistory(state2, event.bars, event.lastBarForming);
       return;
     case "close":
       if (event.forming === true) {
@@ -20331,8 +20335,10 @@ function pushSecondaryEvent(state2, streamKey, event) {
   }
   switch (event.kind) {
     case "history":
-      for (const bar of event.bars)
-        stepSecondaryBar(state2, streamKey, stream, bar, "history");
+      for (const [i, bar] of event.bars.entries()) {
+        const isOpen = event.lastBarForming === true && i === event.bars.length - 1;
+        stepSecondaryBar(state2, streamKey, stream, bar, isOpen ? "tick" : "history");
+      }
       return;
     case "close":
     case "tick":

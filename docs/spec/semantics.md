@@ -26,7 +26,7 @@ The supported candle event kinds are:
 
 | Event kind | Runtime behavior |
 | --- | --- |
-| `history` | A batch of finalised main-stream bars. On a fresh runner (bar index `0`), or when the batch is a forward continuation (its first bar is strictly newer than the last closed bar), the runtime processes each bar as a close event in source order, taking the batch as given. When the batch **overlaps** already-processed history on a non-fresh runner, the `history` event is a full **re-seed** — see [History re-seed](#history-re-seed) below. |
+| `history` | A batch of finalised main-stream bars. On a fresh runner (bar index `0`), or when the batch is a forward continuation (its first bar is strictly newer than the last closed bar), the runtime processes each bar as a close event in source order, taking the batch as given. With `lastBarForming: true` the last bar is still open and runs as the first tick of that bar: nothing of it commits, and its emissions stay in the batch's drain. Without the flag every bar is closed. When the batch **overlaps** already-processed history on a non-fresh runner, the `history` event is a full **re-seed** — see [History re-seed](#history-re-seed) below. |
 | `close` | A finalised main-stream bar. The runtime appends it to every main OHLCV series, or replaces the forming bar with it if ticks opened that bar, refreshes runtime views, runs `compute`, commits close-persistent state, then advances the bar index. With `forming: true` the bar is still open and the event is meant for a throwaway copy of the runner: the runtime processes it the same way, but reports `barstate.isrealtime` as `true` and MUST NOT save an automatic state snapshot of that runner from then on, `dispose` included. |
 | `tick` | An update of the bar that is still open (the *forming bar*). The first tick of a bar appends it to every main OHLCV series; later ticks start again from the state before the bar and keep its `time` and `open`. The runtime refreshes runtime views and runs `compute`. Nothing commits and the bar index does not advance. |
 
@@ -87,6 +87,26 @@ per-step emission queues, request alignment caches, drawing sub-id counters,
 and log budget. A runtime error raised through the script runtime namespace
 MUST clear renderable emissions from the active step and emit one
 `runtime-error-thrown` diagnostic.
+
+### Bar state
+
+`barstate.*` depends on the step alone:
+
+| Step | | `isnew` | `ishistory` | `isrealtime` | `isconfirmed` | `islast` |
+| --- | --- | --- | --- | --- | --- |
+| Loaded history bar | true | true | false | true | false |
+| First tick of a bar, or a last history bar sent as open | true | false | true | false | true |
+| Later tick of the same bar | false | false | true | false | true |
+| Close after ticks | true | false | false | true | true |
+| Close without ticks | true | false | false | true | true |
+| Open bar finished by a newer bar | true | false | false | true | true |
+| Pre-close run of an alert | true | false | true | true | true |
+
+`isfirst` is true on every step of bar index `0`, also after a restore.
+
+`isnew` is true on the step that closes a bar after ticks, because that step starts
+from the state before the bar: what a script does once per new bar has to happen
+again there, or the bar would differ from a replayed one.
 
 ### History re-seed
 

@@ -294,6 +294,17 @@ describe("live equals reload: every ta.* primitive", () => {
                         const many = await draw(mount(args), [history, ...ticks]);
                         // The opening tick alone sets `open`; here all ticks share it.
                         expect(once.diff(many).slice(0, 10), `open bar ${open}`).toEqual([]);
+                        // A reload that says its last bar is open ends up the same.
+                        const last = ticks[2];
+                        if (last?.kind !== "tick") throw new Error("expected a tick");
+                        const reload = await draw(mount(args), [
+                            {
+                                kind: "history",
+                                bars: [...BARS.slice(0, open), last.bar],
+                                lastBarForming: true,
+                            },
+                        ]);
+                        expect(many.diff(reload).slice(0, 10), `reload at ${open}`).toEqual([]);
                     }
                 },
             );

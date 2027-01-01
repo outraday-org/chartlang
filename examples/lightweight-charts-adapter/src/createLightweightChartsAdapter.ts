@@ -65,6 +65,7 @@
 // ---------------------------------------------------------------------------
 
 import {
+    applyBarEvent,
     type Adapter,
     type AlertConditionEmission,
     type AlertEmission,
@@ -1212,24 +1213,10 @@ function frameInitialWindow(state: AdapterState): void {
 function applyCandleEvent(state: AdapterState, event: CandleEvent): void {
     if (event.streamKey !== undefined) return;
     const series = ensureCandleSeries(state);
-    if (event.kind === "history") {
-        state.bars.push(...event.bars);
-        series.setData(event.bars.map((b) => candleData(state, b)));
-        frameInitialWindow(state);
-        return;
-    }
-    if (event.kind === "close") {
-        state.bars.push(event.bar);
-        series.update(candleData(state, event.bar));
-        frameInitialWindow(state);
-        return;
-    }
-    if (state.bars.length === 0) {
-        state.bars.push(event.bar);
-    } else {
-        state.bars[state.bars.length - 1] = event.bar;
-    }
-    series.update(candleData(state, event.bar));
+    if (!applyBarEvent(state.bars, event)) return;
+    // `update` adds a newer bar and replaces the last one, like the list above.
+    if (event.kind === "history") series.setData(state.bars.map((b) => candleData(state, b)));
+    else series.update(candleData(state, event.bar));
     frameInitialWindow(state);
 }
 

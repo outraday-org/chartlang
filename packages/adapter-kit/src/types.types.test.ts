@@ -272,6 +272,12 @@ describe("type assertions", () => {
         >();
     });
 
+    it("CandleEvent.history may say that its last bar is open", () => {
+        expectTypeOf<Extract<CandleEvent, { kind: "history" }>["lastBarForming"]>().toEqualTypeOf<
+            true | undefined
+        >();
+    });
+
     it("CandleEvent.history carries ReadonlyArray<Bar>", () => {
         expectTypeOf<Extract<CandleEvent, { kind: "history" }>["bars"]>().toEqualTypeOf<
             ReadonlyArray<Bar>

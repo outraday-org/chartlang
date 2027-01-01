@@ -127,6 +127,15 @@
   `state.*` keeps its committed / tentative pair, `state.tick.*` is never put
   back. `packages/conformance/src/liveParity.test.ts` holds it for the whole
   registry and fails for a primitive without a script.
+- **`barstate.*` depends on the step alone** (`views/barstateView.ts`; the table is
+  in `docs/spec/semantics.md`). `isconfirmed` is true on every step that commits,
+  history included. `isnew` is true on a bar's first step AND on the close after
+  ticks: that step starts from before the bar, so "once per new bar" has to happen
+  again or live differs from reload. Do not "fix" it to Pine's false.
+- **`lastBarForming` on a `history` event runs the last bar as a tick**, on the main
+  and on secondary streams; there is no other open-bar path. It is not `forming` on
+  a `close`, which COMMITS. Code that splits a history batch must keep the flag on
+  the chunk with the last bar.
 - **A step takes back what the bar's earlier step showed and it does not**
   (`emit/openBar.ts:settleOpenBarStep`, after the queues are final): a plot as a
   null point, a drawing as `remove` or an `update` to its state before the bar.
