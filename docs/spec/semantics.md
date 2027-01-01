@@ -92,7 +92,7 @@ MUST clear renderable emissions from the active step and emit one
 
 `barstate.*` depends on the step alone:
 
-| Step | | `isnew` | `ishistory` | `isrealtime` | `isconfirmed` | `islast` |
+| Step | `isnew` | `ishistory` | `isrealtime` | `isconfirmed` | `islast` |
 | --- | --- | --- | --- | --- | --- |
 | Loaded history bar | true | true | false | true | false |
 | First tick of a bar, or a last history bar sent as open | true | false | true | false | true |

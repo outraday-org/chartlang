@@ -81,8 +81,9 @@ anchor shape.
   error.
 - `bar_index` as a value (`plot(bar_index)`, `bar_index % 10`) → a counter in a
   `state.int` slot: 0 on the first loaded bar, one more on each bar.
-- `chart.point.from_index(i, price)` → the bar with that number,
-  `bar.point(-(barIndex() - (i)), price)`.
+- `chart.point.from_index(i, price)` in the points of a `polyline.new` → the bar
+  with that number, `bar.point(-(barIndex() - (i)), price)`. Points passed to
+  `line.new`, `label.new` or `box.new` are not converted.
 - `bar_index ± <non-literal>` → best-effort direction + a `dynamic-bar-index`
   warning.
 - `yloc.abovebar` / `yloc.belowbar` → the bar high/low padded by a fixed

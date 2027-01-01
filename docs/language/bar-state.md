@@ -4,7 +4,7 @@
 script runs once per bar. On a live chart it runs for every price update (a
 *tick*) of the open bar, and once more when the bar closes.
 
-| Step | | `isnew` | `ishistory` | `isrealtime` | `isconfirmed` | `islast` |
+| Step | `isnew` | `ishistory` | `isrealtime` | `isconfirmed` | `islast` |
 | --- | --- | --- | --- | --- | --- |
 | Loaded history bar | true | true | false | true | false |
 | First tick of a bar, or a last history bar sent as open | true | false | true | false | true |
