@@ -66,6 +66,9 @@
 
 import {
     applyBarEvent,
+    isTakenBack,
+    type LatestOfBar,
+    putLatest,
     type Adapter,
     type AlertConditionEmission,
     type AlertEmission,
@@ -95,6 +98,7 @@ import {
     ColorType,
     HistogramSeries,
     type IPriceLine,
+    type ISeriesMarkersPluginApi,
     type ISeriesPrimitive,
     LineSeries,
     type SeriesDefinition,
@@ -200,6 +204,13 @@ type RunSlotState = {
     // boundary so the segments visually join. `undefined` after a gap (no
     // boundary should bridge a gap) or before the first point.
     lastPoint: { readonly time: number; readonly value: number } | undefined;
+    // What the slot was before `bar`, for the bar's next tick.
+    barStart?: Readonly<{
+        bar: number;
+        count: number;
+        activeColor: string | null;
+        lastPoint: RunSlotState["lastPoint"];
+    }>;
 };
 
 // The bull / bear / doji palette a `candle-override` emission carries; the
@@ -231,6 +242,8 @@ type AdapterState = {
     // no price-line dedup). The series the line is anchored on is held so a
     // hidden / removed slot can `removePriceLine` it.
     readonly priceLines: Map<string, { readonly line: LwcPriceLine; readonly anchor: LwcSeries }>;
+    // The price of each `horizontal-line` slot, with the one an older bar left.
+    readonly prices: Map<string, LatestOfBar<number>>;
     // The candlestick series of the overlay pane, lazily created on the first
     // candle event — the anchor for overlay-pane price lines.
     candleSeries: LwcSeries | undefined;
@@ -259,6 +272,13 @@ type AdapterState = {
     // helper each frame; the rest go native through `setMarkers`. The shifted
     // bar time is resolved at ingest so the primitive needs no `state.bars`.
     readonly glyphs: Map<string, GlyphMark>;
+    // The same glyphs with the one an older bar left, for a tick that takes its
+    // own back.
+    readonly latestGlyphs: Map<string, LatestOfBar<GlyphMark>>;
+    // Native markers keyed `${pane}|${slotId}|${time}`. LC takes the whole list,
+    // so the `ingest` tail hands it over once per drain.
+    readonly markers: Map<string, LwcMarker>;
+    markersDirty: boolean;
     readonly recentAlerts: AlertEmission[];
     readonly currentAlertConditions: AlertConditionEmission[];
     readonly recentLogs: LogEmission[];
@@ -416,6 +436,8 @@ function defaultCreateChart(container: HTMLElement): LwcChart {
         // still applies.
         const seriesOptions = { ...candleOptions, ...options };
         const series = chart.addSeries(SERIES_DEFINITION[seriesType], seriesOptions, paneIndex);
+        // One plugin per series: a second one would draw beside the first.
+        let markerPlugin: ISeriesMarkersPluginApi<Time> | undefined;
         return {
             setData: (data) =>
                 isCandlestick
@@ -460,7 +482,13 @@ function defaultCreateChart(container: HTMLElement): LwcChart {
             applyOptions: (options) => series.applyOptions(options),
             createPriceLine: (options) => series.createPriceLine({ price: options.price }),
             removePriceLine: (line) => series.removePriceLine(line as IPriceLine),
-            setMarkers: (markers) => createSeriesMarkers(series, markers.map(toMarker)),
+            setMarkers: (markers) => {
+                if (markerPlugin === undefined) {
+                    markerPlugin = createSeriesMarkers(series, markers.map(toMarker));
+                } else {
+                    markerPlugin.setMarkers(markers.map(toMarker));
+                }
+            },
             attachPrimitive: (primitive) =>
                 series.attachPrimitive(primitive as ISeriesPrimitive<Time>),
         };
@@ -609,6 +637,11 @@ function applyLineLikePlot(state: AdapterState, plot: PlotEmission, seriesType: 
     // the resolved colour onto the data point — no run-splitting (each column
     // is independent). Line / step-line / area have no per-point colour, so a
     // `colorValue`-bearing emission takes the per-colour-run path instead.
+    const plain = state.series.get(paneSlotKey(plot.pane, plot.slotId));
+    if (plain !== undefined && isTakenBack(plot)) {
+        plain.series.update(dataPoint(shiftedPlotTime(state, plot), null));
+        return;
+    }
     if (plot.colorValue !== undefined) {
         // Narrowed to `string | null` here — the 3-state per-bar dynamic colour.
         const colorValue = plot.colorValue;
@@ -678,6 +711,23 @@ function applyHistogramPlot(
 // whitespace gap (the active run ends, no new series spans it). Strictly-
 // increasing unique time per series holds because the boundary duplicate uses
 // the PRIOR bar's (smaller) time.
+// Another tick of the same bar: back to the runs before it. A series the bar
+// opened is emptied; its point on the run before is overwritten or blanked.
+function rewindRuns(slot: RunSlotState, bar: number, time: number): void {
+    const start = slot.barStart;
+    if (start?.bar !== bar) {
+        const { series, activeColor, lastPoint } = slot;
+        slot.barStart = { bar, count: series.length, activeColor, lastPoint };
+        return;
+    }
+    for (const opened of slot.series.splice(start.count)) opened.setData([]);
+    if (start.activeColor !== null && slot.activeColor === start.activeColor) {
+        slot.series[start.count - 1]?.update(dataPoint(time, null));
+    }
+    slot.activeColor = start.activeColor;
+    slot.lastPoint = start.lastPoint;
+}
+
 function applyRunPlot(
     state: AdapterState,
     plot: PlotEmission,
@@ -695,6 +745,8 @@ function applyRunPlot(
         return;
     }
     const time = shiftedPlotTime(state, plot);
+    rewindRuns(slot, plot.bar, time);
+    if (isTakenBack(plot)) return;
     if (colorValue === null) {
         // A gap bar: end the active run and span nothing. Clear `lastPoint` so
         // the next run does NOT duplicate a boundary across the gap, and reset
@@ -755,8 +807,10 @@ function applyFilledBand(
         return;
     }
     const shiftedTime = shiftedPlotTime(state, plot);
-    entry.series.update(dataPoint(shiftedTime, style.upper));
-    entry.lower?.update(dataPoint(shiftedTime, style.lower));
+    // A band that is taken back still carries its edges.
+    const { upper, lower } = isTakenBack(plot) ? { upper: null, lower: null } : style;
+    entry.series.update(dataPoint(shiftedTime, upper));
+    entry.lower?.update(dataPoint(shiftedTime, lower));
 }
 
 function removePriceLine(state: AdapterState, key: string): void {
@@ -776,7 +830,12 @@ function applyHorizontalLine(state: AdapterState, plot: PlotEmission): void {
         removePriceLine(state, key);
         return;
     }
-    const price = plot.value ?? 0;
+    putLatest(state.prices, key, plot.bar, plot.value);
+    const price = state.prices.get(key)?.now;
+    if (price === undefined) {
+        removePriceLine(state, key);
+        return;
+    }
     const existing = state.priceLines.get(key);
     if (existing !== undefined) {
         existing.line.applyOptions({ price });
@@ -892,19 +951,19 @@ function isOverlayGlyph(style: GlyphStyle): style is GlyphMark["style"] {
 // no-op for this frame (the overlay buffers regardless). The glyph shifts at
 // its `xShift` for parity with the other adapters.
 function applyGlyph(state: AdapterState, plot: PlotEmission, style: GlyphStyle): void {
-    if (plot.value === null || !Number.isFinite(plot.value)) return;
     const time = shiftedPlotTime(state, plot);
+    const slotKey = paneSlotKey(plot.pane, plot.slotId);
+    if (plot.value === null || !Number.isFinite(plot.value)) {
+        takeBackGlyph(state, slotKey, plot.bar, time);
+        return;
+    }
     if (isOverlayGlyph(style)) {
         // Buffer the resolved mark (last-write-wins per slot) for the attached
         // `DrawingPrimitive` to paint via the shared helper next frame, and
         // stamp its z-sort key (glyph band; `z` off the emission; fresh `seq`).
-        const slotKey = paneSlotKey(plot.pane, plot.slotId);
-        state.glyphs.set(slotKey, {
-            time,
-            value: plot.value,
-            color: plot.color,
-            style,
-        });
+        const mark: GlyphMark = { time, value: plot.value, color: plot.color, style };
+        putLatest(state.latestGlyphs, slotKey, plot.bar, mark);
+        state.glyphs.set(slotKey, mark);
         state.glyphKeys.set(slotKey, {
             z: plot.z ?? 0,
             band: RENDER_BAND.glyph,
@@ -913,9 +972,24 @@ function applyGlyph(state: AdapterState, plot: PlotEmission, style: GlyphStyle):
         return;
     }
     if (state.candleSeries === undefined) return;
-    state.candleSeries.setMarkers([
+    state.markers.set(
+        `${slotKey}|${time}`,
         buildNativeMarker(style, plot.color ?? GLYPH_DEFAULT_COLOR, time),
-    ]);
+    );
+    state.markersDirty = true;
+}
+
+// A glyph without a value: an earlier tick of the bar may have drawn one.
+function takeBackGlyph(state: AdapterState, slotKey: string, bar: number, time: number): void {
+    if (state.markers.delete(`${slotKey}|${time}`)) state.markersDirty = true;
+    putLatest(state.latestGlyphs, slotKey, bar, null);
+    const older = state.latestGlyphs.get(slotKey);
+    if (older === undefined) {
+        state.glyphs.delete(slotKey);
+        state.glyphKeys.delete(slotKey);
+    } else {
+        state.glyphs.set(slotKey, older.now);
+    }
 }
 
 // Per-bar `candle-override`: stamp the bull / bear / doji palette keyed by bar
@@ -929,7 +1003,8 @@ function applyCandleOverride(
     palette: CandleOverridePalette,
 ): void {
     if (state.candleSeries === undefined) return;
-    state.candleOverrides.set(plot.time, palette);
+    if (isTakenBack(plot)) state.candleOverrides.delete(plot.time);
+    else state.candleOverrides.set(plot.time, palette);
     const target = state.bars.find((b) => b.time === plot.time);
     if (target === undefined) return;
     // LC's `series.update()` only accepts the LAST point (or a newer append);
@@ -1111,6 +1186,11 @@ function ingest(
         state.candleSeries.setData(state.bars.map((b) => candleData(state, b)));
         state.candleDirty = false;
     }
+    if (state.markersDirty) {
+        const markers = [...state.markers.values()].sort((a, b) => a.time - b.time);
+        state.candleSeries?.setMarkers(markers);
+        state.markersDirty = false;
+    }
 }
 
 function applyLog(state: AdapterState, log: LogEmission): void {
@@ -1256,11 +1336,15 @@ export function createLightweightChartsAdapter(
         series: new Map(),
         runSlots: new Map(),
         priceLines: new Map(),
+        prices: new Map(),
         candleSeries: undefined,
         candleDirty: false,
         barColors: new Map(),
         candleOverrides: new Map(),
         glyphs: new Map(),
+        latestGlyphs: new Map(),
+        markers: new Map(),
+        markersDirty: false,
         recentAlerts: [],
         currentAlertConditions: [],
         recentLogs: [],
@@ -1320,11 +1404,14 @@ export function createLightweightChartsAdapter(
             // The chart's `remove()` below tears down its series + price lines;
             // dropping our references is enough (no per-line removePriceLine).
             state.priceLines.clear();
+            state.prices.clear();
             state.candleSeries = undefined;
             state.candleDirty = false;
             state.barColors.clear();
             state.candleOverrides.clear();
             state.glyphs.clear();
+            state.latestGlyphs.clear();
+            state.markers.clear();
             state.recentAlerts.length = 0;
             state.currentAlertConditions.length = 0;
             state.recentLogs.length = 0;

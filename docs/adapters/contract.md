@@ -116,9 +116,12 @@ open one with its last values, so a feed that never sends closes still works. An
 event for a bar that is already closed is ignored and reported as
 `stale-bar-event`.
 
-A later tick can take something back: a plot point comes as `value: null` with
-`colorValue: null`, a drawing as `remove`. An adapter that keeps the last emission
-per `(slotId, bar)` and per drawing handle needs no extra code.
+A later tick can take something back. A drawing comes as `remove`, or as an
+`update` to what it was before the bar (also after a `remove`). A plot comes as
+`value: null` with `colorValue: null`: forget what you stored for that
+`(slotId, bar)`. `isTakenBack(plot)` tells, and `putBarPoint` keeps a list with one
+point per bar. A `horizontal-line` spans the chart, so the price of an older bar has
+to show again; `putLatest` remembers it. All three are in adapter-kit.
 
 `history` means closed bars. If your last element is the still-open bar, say so
 with `lastBarForming: true` and go on with its ticks or its close; without the flag

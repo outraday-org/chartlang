@@ -898,7 +898,7 @@ describe("createEChartsAdapter — plot kinds", () => {
         });
     });
 
-    it("defaults a null-priced / null-coloured horizontal-line to 0 / the default colour", async () => {
+    it("gives a null-coloured horizontal-line the default colour and draws none for a null price", async () => {
         const bars = [bar(0, 100)];
         const frames = [
             frameWith([
@@ -906,8 +906,14 @@ describe("createEChartsAdapter — plot kinds", () => {
                     style: { kind: "horizontal-line", lineWidth: 1, lineStyle: "solid" },
                     bar: 0,
                     slotId: "hl",
-                    value: null,
+                    value: 7,
                     color: null,
+                }),
+                plot({
+                    style: { kind: "horizontal-line", lineWidth: 1, lineStyle: "solid" },
+                    bar: 0,
+                    slotId: "empty",
+                    value: null,
                 }),
             ]),
         ];
@@ -917,7 +923,7 @@ describe("createEChartsAdapter — plot kinds", () => {
         ) as LineSeriesOption;
         expect(carrier.markLine).toEqual({
             symbol: "none",
-            data: [{ yAxis: 0, lineStyle: { color: "#3b82f6" } }],
+            data: [{ yAxis: 7, lineStyle: { color: "#3b82f6" } }],
         });
     });
 });

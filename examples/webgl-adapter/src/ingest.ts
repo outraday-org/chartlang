@@ -9,10 +9,13 @@ import {
     type OrderEmission,
     type PlotEmission,
     type RunnerEmissions,
+    isTakenBack,
+    putBarPoint,
+    putLatest,
     validateEmission,
 } from "@invinite-org/chartlang-adapter-kit";
 
-import { type AdapterState, paneSlotKey } from "./state.js";
+import { type AdapterState, type PlotPoint, paneSlotKey } from "./state.js";
 
 // Badges persist on the chart at the bar where each alert fired, so the
 // buffer is sized for a whole session rather than a short feed.
@@ -45,7 +48,7 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
     ) {
         const key = paneSlotKey(paneKey, plot.slotId);
         const series = state.plotSeries.get(key) ?? [];
-        series.push({
+        const point: PlotPoint = {
             time: plot.time,
             value: plot.value,
             color: plot.color,
@@ -64,21 +67,31 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
             // point is byte-identical; the descriptor builders resolve the
             // 3-state precedence via `resolvePaintColor`.
             ...(plot.colorValue === undefined ? {} : { colorValue: plot.colorValue }),
-        });
+        };
+        // Each tick of the open bar sends the bar's point again.
+        if (!putBarPoint(series, point, isTakenBack(plot))) {
+            state.plotSeries.delete(key);
+            state.plotSeriesStyle.delete(key);
+            return;
+        }
         state.plotSeries.set(key, series);
         state.plotSeriesStyle.set(key, plot.style);
         return;
     }
     if (plot.style.kind === "horizontal-line") {
-        state.hlines.set(plot.slotId, {
-            price: plot.value ?? 0,
-            color: plot.color,
-            lineWidth: plot.style.lineWidth,
-            lineStyle: plot.style.lineStyle,
-            paneKey,
-            z,
-            seq,
-        });
+        const line =
+            plot.value === null
+                ? null
+                : {
+                      price: plot.value,
+                      color: plot.color,
+                      lineWidth: plot.style.lineWidth,
+                      lineStyle: plot.style.lineStyle,
+                      paneKey,
+                      z,
+                      seq,
+                  };
+        putLatest(state.hlines, plot.slotId, plot.bar, line);
         return;
     }
     // Glyph / per-bar overlays (shape / character / arrow / marker / label /
@@ -88,6 +101,11 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
     // alone would collapse to the last bar). Re-emission within an in-progress
     // bar (ticks) shares the bar's time, so last-write-wins per bar holds.
     const overlayKey = `${plot.slotId}@${plot.time}`;
+    if (isTakenBack(plot)) {
+        state.plotOverlays.delete(overlayKey);
+        state.overlaySeq.delete(overlayKey);
+        return;
+    }
     state.plotOverlays.set(overlayKey, plot);
     state.overlaySeq.set(overlayKey, seq);
 }

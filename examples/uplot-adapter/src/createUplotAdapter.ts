@@ -3,6 +3,10 @@
 
 import {
     applyBarEvent,
+    isTakenBack,
+    type LatestOfBar,
+    putBarPoint,
+    putLatest,
     type Adapter,
     type AlertConditionEmission,
     type AlertEmission,
@@ -366,7 +370,7 @@ type AdapterState = {
     readonly plotSeries: Map<string, PlotPoint[]>;
     readonly plotSeriesStyle: Map<string, PlotStyle>;
     // Keyed by slotId (last-write-wins); carries its resolved pane key.
-    readonly hlines: Map<string, PanedHLine>;
+    readonly hlines: Map<string, LatestOfBar<PanedHLine>>;
     // Per-bar candle-state overrides (bg / bar / candle-override,
     // horizontal-histogram) keyed `${slotId}@${time}`. Buffered like
     // canvas2d; the bg-color / bar-color subset is also projected into the
@@ -600,7 +604,7 @@ function computeYRange(state: AdapterState, paneKey: string): { yMin: number; yM
             if (point.value > yMax) yMax = point.value;
         }
     }
-    for (const hline of state.hlines.values()) {
+    for (const { now: hline } of state.hlines.values()) {
         if (hline.paneKey !== paneKey) continue;
         if (hline.price < yMin) yMin = hline.price;
         if (hline.price > yMax) yMax = hline.price;
@@ -958,7 +962,7 @@ function collectPaneMarks(state: AdapterState, paneKey: string): PaneMark[] {
             marks.push({ kind: "hhist", z, band: RENDER_BAND.glyph, seq, buckets });
         }
     }
-    for (const hline of state.hlines.values()) {
+    for (const { now: hline } of state.hlines.values()) {
         if (hline.paneKey !== paneKey) continue;
         marks.push({ kind: "hline", z: hline.z, band: RENDER_BAND.hline, seq: hline.seq, hline });
     }
@@ -1427,7 +1431,7 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
         const key = paneSlotKey(paneKey, plot.slotId);
         const series = state.plotSeries.get(key) ?? [];
         if (!hidden) {
-            series.push({
+            const point: PlotPoint = {
                 time: plot.time,
                 value: plot.value,
                 color: plot.color,
@@ -1444,7 +1448,9 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
                 ...(plot.colorValue === undefined ? {} : { colorValue: plot.colorValue }),
                 z,
                 seq,
-            });
+            };
+            // Each tick of the open bar sends the bar's point again.
+            putBarPoint(series, point, isTakenBack(plot));
         }
         state.plotSeries.set(key, series);
         state.plotSeriesStyle.set(key, plot.style);
@@ -1452,15 +1458,23 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
     }
     if (hidden) return;
     if (plot.style.kind === "horizontal-line") {
-        state.hlines.set(plot.slotId, {
-            price: plot.value ?? 0,
-            color: plot.color ?? HLINE_COLOR,
-            lineWidth: plot.style.lineWidth,
-            lineStyle: plot.style.lineStyle,
-            paneKey,
-            z,
-            seq,
-        });
+        const line =
+            plot.value === null
+                ? null
+                : {
+                      price: plot.value,
+                      color: plot.color ?? HLINE_COLOR,
+                      lineWidth: plot.style.lineWidth,
+                      lineStyle: plot.style.lineStyle,
+                      paneKey,
+                      z,
+                      seq,
+                  };
+        putLatest(state.hlines, plot.slotId, plot.bar, line);
+        return;
+    }
+    if (isTakenBack(plot)) {
+        forgetOverlay(state, plot);
         return;
     }
     // `bg-color` / `bar-color` / `candle-override` / `bar-override` /
@@ -1497,6 +1511,19 @@ function applyPlot(state: AdapterState, plot: PlotEmission): void {
     const overlayKey = `${plot.slotId}@${plot.time}`;
     state.overlays.set(overlayKey, plot);
     state.overlaySeq.set(overlayKey, seq);
+}
+
+// A tick had plotted it, the latest one did not.
+function forgetOverlay(state: AdapterState, plot: PlotEmission): void {
+    const key = `${plot.slotId}@${plot.time}`;
+    state.overlays.delete(key);
+    state.overlaySeq.delete(key);
+    state.horizontalHistograms.delete(key);
+    state.hhistSeq.delete(key);
+    if (plot.style.kind === "bg-color") state.bgColors.delete(plot.time);
+    if (plot.style.kind === "bar-color") state.barColors.delete(plot.time);
+    if (plot.style.kind === "candle-override") state.candleOverrides.delete(plot.time);
+    if (plot.style.kind === "bar-override") state.barOverrides.delete(plot.time);
 }
 
 // Resolve a `bg-color` emission's per-bar color via the precedence contract

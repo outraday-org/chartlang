@@ -47,14 +47,47 @@ describe("applyBarEvent", () => {
         expect(closes(bars)).toEqual([[5, 5]]);
     });
 
-    it("replaces the bars a history batch overlaps and keeps the older ones", () => {
+    it("starts again from a history batch that overlaps closed bars", () => {
         const bars = [bar(1), bar(2), bar(3, 99)];
         applyBarEvent(bars, { kind: "history", bars: [bar(2, 20), bar(3, 30), bar(4, 40)] });
         expect(closes(bars)).toEqual([
-            [1, 1],
             [2, 20],
             [3, 30],
             [4, 40],
         ]);
+        // Ticks came before any history.
+        const early: Bar[] = [];
+        applyBarEvent(early, { kind: "tick", bar: bar(3, 9) });
+        applyBarEvent(early, { kind: "history", bars: [bar(1), bar(2)] });
+        expect(closes(early)).toEqual([
+            [1, 1],
+            [2, 2],
+        ]);
+    });
+
+    it("leaves a closed bar alone", () => {
+        const bars: Bar[] = [];
+        applyBarEvent(bars, { kind: "history", bars: [bar(1), bar(2)] });
+        expect(applyBarEvent(bars, { kind: "tick", bar: bar(2, 99) })).toBe(false);
+        expect(applyBarEvent(bars, { kind: "close", bar: bar(2, 99) })).toBe(false);
+        expect(closes(bars)).toEqual([
+            [1, 1],
+            [2, 2],
+        ]);
+    });
+
+    it("goes on with a last bar that is open, and keeps that bar's first open", () => {
+        const bars: Bar[] = [];
+        const at = (close: number, open: number): Bar => ({ ...bar(2, close), open });
+        applyBarEvent(bars, { kind: "history", bars: [bar(1), at(5, 4)], lastBarForming: true });
+        applyBarEvent(bars, { kind: "tick", bar: at(6, 7) });
+        expect(bars[1]).toMatchObject({ close: 6, open: 4 });
+        // A batch cannot insert bars before the open one.
+        expect(applyBarEvent(bars, { kind: "history", bars: [{ ...bar(2), time: 1.5 }] })).toBe(
+            false,
+        );
+        applyBarEvent(bars, { kind: "history", bars: [at(8, 7), bar(3)] });
+        expect(bars[1]).toMatchObject({ close: 8, open: 7 });
+        expect(bars).toHaveLength(3);
     });
 });

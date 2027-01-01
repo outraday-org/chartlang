@@ -1228,12 +1228,19 @@ describe("createUplotAdapter — horizontal lines", () => {
         expect(strokeStyles).toHaveLength(1);
     });
 
-    it("defaults a null-valued hline to price 0 and a fallback colour", async () => {
+    it("gives an hline without a colour the fallback one and draws none for a null value", async () => {
         const { instances } = await drive([
             emissions({
                 plots: [
                     plotEmission({
                         slotId: "h",
+                        style: { kind: "horizontal-line", lineWidth: 1, lineStyle: "solid" },
+                        value: 100,
+                        color: null,
+                        time: BARS[0].time,
+                    }),
+                    plotEmission({
+                        slotId: "empty",
                         style: { kind: "horizontal-line", lineWidth: 1, lineStyle: "solid" },
                         value: null,
                         color: null,
@@ -2048,15 +2055,15 @@ describe("createUplotAdapter — filled-band native two-edge band", () => {
                         time: BARS[0].time,
                         bar: 0,
                     }),
-                    // A -2 copy of bar 0: its shifted time precedes the first bar
+                    // Bar 1 two bars back: its shifted time precedes the first bar
                     // → clipped (no column), exercising the band path's
                     // `col === undefined` continue.
                     plotEmission({
                         slotId: "band",
                         style: { kind: "filled-band", upper: 120, lower: 80, alpha: 0.2 },
                         value: 120,
-                        time: BARS[0].time,
-                        bar: 0,
+                        time: BARS[1].time,
+                        bar: 1,
                         xShift: -2,
                     }),
                 ],

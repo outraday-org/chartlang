@@ -170,7 +170,7 @@ function computeYRange(
     const windowed = yRangeInWindow(candidates, win);
     let yMin = windowed?.yMin ?? Number.POSITIVE_INFINITY;
     let yMax = windowed?.yMax ?? Number.NEGATIVE_INFINITY;
-    for (const hline of state.hlines.values()) {
+    for (const { now: hline } of state.hlines.values()) {
         if (hline.paneKey !== paneKey) continue;
         if (hline.price < yMin) yMin = hline.price;
         if (hline.price > yMax) yMax = hline.price;
@@ -477,7 +477,7 @@ function buildPaneLayers(
     // Horizontal lines ride the `hline` band — after series, before drawings —
     // at the default `z`. A per-hline `suffix` keeps descriptor ids unique.
     let hlineIdx = 0;
-    for (const hline of state.hlines.values()) {
+    for (const { now: hline } of state.hlines.values()) {
         if (hline.paneKey !== paneKey) continue;
         marks.push({
             z: hline.z,
