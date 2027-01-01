@@ -25,6 +25,12 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 
+import {
+    readInlinedPackages,
+    readWorkspaceVersion,
+    renderWorkerBootStamp,
+} from "./workerBootStamp";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
 
@@ -37,6 +43,11 @@ await esbuild.build({
     target: "es2022",
     sourcemap: true,
     minify: false,
+    // Which versions are inside, for `pnpm worker-boot:gate` and for anybody
+    // who holds a published file.
+    banner: {
+        js: renderWorkerBootStamp(Object.keys(readInlinedPackages()), readWorkspaceVersion),
+    },
 });
 
 // Minimal types stub for the `./worker-boot` subpath export. The bundle is a

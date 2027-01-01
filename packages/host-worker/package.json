@@ -34,9 +34,9 @@
     },
     "dependencies": {
         "@jridgewell/sourcemap-codec": "^1.5.5",
-        "@invinite-org/chartlang-adapter-kit": "workspace:^",
-        "@invinite-org/chartlang-core": "workspace:^",
-        "@invinite-org/chartlang-runtime": "workspace:^"
+        "@invinite-org/chartlang-adapter-kit": "workspace:*",
+        "@invinite-org/chartlang-core": "workspace:*",
+        "@invinite-org/chartlang-runtime": "workspace:*"
     },
     "devDependencies": {
         "esbuild": "^0.24.0",

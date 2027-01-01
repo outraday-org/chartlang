@@ -20,6 +20,11 @@ same `ScriptHost` shape with real preemption + hard heap caps.
   `import("data:text/javascript;base64,...")`. Do not "fix" this
   back to a `Blob`-based scheme — it would split the production
   and test paths and bring back a coverage exemption.
+- **The `@invinite-org` dependencies are `workspace:*`, never a range.**
+  `dist/worker-boot.js` contains their code, and with a range Changesets leaves
+  host-worker out of a release that raises the runtime, so the published worker
+  keeps the old one (1.8.2 did). The first line of the built file names the
+  versions inside; `pnpm worker-boot:gate` checks both.
 - **`workerBoot.ts` is the thin `self` adapter; the testable factory
   is `createWorkerBoot.ts`.** Production browsers load
   `dist/worker-boot.js` (bundled via `scripts/buildWorkerBoot.ts`);
