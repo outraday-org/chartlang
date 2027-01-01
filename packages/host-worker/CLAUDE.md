@@ -20,6 +20,11 @@ same `ScriptHost` shape with real preemption + hard heap caps.
   `import("data:text/javascript;base64,...")`. Do not "fix" this
   back to a `Blob`-based scheme — it would split the production
   and test paths and bring back a coverage exemption.
+- **The `@invinite-org` dependencies are `workspace:*`, never a range.**
+  `dist/worker-boot.js` contains their code, and with a range Changesets leaves
+  host-worker out of a release that raises the runtime, so the published worker
+  keeps the old one (1.8.2 did). The first line of the built file names the
+  versions inside; `pnpm worker-boot:gate` checks both.
 - **`workerBoot.ts` is the thin `self` adapter; the testable factory
   is `createWorkerBoot.ts`.** Production browsers load
   `dist/worker-boot.js` (bundled via `scripts/buildWorkerBoot.ts`);
@@ -76,6 +81,18 @@ same `ScriptHost` shape with real preemption + hard heap caps.
   carries through, and `streamKey` passes untouched, so a two-symbol script
   routes each composite stream (covered by `integration.test.ts`'s
   two-symbol data-form test).
+- **A script error's line is found in two halves, and a doubt is no line.**
+  The worker reads places in the MODULE from the stack
+  (`readScriptErrorPositions`, one pattern for V8, WebKit and Firefox: the
+  percent-encoded `data:` address holds no blank and no second colon); the page
+  maps them (`createScriptPositionMapper`), because the map is large and holds
+  the author's text. `createWorkerHost` strips it from the `load` frame.
+  `positions` on `fatal` also MARKS a script error: it is there, maybe empty,
+  only when `runner.push` threw, and decides between `onScriptError` and
+  `onWorkerError`. It is a list because core's stubs throw inside the bundle;
+  the first place that maps is the author's. Stack forms cannot be proven in
+  Node: `apps/site/tests/e2e/script-error-line.spec.ts` runs them in Chromium
+  and WebKit. invinite's chart has its own worker and uses both exports.
 - **Frames are processed one at a time through a single promise
   chain.** The `message` listener is `async`, so without the chain a
   second frame's body would begin while the first was still awaiting.

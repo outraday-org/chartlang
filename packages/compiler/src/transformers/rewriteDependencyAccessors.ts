@@ -134,14 +134,18 @@ export function rewriteDependencyAccessors(
                         const start = node.getStart(sourceFile);
                         const { line, character } = sourceFile.getLineAndCharacterOfPosition(start);
                         const slotId = `${sourcePath}:${line + 1}:${character + 1}#0`;
-                        return ts.factory.createCallExpression(
-                            ts.factory.createIdentifier(DEP_OUTPUT_HELPER),
-                            undefined,
-                            [
-                                ts.factory.createStringLiteral(slotId),
-                                ts.factory.createStringLiteral(receiverRoot.text),
-                                ts.factory.createStringLiteral(arg.text),
-                            ],
+                        // The original keeps the author's place for the sourcemap.
+                        return ts.setOriginalNode(
+                            ts.factory.createCallExpression(
+                                ts.factory.createIdentifier(DEP_OUTPUT_HELPER),
+                                undefined,
+                                [
+                                    ts.factory.createStringLiteral(slotId),
+                                    ts.factory.createStringLiteral(receiverRoot.text),
+                                    ts.factory.createStringLiteral(arg.text),
+                                ],
+                            ),
+                            node,
                         );
                     }
                 }

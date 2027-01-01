@@ -15,7 +15,7 @@ pnpm add @invinite-org/chartlang-compiler
 ## Public surface
 
 - `compile(source, opts)` — compile a script string to module source,
-  sourcemap, manifest, and `.d.ts` text.
+  sourcemap (to the author's text), manifest, and `.d.ts` text.
 - `compileFile(path, opts)` — compile one `.chart.ts` and atomically write
   `<base>.chart.js`, `<base>.chart.manifest.json`, and `<base>.chart.d.ts`.
 - `compileProject(rootDir, opts)` — path-sorted in-memory project compile.

@@ -51,7 +51,10 @@ the same option. `declaredIntervals` is its sibling for the
 
 `compile()` returns a frozen `CompiledScript` —
 `{ moduleSource, manifest, types, sourcemap? }`. Only `moduleSource` and
-`manifest` cross the boundary to the host. The reference server route is
+`manifest` cross the boundary to the host. To show the line of a runtime
+error, compile with `sourcemap: "external"`, pass the map to `load()` as well
+(it stays on the page, and it holds the author's text) and take the error from
+`createWorkerHost`'s `onScriptError`: `{ message, source?, line?, column? }`. The reference server route is
 [`apps/site/src/routes/api/compile.ts`](https://github.com/outraday-org/chartlang/blob/main/apps/site/src/routes/api/compile.ts)
 (with its server-only helper
 [`apps/site/src/lib/server/compile.ts`](https://github.com/outraday-org/chartlang/blob/main/apps/site/src/lib/server/compile.ts)),

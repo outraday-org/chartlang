@@ -631,6 +631,9 @@ importers:
       '@invinite-org/chartlang-core':
         specifier: workspace:*
         version: link:../core
+      '@jridgewell/sourcemap-codec':
+        specifier: ^1.5.5
+        version: 1.5.5
       esbuild:
         specifier: ^0.24.0
         version: 0.24.2
@@ -786,14 +789,17 @@ importers:
   packages/host-worker:
     dependencies:
       '@invinite-org/chartlang-adapter-kit':
-        specifier: workspace:^
+        specifier: workspace:*
         version: link:../adapter-kit
       '@invinite-org/chartlang-core':
-        specifier: workspace:^
+        specifier: workspace:*
         version: link:../core
       '@invinite-org/chartlang-runtime':
-        specifier: workspace:^
+        specifier: workspace:*
         version: link:../runtime
+      '@jridgewell/sourcemap-codec':
+        specifier: ^1.5.5
+        version: 1.5.5
     devDependencies:
       esbuild:
         specifier: ^0.24.0

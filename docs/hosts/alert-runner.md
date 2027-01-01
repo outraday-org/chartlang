@@ -286,7 +286,8 @@ a warm-up.
 ### Snapshot fidelity
 
 The runtime snapshot carries `state.*` slots, the OHLCV rings and the state of
-`ta.sma`, `ta.ema` and `ta.rsi` — not that of the other `ta.*` primitives
+`ta.sma`, `ta.ema`, `ta.rsi`, `ta.supportResistanceZones` and
+`ta.fixedRangeVolumeProfile` — not that of the other `ta.*` primitives
 (`ta.crossover`, `ta.atr`, …), `draw.*`, `request.lowerTf` or an
 expression-form `request.security`, which an import silently re-initialises.
 A restored EMA-cross script would miss crosses. `snapshotFidelityOf(compiled)`

@@ -6,11 +6,16 @@ import { fileURLToPath } from "node:url";
 import type { ScriptManifest } from "@invinite-org/chartlang-core";
 import * as esbuild from "esbuild";
 
+import { type BundledPiece, composeScriptMap } from "./scriptMap.js";
+import type { ScriptOrigin } from "./sourceOrigins.js";
+
 /**
  * Options accepted by `bundleModule`. `transformedSource` is the printed text
  * of the callsite-id-injected `ts.SourceFile`; `sourcePath` becomes the
  * sourcemap `sourcefile` field; `sourcemap` mirrors the compile API contract;
- * `minify` toggles esbuild's minifier.
+ * `minify` toggles esbuild's minifier. `origin` leads from `transformedSource`
+ * back to the author's text and is read for a sourcemap only; without it the
+ * map points at `transformedSource` itself.
  *
  * `inlinedProducers` is the §22.10 indicator-composition extension — when
  * non-empty, the bundler synthesises the `__chartlang_depOutput` runtime
@@ -37,6 +42,8 @@ export type BundleModuleOptions = Readonly<{
     minify: boolean;
     inlinedProducers?: ReadonlyArray<InlinedProducer>;
     inMemoryModules?: Readonly<Record<string, string>>;
+    /** @since 1.22 */
+    origin?: ScriptOrigin;
 }>;
 
 /**
@@ -44,7 +51,8 @@ export type BundleModuleOptions = Readonly<{
  * consumer's source. `hash` is a stable identifier derived from the
  * producer's absolute path; `rewrittenSource` is the producer's printed
  * TS source with `export` statements lowered to local `const`s and
- * top-level `import`s stripped.
+ * top-level `import`s stripped. `origin` leads back to the producer's own
+ * file; without it a sourcemap has no line for the producer's code.
  *
  * @since 0.7
  * @stable
@@ -58,11 +66,14 @@ export type BundleModuleOptions = Readonly<{
 export type InlinedProducer = Readonly<{
     readonly hash: string;
     readonly rewrittenSource: string;
+    /** @since 1.22 */
+    readonly origin?: ScriptOrigin;
 }>;
 
 /**
- * Result of `bundleModule`. `moduleSource` is the ESM output; `sourcemap` is
- * the external map JSON when `sourcemap === true | "external"` and omitted
+ * Result of `bundleModule`. `moduleSource` is the ESM output, the same text
+ * with and without a sourcemap (but for the comment of an inline one);
+ * `sourcemap` is the external map JSON when `sourcemap === true | "external"` and omitted
  * when `sourcemap === false | "inline"`. Inline sourcemaps land inside
  * `moduleSource` as a base64 `sourceMappingURL` comment.
  *
@@ -144,22 +155,26 @@ function inMemoryModulesPlugin(modules: Readonly<Record<string, string>>): esbui
  *     void fn;
  */
 export async function bundleModule(opts: BundleModuleOptions): Promise<BundleModuleResult> {
-    const esbuildSourcemap: esbuild.BuildOptions["sourcemap"] =
-        opts.sourcemap === false ? false : opts.sourcemap === "inline" ? "inline" : "external";
-
-    const wantsExternalMap = opts.sourcemap === true || opts.sourcemap === "external";
+    const wantsMap = opts.sourcemap !== false;
     const producers = opts.inlinedProducers ?? [];
-    const combinedSource =
-        producers.length === 0
-            ? opts.transformedSource
-            : `${DEP_OUTPUT_SHIM}\n${producers.map((p) => p.rewrittenSource).join("\n")}\n${opts.transformedSource}`;
+    const pieces: ReadonlyArray<BundledPiece> = [
+        ...(producers.length === 0 ? [] : [{ text: DEP_OUTPUT_SHIM }]),
+        ...producers.map((producer) => ({
+            text: producer.rewrittenSource,
+            ...(producer.origin === undefined ? {} : { origin: producer.origin }),
+        })),
+        {
+            text: opts.transformedSource,
+            origin: opts.origin ?? { sourcePath: opts.sourcePath, source: opts.transformedSource },
+        },
+    ];
 
     const inMemoryModules = opts.inMemoryModules ?? {};
     const hasInMemoryModules = Object.keys(inMemoryModules).length > 0;
 
     const buildOpts: esbuild.BuildOptions = {
         stdin: {
-            contents: combinedSource,
+            contents: pieces.map((piece) => piece.text).join("\n"),
             loader: "ts",
             sourcefile: opts.sourcePath,
             resolveDir: COMPILER_PACKAGE_DIR,
@@ -168,7 +183,7 @@ export async function bundleModule(opts: BundleModuleOptions): Promise<BundleMod
         format: "esm",
         target: "es2022",
         platform: "neutral",
-        sourcemap: esbuildSourcemap,
+        sourcemap: wantsMap ? "external" : false,
         sourcesContent: true,
         minify: opts.minify,
         treeShaking: true,
@@ -176,7 +191,7 @@ export async function bundleModule(opts: BundleModuleOptions): Promise<BundleMod
         ...(hasInMemoryModules ? { plugins: [inMemoryModulesPlugin(inMemoryModules)] } : {}),
         // `outfile` is required when `sourcemap: "external"`; the virtual path
         // never touches disk because `write: false`.
-        ...(wantsExternalMap ? { outfile: `${opts.sourcePath}.js` } : {}),
+        ...(wantsMap ? { outfile: `${opts.sourcePath}.js` } : {}),
     };
 
     const result = await esbuild.build(buildOpts);
@@ -191,16 +206,28 @@ export async function bundleModule(opts: BundleModuleOptions): Promise<BundleMod
         throw new Error("esbuild produced no JS output file");
     }
 
-    if (wantsExternalMap) {
-        const mapFile = outputFiles.find((f) => f.path.endsWith(".map"));
-        /* v8 ignore next 3 */
-        if (mapFile === undefined) {
-            throw new Error("esbuild produced no sourcemap file");
-        }
-        return Object.freeze({ moduleSource: jsFile.text, sourcemap: mapFile.text });
-    }
+    if (!wantsMap) return Object.freeze({ moduleSource: jsFile.text });
 
-    return Object.freeze({ moduleSource: jsFile.text });
+    const mapFile = outputFiles.find((f) => f.path.endsWith(".map"));
+    /* v8 ignore next 3 */
+    if (mapFile === undefined) {
+        throw new Error("esbuild produced no sourcemap file");
+    }
+    if (opts.sourcemap === "inline") {
+        const map = composeScriptMap({ bundlerMap: mapFile.text, pieces });
+        const encoded = Buffer.from(map, "utf8").toString("base64");
+        return Object.freeze({
+            moduleSource: `${jsFile.text}//# sourceMappingURL=data:application/json;base64,${encoded}\n`,
+        });
+    }
+    return Object.freeze({
+        moduleSource: jsFile.text,
+        sourcemap: composeScriptMap({
+            bundlerMap: mapFile.text,
+            pieces,
+            bundleLength: jsFile.text.length,
+        }),
+    });
 }
 
 /**

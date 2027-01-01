@@ -124,6 +124,14 @@ exclusion).
   (`lib/volume-profile/profileWindow.ts`), which keeps the bucket sums of all
   bars but the head and must equal the full pass bit for bit; its property test
   compares the two after every close, tick, skipped call and window change.
+- **A finished fixed-range profile is in the snapshot, with what it was made
+  for.** Its bars may have left the ring, so a restored runner cannot build it
+  again (`fixed-range/persistence.ts`). The first call after a restore drops it
+  when range, row size or value area differ: a store key without inputs would
+  otherwise bring back the profile of another range. Nothing that is not finite
+  may enter the entry, it would make the whole snapshot invalid. The anchored
+  and session profiles have no such moment: their window is always what the ring
+  holds, so only their history (`poc[1]`) is lost on a restore.
 - **`ta.sessionVolumeProfile` resets at the local session start.**
   `sessionBoundaryFromDescriptor` takes the start of `syminfo.session` on the
   bar's local day in `syminfo.timezone`, or on an earlier day, and converts each

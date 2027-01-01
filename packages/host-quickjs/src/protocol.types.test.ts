@@ -47,7 +47,7 @@ describe("HostToQuickJs", () => {
     it("load carries the host-worker fields with QuickJS limits", () => {
         type Load = Extract<HostToQuickJs, { kind: "load" }>;
         expectTypeOf<Load["compiled"]>().toEqualTypeOf<QuickJsCompiledScript>();
-        expectTypeOf<Load["compiled"]>().toEqualTypeOf<HostCompiledScript>();
+        expectTypeOf<Load["compiled"]>().toEqualTypeOf<Omit<HostCompiledScript, "sourcemap">>();
         expectTypeOf<Load["capabilities"]>().toEqualTypeOf<Capabilities>();
         expectTypeOf<Load["symInfo"]>().toEqualTypeOf<AdapterSymInfo | undefined>();
         expectTypeOf<Load["inputOverrides"]>().toEqualTypeOf<

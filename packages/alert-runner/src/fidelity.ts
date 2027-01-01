@@ -39,7 +39,7 @@ export type SnapshotFidelityOpts = Readonly<{
 /**
  * Slot-bearing primitives whose state the runtime snapshot captures
  * (`packages/runtime/src/persistentStateStore.runtime.ts` +
- * `ta/persistence.ts`): SMA/EMA/RSI and the zone slot, every `state.*`
+ * `ta/persistence.ts`): SMA/EMA/RSI, the zone slot and the fixed-range profile, every `state.*`
  * slot, the stateless emitters, the `order.*` position and the data form of
  * `request.security` (its ring rides `streams`). Every other slot-bearing
  * primitive — any other `ta.*`, `draw.*`, `request.lowerTf` — is lossy.
@@ -51,6 +51,7 @@ const PERSISTED: ReadonlySet<string> = new Set([
     "ta.ema",
     "ta.rsi",
     "ta.supportResistanceZones",
+    "ta.fixedRangeVolumeProfile",
     "plot",
     "hline",
     "bgcolor",

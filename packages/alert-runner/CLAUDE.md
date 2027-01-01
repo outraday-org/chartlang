@@ -30,8 +30,8 @@ returns plot slot values, so a host can run script chains itself.
   `barstate.isrealtime` AND `isconfirmed` true. Journal replays and
   `onBarClose` send plain closes; never put the flag on the live host.
 - **Snapshot fidelity is decided per script, conservatively.** The runtime
-  snapshot carries `ta.sma` / `ta.ema` / `ta.rsi` and
-  `ta.supportResistanceZones` among the `ta.*` slots
+  snapshot carries `ta.sma` / `ta.ema` / `ta.rsi`,
+  `ta.supportResistanceZones` and `ta.fixedRangeVolumeProfile` among the `ta.*` slots
   (`runtime/src/ta/persistence.ts`); everything else is re-initialised on
   import. `fidelity.ts` scans the compiler-injected callsite ids
   (`ns.name("path:line:col#n", …)`) against `STATEFUL_PRIMITIVES` and a

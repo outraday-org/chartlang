@@ -5,6 +5,8 @@ export { createWorkerHost } from "./createWorkerHost.js";
 export type { CreateWorkerHostOpts } from "./createWorkerHost.js";
 export { createWorkerBoot } from "./createWorkerBoot.js";
 export type { WorkerBootScope } from "./createWorkerBoot.js";
+export { createScriptPositionMapper, readScriptErrorPositions } from "./scriptError.js";
+export type { ScriptError, ScriptPosition, ScriptSourcePosition } from "./scriptError.js";
 export { DEFAULT_LIMITS } from "./limits.js";
 export type {
     HostCompiledScript,
