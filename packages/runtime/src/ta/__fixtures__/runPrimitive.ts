@@ -64,6 +64,7 @@ export function harness<T>(
         emissions,
         barIndex: () => barIdx,
         isTick: false,
+        commits: true,
         drawingSlots: new Map(),
         drawingSubIdCounters: new Map(),
         drawingBucketCounters: { lines: 0, labels: 0, boxes: 0, polylines: 0, other: 0 },
@@ -149,10 +150,12 @@ export function tick<T>(ctxRef: { ctx: RuntimeContext }, tickBar: Bar, step: () 
     updateFallbackViewport(stream);
     ACTIVE_RUNTIME_CONTEXT.current = ctx;
     ctx.isTick = true;
+    ctx.commits = false;
     try {
         return step();
     } finally {
         ctx.isTick = false;
+        ctx.commits = true;
         ACTIVE_RUNTIME_CONTEXT.current = null;
     }
 }
@@ -186,6 +189,7 @@ export function harnessWithCtx<T>(
         emissions,
         barIndex: () => barIdx,
         isTick: false,
+        commits: true,
         drawingSlots: new Map(),
         drawingSubIdCounters: new Map(),
         drawingBucketCounters: { lines: 0, labels: 0, boxes: 0, polylines: 0, other: 0 },
@@ -270,6 +274,7 @@ export function withPrefilledContext<T>(
         emissions,
         barIndex: () => Math.max(0, bars.length - 1),
         isTick: false,
+        commits: true,
         drawingSlots: new Map(),
         drawingSubIdCounters: new Map(),
         drawingBucketCounters: { lines: 0, labels: 0, boxes: 0, polylines: 0, other: 0 },

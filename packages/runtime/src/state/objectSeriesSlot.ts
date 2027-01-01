@@ -156,6 +156,7 @@ export function restoreObjectSeriesSlot<T>(
  */
 export function advanceObjectSeriesSlot<T>(slot: ObjectSeriesSlot<T>): void {
     slot.buffer.append(slot.buffer.defaultValue);
+    slot.committedHead = slot.buffer.defaultValue;
 }
 
 /**

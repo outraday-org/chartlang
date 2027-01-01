@@ -26,8 +26,10 @@ export type { ExternalSeriesFeed, ExternalSeriesFeedMap } from "@invinite-org/ch
 /**
  * Adapter-supplied candle event the runtime consumes through
  * `Adapter.candles(...)`. `history` is a batched warm-up payload; `close`
- * carries a finalised bar; `tick` carries an intra-bar update that the
- * runtime applies to the current bar's head slot.
+ * carries a finalised bar; `tick` carries an update of the bar that is still
+ * open. `bar.time` decides where they land: the first tick of a new time opens
+ * a bar, the `close` with that time confirms it, a newer time finishes it, and
+ * an event for a closed bar is ignored with a `stale-bar-event` diagnostic.
  *
  * @since 0.1
  * @stable
@@ -59,8 +61,8 @@ export type CandleEvent =
            *
            * Only for a run on a throwaway copy before the close (what the
            * alert runner's `onPreClose` does): the bar is committed, so on a
-           * live runner the real close of the same bar would follow a
-           * committed bar with the same time. Main stream only; a secondary
+           * live runner the real close of the same bar would be ignored as a
+           * `stale-bar-event`. Main stream only; a secondary
            * stream ignores it.
            *
            * @since 1.15
@@ -1033,6 +1035,7 @@ export type DiagnosticCode =
     | "multi-timeframe-not-supported"
     | "multi-symbol-not-supported"
     | "unknown-secondary-stream"
+    | "stale-bar-event"
     | "lookback-exceeded"
     | "drawing-budget-exceeded"
     | "dropped-by-policy"

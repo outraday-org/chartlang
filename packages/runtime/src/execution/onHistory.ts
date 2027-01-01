@@ -4,7 +4,14 @@
 import type { Bar } from "@invinite-org/chartlang-core";
 
 import { type RunnerState, resetStateForHistoryReseed } from "../createScriptRunner.js";
+import { lastClosedTime } from "../streamState.js";
 import { onBarClose } from "./onBarClose.js";
+
+function overlapsProcessedBars(state: RunnerState, time: number): boolean {
+    if (state.barIndex > 0) return time <= lastClosedTime(state.mainStream);
+    const { forming } = state.mainStream;
+    return forming !== null && time < forming.time;
+}
 
 /**
  * Bulk-fill warmup. Walks `bars` forward and runs `onBarClose` per
@@ -44,6 +51,12 @@ import { onBarClose } from "./onBarClose.js";
  * `runner.push({ kind: "history" })` route through — so neither entry point
  * can skip it.
  *
+ * **While a bar is open** (ticks came first), the batch's own bar at that time
+ * confirms it and a newer one finishes it. Bars older than the open one but
+ * newer than the last closed bar cannot be inserted: they are ignored with a
+ * `stale-bar-event`. When nothing is closed yet there is nothing to lose, so a
+ * batch that starts before the open bar re-seeds.
+ *
  * @since 0.1
  * @example
  *     // import { onHistory } from "@invinite-org/chartlang-runtime";
@@ -56,11 +69,7 @@ export async function onHistory(state: RunnerState, bars: ReadonlyArray<Bar>): P
     // first bar does not land strictly after the last closed bar). A forward
     // continuation (all bars newer) is an append — hosts chunk history loads.
     const firstBar = bars[0];
-    if (
-        state.barIndex > 0 &&
-        firstBar !== undefined &&
-        firstBar.time <= state.mainStream.ohlcv.time.at(0)
-    ) {
+    if (firstBar !== undefined && overlapsProcessedBars(state, firstBar.time)) {
         resetStateForHistoryReseed(state);
     }
     const fromBar = state.barIndex;
@@ -76,7 +85,9 @@ export async function onHistory(state: RunnerState, bars: ReadonlyArray<Bar>): P
     const logs = state.emissions.logs;
     const diagnostics = state.emissions.diagnostics;
     for (const bar of bars) {
-        await onBarClose(state, bar, "history");
+        // Ignored bars only lead a batch, so their diagnostic already sits in
+        // the accumulator and there is no step to hoist.
+        if (!(await onBarClose(state, bar, "history"))) continue;
         plots.push(...state.emissions.plots);
         drawings.push(...state.emissions.drawings);
         alerts.push(...state.emissions.alerts);

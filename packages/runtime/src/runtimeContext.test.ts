@@ -58,6 +58,7 @@ function freshContext(barIndex = 0): RuntimeContext {
         emissions: freshEmissions(),
         barIndex: () => barIndex,
         isTick: false,
+        commits: true,
         drawingSlots: new Map(),
         drawingSubIdCounters: new Map(),
         drawingBucketCounters: { lines: 0, labels: 0, boxes: 0, polylines: 0, other: 0 },

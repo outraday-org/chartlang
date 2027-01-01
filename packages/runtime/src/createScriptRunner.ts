@@ -42,11 +42,7 @@ import {
     onBarTick as onBarTickImpl,
     onHistory as onHistoryImpl,
 } from "./execution/index.js";
-import {
-    appendSecondaryBar,
-    appendSecondaryHistory,
-    replaceSecondaryHead,
-} from "./execution/secondaryStream.js";
+import { reportStaleBarEvent } from "./execution/mainStep.js";
 import {
     createExternalSeriesSlots,
     isExternalSeriesFeed,
@@ -65,6 +61,7 @@ import { validateSnapshot } from "./persistentStateStore.validate.js";
 import {
     buildSecurityExprRunners,
     driveSecurityExpressions,
+    finalizeSecurityExpressions,
 } from "./request/securityExprRunner.js";
 import {
     FLAT_ORDER_POSITION,
@@ -72,7 +69,12 @@ import {
     type RuntimeContext,
 } from "./runtimeContext.js";
 import { type StateStore, inMemoryStateStore } from "./stateStore.js";
-import { type StreamState, createStreamState } from "./streamState.js";
+import {
+    type StreamState,
+    applyBarToStream,
+    createStreamState,
+    placeBarEvent,
+} from "./streamState.js";
 import { type AdapterSymInfo, createRuntimeViews, makeSymInfoView } from "./views/index.js";
 
 /**
@@ -123,7 +125,14 @@ export type RunnerState = {
      * top of every bar. @since 0.7
      */
     depErroredThisBar: boolean;
+    /** Index of the open bar, or of the next one: it counts CLOSED bars. */
     barIndex: number;
+    /**
+     * The last step was a tick, so the `state.*` slots hold writes the next
+     * step must not see.
+     * @since 1.22
+     */
+    hasTentativeState?: boolean;
     /**
      * The `CreateScriptRunnerArgs` this state was built from. Stashed by
      * {@link buildPrimaryState} so {@link resetStateForHistoryReseed} can
@@ -401,6 +410,17 @@ function resolveInitialExternalSeriesFeeds(
     return externalSeriesFeedsFromInputOverrides(manifest, inputOverrides);
 }
 
+async function closeMainBar(state: RunnerState, bar: Bar): Promise<void> {
+    if (!(await onBarCloseImpl(state, bar))) return;
+    await maybeSaveStateSnapshot(state, state.now(), state.persistenceIntervalMs);
+}
+
+async function tickMainBar(state: RunnerState, bar: Bar): Promise<void> {
+    // Only a tick that closed the bar before it is worth persisting.
+    if (!(await onBarTickImpl(state, bar))) return;
+    await maybeSaveStateSnapshot(state, state.now(), state.persistenceIntervalMs);
+}
+
 async function pushMainEvent(state: RunnerState, event: CandleEvent): Promise<void> {
     switch (event.kind) {
         case "history":
@@ -408,16 +428,18 @@ async function pushMainEvent(state: RunnerState, event: CandleEvent): Promise<vo
             return;
         case "close":
             if (event.forming === true) {
-                // Runs on a throwaway copy; a forming bar is never persisted.
-                state.holdsFormingBar = true;
+                // Runs on a throwaway copy, which commits an open bar and is
+                // never persisted, a throwing compute included.
+                if (placeBarEvent(state.mainStream, event.bar.time) !== "stale") {
+                    state.holdsFormingBar = true;
+                }
                 await onBarCloseImpl(state, event.bar, "forming");
                 return;
             }
-            await onBarCloseImpl(state, event.bar);
-            await maybeSaveStateSnapshot(state, state.now(), state.persistenceIntervalMs);
+            await closeMainBar(state, event.bar);
             return;
         case "tick":
-            await onBarTickImpl(state, event.bar);
+            await tickMainBar(state, event.bar);
             return;
     }
 }
@@ -439,26 +461,41 @@ function pushSecondaryEvent(state: RunnerState, streamKey: string, event: Candle
         pushUnknownSecondaryDiagnostic(state, streamKey);
         return;
     }
-    const ctx = state.runtimeContext;
     switch (event.kind) {
         case "history":
-            // History bars are finalised HTF closes: fill the buffer, then
-            // drive every registered runner once per bar in source order (a
-            // no-op until the main compute captures the callback).
-            appendSecondaryHistory(stream, event.bars);
-            for (const bar of event.bars) {
-                driveSecurityExpressions(ctx, streamKey, "close", bar);
-            }
+            for (const bar of event.bars)
+                stepSecondaryBar(state, streamKey, stream, bar, "history");
             return;
         case "close":
-            appendSecondaryBar(stream, event.bar);
-            driveSecurityExpressions(ctx, streamKey, "close", event.bar);
-            return;
         case "tick":
-            replaceSecondaryHead(stream, event.bar);
-            driveSecurityExpressions(ctx, streamKey, "tick", event.bar);
+            stepSecondaryBar(state, streamKey, stream, event.bar, event.kind);
             return;
     }
+}
+
+// The main stream's rules without a compute: a tick opens or revises the
+// stream's open bar, a close confirms or appends one, and every mounted
+// expression on the feed takes the same step.
+function stepSecondaryBar(
+    state: RunnerState,
+    streamKey: string,
+    stream: StreamState,
+    bar: Bar,
+    kind: CandleEvent["kind"],
+): void {
+    const ctx = state.runtimeContext;
+    const placement = placeBarEvent(stream, bar.time);
+    if (placement === "stale" && (kind !== "history" || stream.forming !== null)) {
+        reportStaleBarEvent(state, stream, streamKey, bar.time);
+        return;
+    }
+    if (placement === "supersedes") {
+        stream.forming = null;
+        finalizeSecurityExpressions(ctx, streamKey);
+    }
+    const step = { advance: placement !== "revises", commit: kind !== "tick" };
+    applyBarToStream(stream, bar, step);
+    driveSecurityExpressions(ctx, streamKey, step, bar);
 }
 
 function primaryOf(compiled: CompiledScriptObject | CompiledScriptBundle): CompiledScriptObject {
@@ -567,6 +604,7 @@ function buildPrimaryState(
             emissions,
             barIndex: () => state.barIndex,
             isTick: false,
+            commits: false,
             drawingSlots: new Map(),
             drawingSubIdCounters: new Map(),
             drawingBucketCounters: {
@@ -830,11 +868,10 @@ export function createScriptRunner(args: CreateScriptRunnerArgs): ScriptRunner {
             await onHistoryImpl(state, bars);
         },
         async onBarClose(bar) {
-            await onBarCloseImpl(state, bar);
-            await maybeSaveStateSnapshot(state, state.now(), state.persistenceIntervalMs);
+            await closeMainBar(state, bar);
         },
         async onBarTick(bar) {
-            await onBarTickImpl(state, bar);
+            await tickMainBar(state, bar);
         },
         async push(event) {
             if (event.streamKey === undefined) {

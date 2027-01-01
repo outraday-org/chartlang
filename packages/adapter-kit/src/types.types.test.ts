@@ -208,6 +208,7 @@ describe("type assertions", () => {
             | "multi-timeframe-not-supported"
             | "multi-symbol-not-supported"
             | "unknown-secondary-stream"
+            | "stale-bar-event"
             | "lookback-exceeded"
             | "drawing-budget-exceeded"
             | "dropped-by-policy"

@@ -257,7 +257,8 @@ export type ScenarioExternalSeriesEvent = {
 /**
  * Event stream mode for a scenario. Omitted means every candle is driven
  * through `onBarClose`. `initial-close-then-ticks` closes the first candle
- * to initialise the stream, then drives the remaining candles as ticks.
+ * to initialise the stream, then drives the remaining candles as ticks of ONE
+ * forming bar, the second candle's.
  *
  * @since 0.4
  * @stable
@@ -989,7 +990,11 @@ async function runOne(
                 secondaryIndexes.set(streamKey, secondaryIndex);
             }
             if (stream.kind === "initial-close-then-ticks" && eventIndex > 0) {
-                await pushRunnerEvent(runner, { kind: "tick", bar });
+                // A newer time would open a new bar: these ticks revise one.
+                await pushRunnerEvent(runner, {
+                    kind: "tick",
+                    bar: { ...bar, time: scenarioCandles[1]?.time ?? bar.time },
+                });
             } else {
                 await pushRunnerEvent(runner, { kind: "close", bar });
             }

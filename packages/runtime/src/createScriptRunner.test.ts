@@ -897,7 +897,7 @@ describe("createScriptRunner", () => {
 
         await runner.onHistory([makeBar(0)]);
         await runner.onBarClose({ ...makeBar(1), interval: "1D" });
-        await runner.onBarTick({ ...makeBar(1), interval: "1D", close: 102 });
+        await runner.onBarTick({ ...makeBar(2), interval: "1D", close: 102 });
 
         expect(seen).toEqual([
             {
@@ -1209,7 +1209,7 @@ describe("createScriptRunner", () => {
 
         await runner.push({ kind: "history", bars: [makeBar(0), makeBar(1)] });
         await runner.push({ kind: "close", bar: makeBar(2) });
-        await runner.push({ kind: "tick", bar: { ...makeBar(2), close: 103 } });
+        await runner.push({ kind: "tick", bar: { ...makeBar(3), close: 103 } });
 
         expect(seen).toEqual([100.5, 101.5, 102.5, 103]);
         await runner.dispose();
@@ -1256,7 +1256,7 @@ describe("createScriptRunner", () => {
         });
         await runner.push({
             kind: "tick",
-            bar: { ...makeBar(0), time: makeBar(0).time - 60_000, close: 213, interval: "1D" },
+            bar: { ...makeBar(0), time: makeBar(0).time, close: 213, interval: "1D" },
             streamKey: "1D",
         });
         await runner.push({ kind: "close", bar: makeBar(0) });
@@ -1347,7 +1347,7 @@ describe("createScriptRunner", () => {
         await runner.onBarClose(makeBar(0));
         runner.drain();
 
-        await runner.onBarTick({ ...makeBar(0), close: 101 });
+        await runner.onBarTick(makeBar(1));
 
         expect(runner.drain().diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
             "runtime-error-thrown",

@@ -146,6 +146,10 @@ The persistent-state snapshot stays at `snapshotVersion: 2`. Position state
 rides an **optional** `orderPosition` field per section whose absence means the
 flat position, so a pre-orders snapshot keeps loading unchanged.
 
+A snapshot taken while a bar is forming is `snapshotVersion: 3`. A runtime that
+does not know the forming bar refuses it and replays, instead of reading the
+open bar as a closed one. Every other snapshot stays at `2`.
+
 ## Compiler Support Window
 
 The chartlang compatibility model allows a compiler to support a sliding

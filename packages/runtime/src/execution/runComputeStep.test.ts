@@ -163,18 +163,18 @@ describe("runComputeStep — invoked via onBarClose", () => {
             apiVersion: 1,
             compute: ({ bar, state }) => {
                 const slot = state.float("p.chart.ts:1:1#0", 0);
-                slot.value = bar.close;
+                slot.value = bar.close.current;
             },
         });
         const runner = createScriptRunner({ compiled, capabilities: makeCapabilities() });
-        await runner.onBarClose(makeBar(5));
-        await runner.onBarTick(makeBar(7));
-        await runner.onBarClose(makeBar(9));
+        const committed = (): unknown =>
+            runner.exportSnapshot()?.primary.slots["p.chart.ts:1:1#0:state"];
+        await runner.onBarClose({ ...makeBar(5), time: 1 });
+        await runner.onBarTick({ ...makeBar(7), time: 2 });
+        expect(committed()).toMatchObject({ committed: 5 });
+        await runner.onBarClose({ ...makeBar(9), time: 2 });
+        expect(committed()).toMatchObject({ committed: 9 });
         await runner.dispose();
-        // Smoke-test: the runner completes; the tick should not have
-        // committed because resetTentativeStateSlots would have rolled
-        // it back. Verified end-to-end in state lifecycle suite.
-        expect(true).toBe(true);
     });
 });
 

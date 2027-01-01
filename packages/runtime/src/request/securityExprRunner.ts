@@ -20,9 +20,9 @@ import { advanceSeriesSlots, commitSeriesSlots, resetSeriesHeads } from "../stat
 import { inMemoryStateStore } from "../stateStore.js";
 import {
     type StreamState,
-    appendBarToStream,
+    type BarStep,
+    applyBarToStream,
     createStreamState,
-    replaceStreamHead,
 } from "../streamState.js";
 import { createRuntimeViews } from "../views/index.js";
 import { barFromStream, makeConstantStringSeries } from "./streamBars.js";
@@ -126,6 +126,7 @@ function buildExprContext(
         },
         barIndex: () => foldStream.ohlcv.close.length - 1,
         isTick: false,
+        commits: false,
         drawingSlots: new Map(),
         drawingSubIdCounters: new Map(),
         drawingBucketCounters: { lines: 0, labels: 0, boxes: 0, polylines: 0, other: 0 },
@@ -250,67 +251,82 @@ function sampleOutput(result: Series<number> | number): number {
     return typeof result === "number" ? result : result.current;
 }
 
-function evaluate(runner: SecurityExprRunner, callback: SecurityExpr, isTick: boolean): number {
+function evaluate(runner: SecurityExprRunner, callback: SecurityExpr, step: BarStep): number {
     const previous = ACTIVE_RUNTIME_CONTEXT.current;
     ACTIVE_RUNTIME_CONTEXT.current = runner.ctx;
-    runner.ctx.isTick = isTick;
+    runner.ctx.isTick = !step.advance;
+    runner.ctx.commits = step.commit;
     // `state.series` inside the callback accumulates on the HTF clock, so it
-    // advances/commits in lockstep with the fold stream — the same close/tick
+    // advances/commits in lockstep with the fold stream — the same step
     // discipline `runComputeBody` applies to the main compute.
-    if (isTick) resetSeriesHeads(runner.ctx);
-    else advanceSeriesSlots(runner.ctx);
+    if (step.advance) advanceSeriesSlots(runner.ctx);
+    else resetSeriesHeads(runner.ctx);
     try {
         return sampleOutput(callback(runner.foldBar));
     } finally {
-        if (!isTick) commitSeriesSlots(runner.ctx);
+        if (step.commit) commitSeriesSlots(runner.ctx);
         runner.ctx.isTick = false;
         ACTIVE_RUNTIME_CONTEXT.current = previous;
     }
 }
 
-function foldClose(runner: SecurityExprRunner, bar: Bar): void {
+function foldBar(runner: SecurityExprRunner, bar: Bar, step: BarStep): void {
     if (runner.callback === undefined) return;
-    appendBarToStream(runner.foldStream, bar);
-    runner.output.append(evaluate(runner, runner.callback, false));
+    applyBarToStream(runner.foldStream, bar, step);
+    const value = evaluate(runner, runner.callback, step);
+    if (!step.advance) {
+        runner.output.replaceHead(value);
+        return;
+    }
+    runner.output.append(value);
     runner.processedHtfCount += 1;
-}
-
-function foldTick(runner: SecurityExprRunner, bar: Bar): void {
-    if (runner.callback === undefined) return;
-    replaceStreamHead(runner.foldStream, bar);
-    runner.output.replaceHead(evaluate(runner, runner.callback, true));
 }
 
 /**
  * Drive every runner registered on the composite feed key `streamKey` for one
  * secondary event. `streamKey` is the `feedKey(symbol, interval)` the secondary
  * stream is registered under (and that `CandleEvent.streamKey` carries). A
- * `"close"` folds the bar into the fold stream and appends one sampled output;
- * a `"tick"` replaces the fold head and the output head without advancing
- * length. Runners whose callback is not yet captured are skipped — the first
+ * step that advances appends the bar to the fold stream and one sampled output;
+ * any other replaces both heads. Runners whose callback is not yet captured are
+ * skipped — the first
  * main compute replays their backlog via {@link captureAndCatchUp}.
  *
  * @since 0.7
  * @stable
  * @example
- *     // driveSecurityExpressions(ctx, "1W", "close", weeklyBar);
- *     const mode = "close";
- *     void mode;
+ *     // driveSecurityExpressions(ctx, "1W", { advance: true, commit: true }, weeklyBar);
+ *     const streamKey = "1W";
+ *     void streamKey;
  */
 export function driveSecurityExpressions(
     parent: RuntimeContext,
     streamKey: string,
-    mode: "close" | "tick",
+    step: BarStep,
     bar: Bar,
 ): void {
     const runners = parent.securityExprRunnersByFeed?.get(streamKey);
     if (runners === undefined) return;
-    for (const runner of runners) {
-        if (mode === "close") {
-            foldClose(runner, bar);
-        } else {
-            foldTick(runner, bar);
-        }
+    for (const runner of runners) foldBar(runner, bar, step);
+}
+
+/**
+ * Close the open bar of every runner on a feed with the values of its last
+ * tick: a newer bar arrived and its own close never did.
+ *
+ * @since 1.22
+ * @stable
+ * @example
+ *     // finalizeSecurityExpressions(ctx, "1W");
+ *     const streamKey = "1W";
+ *     void streamKey;
+ */
+export function finalizeSecurityExpressions(parent: RuntimeContext, streamKey: string): void {
+    for (const runner of parent.securityExprRunnersByFeed?.get(streamKey) ?? []) {
+        if (runner.callback === undefined) continue;
+        runner.foldStream.forming = null;
+        runner.output.replaceHead(
+            evaluate(runner, runner.callback, { advance: false, commit: true }),
+        );
     }
 }
 
@@ -336,7 +352,9 @@ export function captureAndCatchUp(
     const length = secondary.ohlcv.close.length;
     while (runner.processedHtfCount < length) {
         const age = length - 1 - runner.processedHtfCount;
-        foldClose(runner, barFromStream(secondary, age));
+        // Only the newest bar of the backlog can still be open.
+        const commit = age > 0 || secondary.forming === null;
+        foldBar(runner, barFromStream(secondary, age), { advance: true, commit });
     }
 }
 

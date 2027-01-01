@@ -159,8 +159,10 @@ declare function liveClosedBars(): AsyncIterable<Bar>;
 declare function liveTickBars(): AsyncIterable<Bar>;
 ```
 
-Use `history` for warm-up data, `close` when a bar is final, and `tick`
-when the still-open bar changes. Scripts that use tick state see every
+Use `history` for closed warm-up bars, `close` when a bar is final, and `tick`
+when the still-open bar changes. Every event of a bar carries that bar's start
+time: the first `tick` opens the bar and the `close` with the same time confirms
+it. The open bar does not belong into `history`. Scripts that use tick state see every
 `tick`; close-only scripts get deterministic final-bar behavior.
 
 For multi-timeframe data, tag secondary events with the requested

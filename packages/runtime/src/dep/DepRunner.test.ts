@@ -557,7 +557,7 @@ describe("runDepStep / runSiblingStep — additional cases", () => {
         });
         await runner.onBarClose(makeBar());
         runner.drain(); // discard close emissions
-        await runner.onBarTick(makeBar(2));
+        await runner.onBarTick({ ...makeBar(2), time: 1 });
         const drained = runner.drain();
         // Primary's emissions were cleared due to dep halt.
         expect(drained.plots.find((p) => p.title === "out")).toBeUndefined();

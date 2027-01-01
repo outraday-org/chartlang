@@ -150,7 +150,7 @@ describe("createScriptRunner — host-supplied bar close reaches time.timeClose"
             compiled: probe(sink, undefined, committed),
             capabilities: makeCapabilities(),
         });
-        await runner.onBarClose(dailyBar(REGULAR_START, REGULAR_CLOSE));
+        await runner.onBarTick(dailyBar(REGULAR_START, REGULAR_CLOSE));
         // The venue turned out to be on a shortened schedule: the still-forming
         // bar is restated with an earlier close.
         const revised = Date.UTC(2024, 10, 27, 18);

@@ -1875,6 +1875,46 @@ function resolveBarPoint(time3, interval, currentTime, offset, price2) {
   return { time: currentTime + offset * spacing, price: p };
 }
 
+// ../runtime/dist/bufferSnapshot.js
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function isInteger(value) {
+  return typeof value === "number" && Number.isInteger(value);
+}
+function finiteOrNull(value) {
+  return Number.isFinite(value) ? value : null;
+}
+function restoreNumber(value) {
+  if (value === null)
+    return Number.NaN;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+function isBufferSnapshot(value) {
+  if (!isRecord(value))
+    return false;
+  if (!isInteger(value.headIndex) || !isInteger(value.filled))
+    return false;
+  return Array.isArray(value.values) && value.values.every((entry) => entry === null || typeof entry === "number" && Number.isFinite(entry));
+}
+function serialiseBuffer(buffer) {
+  const snapshot6 = buffer.serialiseSnapshotBuffer();
+  return {
+    headIndex: snapshot6.headIndex,
+    filled: snapshot6.filled,
+    values: snapshot6.values
+  };
+}
+function restoreBuffer(snapshot6, capacity) {
+  const buffer = new Float64RingBuffer(capacity);
+  try {
+    buffer.restoreFromSnapshotBuffer(snapshot6);
+    return buffer;
+  } catch {
+    return null;
+  }
+}
+
 // ../runtime/dist/streamState.js
 function deriveBarSources(rawBar) {
   return {
@@ -1999,7 +2039,9 @@ function createStreamState(args) {
     bar,
     seriesViews,
     taSlots: /* @__PURE__ */ new Map(),
+    forming: null,
     serialiseSnapshot() {
+      const { forming } = stream;
       const close2 = ohlcv.close.serialiseSnapshotBuffer();
       const buffers = rawBuffers(ohlcv);
       return Object.freeze({
@@ -2013,7 +2055,13 @@ function createStreamState(args) {
           low: buffers.low.serialiseSnapshotBuffer().values,
           close: close2.values,
           volume: buffers.volume.serialiseSnapshotBuffer().values
-        })
+        }),
+        ...forming === null ? {} : {
+          forming: Object.freeze({
+            time: forming.time,
+            closedTime: finiteOrNull(forming.closedTime)
+          })
+        }
       });
     },
     restoreFromSnapshot(snapshot6) {
@@ -2031,6 +2079,10 @@ function createStreamState(args) {
       bar.interval = snapshot6.interval;
       bar.closeTime = void 0;
       bar.vwap = void 0;
+      stream.forming = snapshot6.forming === void 0 ? null : {
+        time: snapshot6.forming.time,
+        closedTime: snapshot6.forming.closedTime ?? Number.NaN
+      };
     }
   };
   return stream;
@@ -2057,10 +2109,6 @@ function appendBarToStream(stream, rawBar) {
   bar.closeTime = resolveHostCloseTime(rawBar, rawBar.time);
 }
 function replaceStreamHead(stream, rawBar) {
-  if (stream.ohlcv.close.length === 0) {
-    appendBarToStream(stream, rawBar);
-    return;
-  }
   const values = deriveBarSources(rawBar);
   const vwap2 = resolveHostVwap(rawBar);
   const { ohlcv, bar } = stream;
@@ -2094,8 +2142,38 @@ function replaceTickHead(stream, rawBar) {
   ohlcv.hlc3.replaceHead(values.hlc3);
   ohlcv.ohlc4.replaceHead(values.ohlc4);
   ohlcv.hlcc4.replaceHead(values.hlcc4);
+  bar.symbol = rawBar.symbol;
+  bar.interval = rawBar.interval;
   bar.vwap = vwap2;
   bar.closeTime = resolveHostCloseTime(rawBar, bar.time);
+}
+function lastClosedTime(stream) {
+  return stream.forming === null ? stream.ohlcv.time.at(0) : stream.forming.closedTime;
+}
+function placeBarEvent(stream, time3) {
+  const { forming } = stream;
+  if (forming !== null) {
+    if (time3 === forming.time)
+      return "revises";
+    return time3 > forming.time ? "supersedes" : "stale";
+  }
+  if (stream.ohlcv.time.length === 0)
+    return "opens";
+  return time3 > stream.ohlcv.time.at(0) ? "opens" : "stale";
+}
+function applyBarToStream(stream, rawBar, step2) {
+  if (step2.advance) {
+    const closedTime = lastClosedTime(stream);
+    appendBarToStream(stream, rawBar);
+    stream.forming = step2.commit ? null : { time: rawBar.time, closedTime };
+    return;
+  }
+  if (!step2.commit) {
+    replaceTickHead(stream, rawBar);
+    return;
+  }
+  replaceStreamHead(stream, rawBar);
+  stream.forming = null;
 }
 function updateFallbackViewport(stream, limit = 100) {
   const length = stream.ohlcv.time.length;
@@ -2129,46 +2207,6 @@ function inMemoryStateStore() {
       store.clear();
     }
   };
-}
-
-// ../runtime/dist/bufferSnapshot.js
-function isRecord(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function isInteger(value) {
-  return typeof value === "number" && Number.isInteger(value);
-}
-function finiteOrNull(value) {
-  return Number.isFinite(value) ? value : null;
-}
-function restoreNumber(value) {
-  if (value === null)
-    return Number.NaN;
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-function isBufferSnapshot(value) {
-  if (!isRecord(value))
-    return false;
-  if (!isInteger(value.headIndex) || !isInteger(value.filled))
-    return false;
-  return Array.isArray(value.values) && value.values.every((entry) => entry === null || typeof entry === "number" && Number.isFinite(entry));
-}
-function serialiseBuffer(buffer) {
-  const snapshot6 = buffer.serialiseSnapshotBuffer();
-  return {
-    headIndex: snapshot6.headIndex,
-    filled: snapshot6.filled,
-    values: snapshot6.values
-  };
-}
-function restoreBuffer(snapshot6, capacity) {
-  const buffer = new Float64RingBuffer(capacity);
-  try {
-    buffer.restoreFromSnapshotBuffer(snapshot6);
-    return buffer;
-  } catch {
-    return null;
-  }
 }
 
 // ../runtime/dist/state/arrayReductions.js
@@ -2500,6 +2538,7 @@ function restoreObjectSeriesSlot(buffer, committedHead, kind) {
 }
 function advanceObjectSeriesSlot(slot) {
   slot.buffer.append(slot.buffer.defaultValue);
+  slot.committedHead = slot.buffer.defaultValue;
 }
 function commitObjectSeriesSlot(slot) {
   slot.committedHead = slot.buffer.at(0);
@@ -2550,6 +2589,7 @@ function restoreSeriesSlot(buffer, committedHead) {
 }
 function advanceSeriesSlot(slot) {
   slot.buffer.append(Number.NaN);
+  slot.committedHead = Number.NaN;
 }
 function commitSeriesSlot(slot) {
   slot.committedHead = slot.buffer.at(0);
@@ -2972,9 +3012,6 @@ function getOrAllocate(name, slotId, init, tickPersistent) {
   }
   const stored = ctx.stateStore.get(key);
   const slot = new StateSlot(stored?.committed ?? init, tickPersistent);
-  if (stored !== void 0) {
-    slot.tentative = stored.tentative;
-  }
   ctx.stateSlots.set(key, slot);
   return asMutableSlot(slot);
 }
@@ -3556,6 +3593,7 @@ function buildExprContext(parent, slotId, foldStream) {
     },
     barIndex: () => foldStream.ohlcv.close.length - 1,
     isTick: false,
+    commits: false,
     drawingSlots: /* @__PURE__ */ new Map(),
     drawingSubIdCounters: /* @__PURE__ */ new Map(),
     drawingBucketCounters: { lines: 0, labels: 0, boxes: 0, polylines: 0, other: 0 },
@@ -3630,46 +3668,49 @@ function buildSecurityExprRunners(manifest, parent, capacity) {
 function sampleOutput(result) {
   return typeof result === "number" ? result : result.current;
 }
-function evaluate(runner, callback, isTick) {
+function evaluate(runner, callback, step2) {
   const previous = ACTIVE_RUNTIME_CONTEXT.current;
   ACTIVE_RUNTIME_CONTEXT.current = runner.ctx;
-  runner.ctx.isTick = isTick;
-  if (isTick)
-    resetSeriesHeads(runner.ctx);
-  else
+  runner.ctx.isTick = !step2.advance;
+  runner.ctx.commits = step2.commit;
+  if (step2.advance)
     advanceSeriesSlots(runner.ctx);
+  else
+    resetSeriesHeads(runner.ctx);
   try {
     return sampleOutput(callback(runner.foldBar));
   } finally {
-    if (!isTick)
+    if (step2.commit)
       commitSeriesSlots(runner.ctx);
     runner.ctx.isTick = false;
     ACTIVE_RUNTIME_CONTEXT.current = previous;
   }
 }
-function foldClose(runner, bar) {
+function foldBar(runner, bar, step2) {
   if (runner.callback === void 0)
     return;
-  appendBarToStream(runner.foldStream, bar);
-  runner.output.append(evaluate(runner, runner.callback, false));
+  applyBarToStream(runner.foldStream, bar, step2);
+  const value = evaluate(runner, runner.callback, step2);
+  if (!step2.advance) {
+    runner.output.replaceHead(value);
+    return;
+  }
+  runner.output.append(value);
   runner.processedHtfCount += 1;
 }
-function foldTick(runner, bar) {
-  if (runner.callback === void 0)
-    return;
-  replaceStreamHead(runner.foldStream, bar);
-  runner.output.replaceHead(evaluate(runner, runner.callback, true));
-}
-function driveSecurityExpressions(parent, streamKey, mode, bar) {
+function driveSecurityExpressions(parent, streamKey, step2, bar) {
   const runners = parent.securityExprRunnersByFeed?.get(streamKey);
   if (runners === void 0)
     return;
-  for (const runner of runners) {
-    if (mode === "close") {
-      foldClose(runner, bar);
-    } else {
-      foldTick(runner, bar);
-    }
+  for (const runner of runners)
+    foldBar(runner, bar, step2);
+}
+function finalizeSecurityExpressions(parent, streamKey) {
+  for (const runner of parent.securityExprRunnersByFeed?.get(streamKey) ?? []) {
+    if (runner.callback === void 0)
+      continue;
+    runner.foldStream.forming = null;
+    runner.output.replaceHead(evaluate(runner, runner.callback, { advance: false, commit: true }));
   }
 }
 function captureAndCatchUp(runner, expr, secondary) {
@@ -3678,7 +3719,8 @@ function captureAndCatchUp(runner, expr, secondary) {
   const length = secondary.ohlcv.close.length;
   while (runner.processedHtfCount < length) {
     const age = length - 1 - runner.processedHtfCount;
-    foldClose(runner, barFromStream(secondary, age));
+    const commit = age > 0 || secondary.forming === null;
+    foldBar(runner, barFromStream(secondary, age), { advance: true, commit });
   }
 }
 function ascendingValues(buffer) {
@@ -3965,6 +4007,9 @@ function createDepOutputStore(args) {
     push(producerId, title, value) {
       lookup(producerId, title).buffer.append(value);
     },
+    replaceHead(producerId, title, value) {
+      lookup(producerId, title).buffer.replaceHead(value);
+    },
     read(producerId, title) {
       return lookup(producerId, title).view;
     },
@@ -4073,6 +4118,7 @@ var DIAGNOSTIC_CODE_PRESENCE = {
   "multi-timeframe-not-supported": true,
   "multi-symbol-not-supported": true,
   "unknown-secondary-stream": true,
+  "stale-bar-event": true,
   "lookback-exceeded": true,
   "drawing-budget-exceeded": true,
   "dropped-by-policy": true,
@@ -8823,7 +8869,7 @@ function supportResistanceZones(slotId, opts) {
     slot = freshSlot(ctx, slotId, opts);
   slot.symbol = bar.symbol;
   slot.interval = bar.interval;
-  if (ctx.isTick)
+  if (!ctx.commits)
     return slot.outputs;
   const close2 = {
     time: bar.time,
@@ -18529,6 +18575,15 @@ function buildComputeContext(state2) {
 }
 
 // ../runtime/dist/execution/runComputeStep.js
+function clearRenderableEmissions(state2) {
+  state2.emissions.plots = [];
+  state2.emissions.drawings = [];
+  state2.emissions.alerts = [];
+  state2.emissions.alertConditions = [];
+  state2.emissions.orders = [];
+  state2.runtimeContext.pendingOrders = [];
+  state2.emissions.logs = [];
+}
 function resetBarEmissions(state2) {
   state2.emissions.plots = [];
   state2.emissions.drawings = [];
@@ -18546,44 +18601,43 @@ function resetBarEmissions(state2) {
   state2.runtimeContext.logBudget = 0;
   state2.runtimeContext.logBudgetExceededDiagnosed = false;
 }
+function commitSlots(state2) {
+  const ctx = state2.runtimeContext;
+  commitStateSlots(ctx);
+  flushStateSlots(ctx);
+  commitSeriesSlots(ctx);
+  commitObjectSeriesSlots(ctx);
+  commitArraySlots(ctx);
+  commitMapSlots(ctx);
+}
 async function runComputeBody(args) {
-  const { state: state2, eventKind, isTick } = args;
+  const { state: state2, eventKind, advance: advance2, commit } = args;
   ACTIVE_RUNTIME_CONTEXT.current = state2.runtimeContext;
-  state2.runtimeContext.isTick = isTick;
+  state2.runtimeContext.isTick = !advance2;
+  state2.runtimeContext.commits = commit;
   let outcome = { kind: "ok" };
   try {
     resetSubIdCounters(state2.runtimeContext);
-    if (isTick) {
+    if (state2.hasTentativeState === true) {
       resetTentativeStateSlots(state2.runtimeContext);
-      resetSeriesHeads(state2.runtimeContext);
-      resetObjectSeriesHeads(state2.runtimeContext);
       resetTentativeArraySlots(state2.runtimeContext);
       resetTentativeMapSlots(state2.runtimeContext);
-    } else {
+    }
+    state2.hasTentativeState = !commit;
+    if (advance2) {
       advanceSeriesSlots(state2.runtimeContext);
       advanceObjectSeriesSlots(state2.runtimeContext);
+    } else {
+      resetSeriesHeads(state2.runtimeContext);
+      resetObjectSeriesHeads(state2.runtimeContext);
     }
     refreshRuntimeViews(state2, eventKind);
     try {
       await Promise.resolve(state2.compute(buildComputeContext(state2)));
-      if (!isTick) {
-        commitStateSlots(state2.runtimeContext);
-        flushStateSlots(state2.runtimeContext);
-        commitSeriesSlots(state2.runtimeContext);
-        commitObjectSeriesSlots(state2.runtimeContext);
-        commitArraySlots(state2.runtimeContext);
-        commitMapSlots(state2.runtimeContext);
-      }
     } catch (err) {
       if (!isRuntimeErrorHalt(err))
         throw err;
-      state2.emissions.plots = [];
-      state2.emissions.drawings = [];
-      state2.emissions.alerts = [];
-      state2.emissions.alertConditions = [];
-      state2.emissions.orders = [];
-      state2.runtimeContext.pendingOrders = [];
-      state2.emissions.logs = [];
+      clearRenderableEmissions(state2);
       pushDiagnostic(state2.emissions, {
         kind: "diagnostic",
         severity: "error",
@@ -18595,11 +18649,12 @@ async function runComputeBody(args) {
       outcome = { kind: "halt", message: err.message };
     }
   } finally {
-    if (isTick)
-      state2.runtimeContext.isTick = false;
+    if (commit)
+      commitSlots(state2);
+    state2.runtimeContext.isTick = false;
     ACTIVE_RUNTIME_CONTEXT.current = null;
   }
-  if (!isTick && !state2.depErroredThisBar) {
+  if (commit && !state2.depErroredThisBar) {
     foldConfirmedOrders(state2.runtimeContext);
   }
   return outcome;
@@ -18624,14 +18679,15 @@ function resetEmissions(emissions) {
 function producerIdOf(runner) {
   return runner.kind === "dep" ? runner.localId : runner.exportName;
 }
-function applyDepEmissionPolicy(runner, parentEmissions, depOutputStore) {
+function applyDepEmissionPolicy(runner, parentEmissions, depOutputStore, advance2 = true) {
+  const write = advance2 ? depOutputStore.push : depOutputStore.replaceHead;
   const producerId = producerIdOf(runner);
   const declared = new Set(runner.declaredOutputs);
   const pushedTitles = /* @__PURE__ */ new Set();
   for (const plot3 of runner.emissions.plots) {
     const title = plot3.title;
     if (declared.has(title)) {
-      depOutputStore.push(producerId, title, plot3.value ?? Number.NaN);
+      write(producerId, title, plot3.value ?? Number.NaN);
       pushedTitles.add(title);
     } else if (runner.kind === "dep") {
       const diag = {
@@ -18687,7 +18743,7 @@ function applyDepEmissionPolicy(runner, parentEmissions, depOutputStore) {
   }
   for (const title of declared) {
     if (!pushedTitles.has(title)) {
-      depOutputStore.push(producerId, title, Number.NaN);
+      write(producerId, title, Number.NaN);
     }
   }
   resetEmissions(runner.emissions);
@@ -18770,6 +18826,7 @@ function buildSubRunnerState(args, slotIdPrefix, isDep) {
       emissions,
       barIndex: () => state2.barIndex,
       isTick: false,
+      commits: false,
       drawingSlots: /* @__PURE__ */ new Map(),
       drawingSubIdCounters: /* @__PURE__ */ new Map(),
       drawingBucketCounters: {
@@ -18867,22 +18924,22 @@ function siblingRunnerLike(sib) {
     emissions: sib.state.emissions
   };
 }
-async function executeSubStep(state2, eventKind, isTick) {
-  advanceExternalSeriesFeeds(state2.runtimeContext.externalSeriesSlots, state2.runtimeContext.externalSeriesFeeds, state2.barIndex, isTick);
+async function executeSubStep(state2, eventKind, step2) {
+  advanceExternalSeriesFeeds(state2.runtimeContext.externalSeriesSlots, state2.runtimeContext.externalSeriesFeeds, state2.barIndex, !step2.advance);
   resetBarEmissions(state2);
   try {
-    const outcome = await runComputeBody({ state: state2, eventKind, isTick });
+    const outcome = await runComputeBody({ state: state2, eventKind, ...step2 });
     return outcome.kind === "halt" ? { halted: true, message: outcome.message } : { halted: false, message: "" };
   } catch (err) {
     const message2 = err instanceof Error ? err.message : String(err);
     return { halted: true, message: message2 };
   }
 }
-async function runDepStep(dep, parentState, rawBar, eventKind, isTick) {
+async function runDepStep(dep, parentState, eventKind, step2) {
   if (parentState.depOutputStore === null) {
     throw new Error("runDepStep called on a runner with no dep output store");
   }
-  const result = await executeSubStep(dep.state, eventKind, isTick);
+  const result = await executeSubStep(dep.state, eventKind, step2);
   if (result.halted) {
     pushDiagnostic(dep.state.emissions, {
       kind: "diagnostic",
@@ -18894,16 +18951,16 @@ async function runDepStep(dep, parentState, rawBar, eventKind, isTick) {
     });
     parentState.depErroredThisBar = true;
   }
-  if (!isTick) {
+  if (step2.commit) {
     dep.state.barIndex += 1;
   }
-  applyDepEmissionPolicy(depRunnerLike(dep), parentState.emissions, parentState.depOutputStore);
+  applyDepEmissionPolicy(depRunnerLike(dep), parentState.emissions, parentState.depOutputStore, step2.advance);
 }
-async function runSiblingStep(sibling, parentState, rawBar, eventKind, isTick) {
+async function runSiblingStep(sibling, parentState, eventKind, step2) {
   if (parentState.depOutputStore === null) {
     throw new Error("runSiblingStep called on a runner with no dep output store");
   }
-  const result = await executeSubStep(sibling.state, eventKind, isTick);
+  const result = await executeSubStep(sibling.state, eventKind, step2);
   if (result.halted) {
     pushDiagnostic(sibling.state.emissions, {
       kind: "diagnostic",
@@ -18914,10 +18971,10 @@ async function runSiblingStep(sibling, parentState, rawBar, eventKind, isTick) {
       bar: sibling.state.barIndex
     });
   }
-  if (!isTick) {
+  if (step2.commit) {
     sibling.state.barIndex += 1;
   }
-  applyDepEmissionPolicy(siblingRunnerLike(sibling), parentState.emissions, parentState.depOutputStore);
+  applyDepEmissionPolicy(siblingRunnerLike(sibling), parentState.emissions, parentState.depOutputStore, step2.advance);
 }
 
 // ../runtime/dist/dep/depOutput.js
@@ -19045,71 +19102,111 @@ function dispose(state2) {
   counters.other = 0;
 }
 
-// ../runtime/dist/execution/onBarClose.js
-function clearVisualEmissions(state2) {
-  state2.emissions.plots = [];
-  state2.emissions.drawings = [];
-  state2.emissions.alerts = [];
-  state2.emissions.alertConditions = [];
-  state2.emissions.orders = [];
-  state2.runtimeContext.pendingOrders = [];
-  state2.emissions.logs = [];
-}
-async function onBarClose(state2, rawBar, eventKind = "close") {
-  appendBarToStream(state2.mainStream, rawBar);
-  advanceExternalSeriesFeeds(state2.runtimeContext.externalSeriesSlots, state2.runtimeContext.externalSeriesFeeds, state2.barIndex, false);
+// ../runtime/dist/execution/mainStep.js
+async function runMainStep(state2, eventKind, step2) {
+  advanceExternalSeriesFeeds(state2.runtimeContext.externalSeriesSlots, state2.runtimeContext.externalSeriesFeeds, state2.barIndex, !step2.advance);
   updateFallbackViewport(state2.mainStream);
   state2.depErroredThisBar = false;
   resetBarEmissions(state2);
   state2.depOutputStore?.beginBar();
   for (const dep of state2.depRunners) {
-    await runDepStep(dep, state2, rawBar, eventKind, false);
+    await runDepStep(dep, state2, eventKind, step2);
   }
   for (const sibling of state2.siblingRunners) {
-    await runSiblingStep(sibling, state2, rawBar, eventKind, false);
+    await runSiblingStep(sibling, state2, eventKind, step2);
   }
-  await runComputeBody({ state: state2, eventKind, isTick: false });
+  await runComputeBody({ state: state2, eventKind, ...step2 });
   if (state2.depErroredThisBar) {
-    clearVisualEmissions(state2);
+    clearRenderableEmissions(state2);
   }
-  state2.barIndex += 1;
+  if (step2.commit)
+    state2.barIndex += 1;
+}
+async function finalizeFormingBar(state2, newerBar, eventKind, step2) {
+  state2.mainStream.forming = null;
+  await runMainStep(state2, "close", { advance: false, commit: true });
+  const closed = { ...state2.emissions };
+  applyBarToStream(state2.mainStream, newerBar, step2);
+  await runMainStep(state2, eventKind, step2);
+  const now = state2.emissions;
+  now.plots = [...closed.plots, ...now.plots];
+  now.drawings = [...closed.drawings, ...now.drawings];
+  now.alerts = [...closed.alerts, ...now.alerts];
+  now.alertConditions = [...closed.alertConditions ?? [], ...now.alertConditions ?? []];
+  now.orders = [...closed.orders, ...now.orders];
+  now.logs = [...closed.logs, ...now.logs];
+  now.diagnostics = [...closed.diagnostics, ...now.diagnostics];
+  now.fromBar = closed.fromBar;
+}
+function reportStaleBarEvent(state2, stream, streamKey, time3) {
+  const key = `stale-bar-event|${streamKey ?? ""}|${time3}`;
+  if (state2.runtimeContext.diagnosedRequestKeys.has(key))
+    return;
+  state2.runtimeContext.diagnosedRequestKeys.add(key);
+  const where = streamKey === null ? "the main stream" : `secondary stream "${streamKey}"`;
+  const reason = stream.forming !== null && !(time3 <= stream.forming.closedTime) ? `the forming bar is ${stream.forming.time}` : `the last closed bar is ${lastClosedTime(stream)}`;
+  pushDiagnostic(state2.emissions, {
+    kind: "diagnostic",
+    severity: "warning",
+    code: "stale-bar-event",
+    message: `Bar event at ${time3} on ${where} was ignored: ${reason}`,
+    slotId: null,
+    bar: state2.barIndex
+  });
+}
+
+// ../runtime/dist/execution/onBarClose.js
+var CLOSES_NEW = Object.freeze({ advance: true, commit: true });
+var CONFIRMS = Object.freeze({ advance: false, commit: true });
+async function onBarClose(state2, rawBar, eventKind = "close") {
+  const stream = state2.mainStream;
+  const placement = placeBarEvent(stream, rawBar.time);
+  if (placement === "stale" && (eventKind !== "history" || stream.forming !== null)) {
+    reportStaleBarEvent(state2, stream, null, rawBar.time);
+    return false;
+  }
+  const step2 = placement === "revises" ? CONFIRMS : CLOSES_NEW;
+  if (placement === "supersedes") {
+    await finalizeFormingBar(state2, rawBar, eventKind, step2);
+    return true;
+  }
+  applyBarToStream(stream, rawBar, step2);
+  await runMainStep(state2, eventKind, step2);
+  return true;
 }
 
 // ../runtime/dist/execution/onBarTick.js
-function clearVisualEmissions2(state2) {
-  state2.emissions.plots = [];
-  state2.emissions.drawings = [];
-  state2.emissions.alerts = [];
-  state2.emissions.alertConditions = [];
-  state2.emissions.orders = [];
-  state2.runtimeContext.pendingOrders = [];
-  state2.emissions.logs = [];
-}
+var OPENS = Object.freeze({ advance: true, commit: false });
+var REVISES = Object.freeze({ advance: false, commit: false });
 async function onBarTick(state2, rawBar) {
-  replaceTickHead(state2.mainStream, rawBar);
-  advanceExternalSeriesFeeds(state2.runtimeContext.externalSeriesSlots, state2.runtimeContext.externalSeriesFeeds, state2.barIndex, true);
-  updateFallbackViewport(state2.mainStream);
-  state2.depErroredThisBar = false;
-  resetBarEmissions(state2);
-  state2.depOutputStore?.beginBar();
-  for (const dep of state2.depRunners) {
-    await runDepStep(dep, state2, rawBar, "tick", true);
+  const stream = state2.mainStream;
+  const placement = placeBarEvent(stream, rawBar.time);
+  if (placement === "stale") {
+    reportStaleBarEvent(state2, stream, null, rawBar.time);
+    return false;
   }
-  for (const sibling of state2.siblingRunners) {
-    await runSiblingStep(sibling, state2, rawBar, "tick", true);
+  const step2 = placement === "revises" ? REVISES : OPENS;
+  if (placement === "supersedes") {
+    await finalizeFormingBar(state2, rawBar, "tick", step2);
+    return true;
   }
-  await runComputeBody({ state: state2, eventKind: "tick", isTick: true });
-  if (state2.depErroredThisBar) {
-    clearVisualEmissions2(state2);
-  }
+  applyBarToStream(stream, rawBar, step2);
+  await runMainStep(state2, "tick", step2);
+  return false;
 }
 
 // ../runtime/dist/execution/onHistory.js
+function overlapsProcessedBars(state2, time3) {
+  if (state2.barIndex > 0)
+    return time3 <= lastClosedTime(state2.mainStream);
+  const { forming } = state2.mainStream;
+  return forming !== null && time3 < forming.time;
+}
 async function onHistory(state2, bars) {
   if (bars.length === 0)
     return;
   const firstBar = bars[0];
-  if (state2.barIndex > 0 && firstBar !== void 0 && firstBar.time <= state2.mainStream.ohlcv.time.at(0)) {
+  if (firstBar !== void 0 && overlapsProcessedBars(state2, firstBar.time)) {
     resetStateForHistoryReseed(state2);
   }
   const fromBar = state2.barIndex;
@@ -19121,7 +19218,8 @@ async function onHistory(state2, bars) {
   const logs = state2.emissions.logs;
   const diagnostics = state2.emissions.diagnostics;
   for (const bar of bars) {
-    await onBarClose(state2, bar, "history");
+    if (!await onBarClose(state2, bar, "history"))
+      continue;
     plots.push(...state2.emissions.plots);
     drawings.push(...state2.emissions.drawings);
     alerts.push(...state2.emissions.alerts);
@@ -19138,19 +19236,6 @@ async function onHistory(state2, bars) {
   state2.emissions.logs = logs;
   state2.emissions.diagnostics = diagnostics;
   state2.emissions.fromBar = fromBar;
-}
-
-// ../runtime/dist/execution/secondaryStream.js
-function appendSecondaryBar(stream, rawBar) {
-  appendBarToStream(stream, rawBar);
-}
-function replaceSecondaryHead(stream, rawBar) {
-  replaceStreamHead(stream, rawBar);
-}
-function appendSecondaryHistory(stream, bars) {
-  for (const bar of bars) {
-    appendBarToStream(stream, bar);
-  }
 }
 
 // ../runtime/dist/persistentStateStore.validate.js
@@ -19181,12 +19266,20 @@ function isBarIndex(value) {
 function isBufferArray(value) {
   return Array.isArray(value) && value.every((entry) => entry === null || isSnapshotNumber(entry));
 }
+function isFormingBar(value) {
+  if (!isRecord2(value) || !isSnapshotNumber(value.time))
+    return false;
+  const { closedTime } = value;
+  return closedTime === null || isSnapshotNumber(closedTime) && closedTime < value.time;
+}
 function isStreamSnapshot(value) {
   if (!isRecord2(value))
     return false;
   if (typeof value.interval !== "string")
     return false;
   if (!Number.isInteger(value.headIndex) || !Number.isInteger(value.filled))
+    return false;
+  if (value.forming !== void 0 && !isFormingBar(value.forming))
     return false;
   const buffers = value.buffers;
   if (!isRecord2(buffers))
@@ -19256,7 +19349,7 @@ function isRunnerSnapshotMap(value) {
 function validateSnapshot(snap) {
   if (!isRecord2(snap))
     return false;
-  if (snap.snapshotVersion !== 2)
+  if (snap.snapshotVersion !== 2 && snap.snapshotVersion !== 3)
     return false;
   if (!isBarIndex(snap.barIndex))
     return false;
@@ -19264,7 +19357,11 @@ function validateSnapshot(snap) {
     return false;
   if (!isRecord2(snap.streams))
     return false;
-  if (!Object.values(snap.streams).every((stream) => isStreamSnapshot(stream)))
+  const streams = Object.values(snap.streams);
+  if (!streams.every((stream) => isStreamSnapshot(stream)))
+    return false;
+  const holdsOpenBar = streams.some((stream) => stream.forming !== void 0);
+  if (holdsOpenBar !== (snap.snapshotVersion === 3))
     return false;
   if ("primary" in snap) {
     if (!isRunnerSnapshot(snap.primary))
@@ -19744,16 +19841,20 @@ function captureDependencies(state2) {
   }
   return Object.freeze(out);
 }
+function confirmedBarTime(stream) {
+  return stream.forming === null ? stream.bar.time : finiteOrNull(stream.forming.closedTime) ?? 0;
+}
 function captureStateSnapshot(state2, savedAt) {
   const streams = captureStreams(state2);
   const siblings = captureSiblings(state2);
   const dependencies = captureDependencies(state2);
+  const holdsOpenBar = Object.values(streams).some((stream) => stream.forming !== void 0);
   const candidate = {
-    lastBarTime: state2.mainStream.bar.time,
+    lastBarTime: confirmedBarTime(state2.mainStream),
     barIndex: state2.barIndex - 1,
     streams,
     savedAt,
-    snapshotVersion: 2,
+    snapshotVersion: holdsOpenBar ? 3 : 2,
     primary: {
       slots: primarySectionSlots(state2),
       ...orderPositionSection(state2.runtimeContext)
@@ -19860,7 +19961,7 @@ function restoreStateSnapshot(state2, snapshot6) {
         if (slot.kind === "ta.supportResistanceZones" && slot.interval !== null && slot.interval !== mainSnapshot.interval) {
           throw new SnapshotError("support-resistance-snapshot-stream-mismatch");
         }
-      if (stagedMain.bar.time !== snapshot6.lastBarTime)
+      if (confirmedBarTime(stagedMain) !== snapshot6.lastBarTime)
         throw new SnapshotError("support-resistance-snapshot-clock-mismatch");
       for (const [key, secondary] of state2.runtimeContext.secondaryStreams) {
         const secondarySnapshot = snapshot6.streams[key];
@@ -19890,7 +19991,9 @@ function restoreStateSnapshot(state2, snapshot6) {
   state2.barIndex = Math.max(state2.barIndex, snapshot6.barIndex + 1);
   for (const runner of subRunners) {
     runner.state.barIndex = state2.barIndex;
+    runner.state.hasTentativeState = true;
   }
+  state2.hasTentativeState = true;
   if (stream !== void 0) {
     state2.mainStream.restoreFromSnapshot(stream);
   }
@@ -20031,6 +20134,16 @@ function resolveInitialExternalSeriesFeeds(args, manifest, inputOverrides) {
   }
   return externalSeriesFeedsFromInputOverrides2(manifest, inputOverrides);
 }
+async function closeMainBar(state2, bar) {
+  if (!await onBarClose(state2, bar))
+    return;
+  await maybeSaveStateSnapshot(state2, state2.now(), state2.persistenceIntervalMs);
+}
+async function tickMainBar(state2, bar) {
+  if (!await onBarTick(state2, bar))
+    return;
+  await maybeSaveStateSnapshot(state2, state2.now(), state2.persistenceIntervalMs);
+}
 async function pushMainEvent(state2, event) {
   switch (event.kind) {
     case "history":
@@ -20038,15 +20151,16 @@ async function pushMainEvent(state2, event) {
       return;
     case "close":
       if (event.forming === true) {
-        state2.holdsFormingBar = true;
+        if (placeBarEvent(state2.mainStream, event.bar.time) !== "stale") {
+          state2.holdsFormingBar = true;
+        }
         await onBarClose(state2, event.bar, "forming");
         return;
       }
-      await onBarClose(state2, event.bar);
-      await maybeSaveStateSnapshot(state2, state2.now(), state2.persistenceIntervalMs);
+      await closeMainBar(state2, event.bar);
       return;
     case "tick":
-      await onBarTick(state2, event.bar);
+      await tickMainBar(state2, event.bar);
       return;
   }
 }
@@ -20066,23 +20180,31 @@ function pushSecondaryEvent(state2, streamKey, event) {
     pushUnknownSecondaryDiagnostic(state2, streamKey);
     return;
   }
-  const ctx = state2.runtimeContext;
   switch (event.kind) {
     case "history":
-      appendSecondaryHistory(stream, event.bars);
-      for (const bar of event.bars) {
-        driveSecurityExpressions(ctx, streamKey, "close", bar);
-      }
+      for (const bar of event.bars)
+        stepSecondaryBar(state2, streamKey, stream, bar, "history");
       return;
     case "close":
-      appendSecondaryBar(stream, event.bar);
-      driveSecurityExpressions(ctx, streamKey, "close", event.bar);
-      return;
     case "tick":
-      replaceSecondaryHead(stream, event.bar);
-      driveSecurityExpressions(ctx, streamKey, "tick", event.bar);
+      stepSecondaryBar(state2, streamKey, stream, event.bar, event.kind);
       return;
   }
+}
+function stepSecondaryBar(state2, streamKey, stream, bar, kind) {
+  const ctx = state2.runtimeContext;
+  const placement = placeBarEvent(stream, bar.time);
+  if (placement === "stale" && (kind !== "history" || stream.forming !== null)) {
+    reportStaleBarEvent(state2, stream, streamKey, bar.time);
+    return;
+  }
+  if (placement === "supersedes") {
+    stream.forming = null;
+    finalizeSecurityExpressions(ctx, streamKey);
+  }
+  const step2 = { advance: placement !== "revises", commit: kind !== "tick" };
+  applyBarToStream(stream, bar, step2);
+  driveSecurityExpressions(ctx, streamKey, step2, bar);
 }
 function primaryOf(compiled) {
   return isCompiledScriptBundle(compiled) ? compiled.primary : compiled;
@@ -20139,6 +20261,7 @@ function buildPrimaryState(args, primary, sizingExternalSeriesFeeds) {
       emissions,
       barIndex: () => state2.barIndex,
       isTick: false,
+      commits: false,
       drawingSlots: /* @__PURE__ */ new Map(),
       drawingSubIdCounters: /* @__PURE__ */ new Map(),
       drawingBucketCounters: {
@@ -20278,11 +20401,10 @@ function createScriptRunner(args) {
       await onHistory(state2, bars);
     },
     async onBarClose(bar) {
-      await onBarClose(state2, bar);
-      await maybeSaveStateSnapshot(state2, state2.now(), state2.persistenceIntervalMs);
+      await closeMainBar(state2, bar);
     },
     async onBarTick(bar) {
-      await onBarTick(state2, bar);
+      await tickMainBar(state2, bar);
     },
     async push(event) {
       if (event.streamKey === void 0) {

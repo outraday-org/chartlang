@@ -151,6 +151,7 @@ const DIAGNOSTIC_CODE_PRESENCE: Readonly<Record<DiagnosticCode, true>> = {
     "multi-timeframe-not-supported": true,
     "multi-symbol-not-supported": true,
     "unknown-secondary-stream": true,
+    "stale-bar-event": true,
     "lookback-exceeded": true,
     "drawing-budget-exceeded": true,
     "dropped-by-policy": true,

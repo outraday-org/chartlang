@@ -96,6 +96,7 @@ function makeContext(stateStore: StateStore): RuntimeContext {
         emissions: makeEmissions(),
         barIndex: () => 0,
         isTick: false,
+        commits: true,
         drawingSlots: new Map(),
         drawingSubIdCounters: new Map(),
         drawingBucketCounters: {

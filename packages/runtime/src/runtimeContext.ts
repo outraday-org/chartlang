@@ -154,9 +154,11 @@ export const FLAT_ORDER_POSITION: OrderPosition = Object.freeze({
  * series, slot store, capability bag, emission destination, and bar
  * index without an explicit argument.
  *
- * `isTick` discriminates `onBarTick` calls (head-replace mode) from
- * `onBarClose` / `onHistory` (append mode). Stateful primitives in
- * Task 7 use it to swap append vs replace-head behaviour.
+ * `isTick` means "replace the head": the bar of this step is already in the
+ * rings. Stateful primitives use it to swap append vs replace-head behaviour.
+ * `commits` means "this step closes its bar". The two are independent: the
+ * first tick of a bar is neither (it appends and does not commit), and the
+ * close after ticks is both.
  *
  * `stateSlots` stores Phase-4 `state.*` / `state.tick.*` slots keyed by
  * `${slotId}:state`; values flush into `stateStore` at close/dispose.
@@ -174,6 +176,7 @@ export const FLAT_ORDER_POSITION: OrderPosition = Object.freeze({
  *     //     stream, stateStore, capabilities, emissions,
  *     //     barIndex: () => 0,
  *     //     isTick: false,
+ *     //     commits: true,
  *     // };
  */
 export type RuntimeContext = {
@@ -184,7 +187,10 @@ export type RuntimeContext = {
     readonly capabilities: Capabilities;
     readonly emissions: MutableRunnerEmissions;
     readonly barIndex: () => number;
+    /** This step replaces the head of the bar before it. See the type's doc. */
     isTick: boolean;
+    /** This step closes its bar. See the type's doc. @since 1.22 */
+    commits: boolean;
     /**
      * Per-handle drawing slot store keyed by `slotId#subId`. Allocated
      * on first `op: "create"`; mutated by `update(patch)` to merge the

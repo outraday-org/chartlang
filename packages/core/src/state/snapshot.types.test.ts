@@ -83,7 +83,7 @@ describe("snapshot type surface", () => {
             barIndex: 0,
             streams: {},
             savedAt: 2,
-            // @ts-expect-error snapshotVersion 2 is the only supported wire version.
+            // @ts-expect-error snapshotVersion 2 and 3 are the supported wire versions.
             snapshotVersion: 1,
             primary: { slots: {} },
         } satisfies StateSnapshot;

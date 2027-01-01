@@ -2,7 +2,7 @@
 // See the LICENSE file in the repo root for full license text.
 
 import type { Capabilities } from "@invinite-org/chartlang-adapter-kit";
-import type { Bar, CompiledScriptObject, SessionCalendar } from "@invinite-org/chartlang-core";
+import type { CompiledScriptObject, SessionCalendar } from "@invinite-org/chartlang-core";
 
 import type { RunnerState } from "../createScriptRunner.js";
 import { pushDiagnostic } from "../emit/emissionsQueue.js";
@@ -17,7 +17,7 @@ import {
 import { resolveInputs } from "../inputs/resolveInputs.js";
 import { FLAT_ORDER_POSITION, type MutableRunnerEmissions } from "../runtimeContext.js";
 import { inMemoryStateStore } from "../stateStore.js";
-import type { StreamState } from "../streamState.js";
+import type { BarStep, StreamState } from "../streamState.js";
 import { createRuntimeViews } from "../views/index.js";
 import type { EventKind } from "../views/index.js";
 import type { DepOutputStore } from "./DepOutputStore.js";
@@ -39,7 +39,7 @@ import {
  * @stable
  * @example
  *     // const dep = createDepRunner({ compiled, localId: "fast", ... });
- *     // await runDepStep(dep, parent, rawBar, "close", false);
+ *     // await runDepStep(dep, parent, "close", step);
  *     const x: number = 1;
  *     void x;
  */
@@ -61,7 +61,7 @@ export type DepRunner = Readonly<{
  * @stable
  * @example
  *     // const sib = createSiblingRunner({ compiled, exportName: "slow", ... });
- *     // await runSiblingStep(sib, parent, rawBar, "close", false);
+ *     // await runSiblingStep(sib, parent, "close", step);
  *     const x: number = 1;
  *     void x;
  */
@@ -219,6 +219,7 @@ function buildSubRunnerState(
             emissions,
             barIndex: () => state.barIndex,
             isTick: false,
+            commits: false,
             drawingSlots: new Map(),
             drawingSubIdCounters: new Map(),
             drawingBucketCounters: {
@@ -368,17 +369,17 @@ function siblingRunnerLike(sib: SiblingRunner): SiblingRunnerLike {
 async function executeSubStep(
     state: RunnerState,
     eventKind: EventKind,
-    isTick: boolean,
+    step: BarStep,
 ): Promise<{ readonly halted: boolean; readonly message: string }> {
     advanceExternalSeriesFeeds(
         state.runtimeContext.externalSeriesSlots,
         state.runtimeContext.externalSeriesFeeds,
         state.barIndex,
-        isTick,
+        !step.advance,
     );
     resetBarEmissions(state);
     try {
-        const outcome = await runComputeBody({ state, eventKind, isTick });
+        const outcome = await runComputeBody({ state, eventKind, ...step });
         return outcome.kind === "halt"
             ? { halted: true, message: outcome.message }
             : { halted: false, message: "" };
@@ -399,22 +400,20 @@ async function executeSubStep(
  * @since 0.7
  * @stable
  * @example
- *     // await runDepStep(dep, parent, rawBar, "close", false);
+ *     // await runDepStep(dep, parent, "close", step);
  *     const x: number = 1;
  *     void x;
  */
 export async function runDepStep(
     dep: DepRunner,
     parentState: RunnerState,
-    rawBar: Bar,
     eventKind: EventKind,
-    isTick: boolean,
+    step: BarStep,
 ): Promise<void> {
     if (parentState.depOutputStore === null) {
         throw new Error("runDepStep called on a runner with no dep output store");
     }
-    void rawBar;
-    const result = await executeSubStep(dep.state, eventKind, isTick);
+    const result = await executeSubStep(dep.state, eventKind, step);
     if (result.halted) {
         // Use an empty slot id so the filter's prefix call produces the
         // runner's slotIdPrefix (`dep:<localId>/`) — preserves the
@@ -429,10 +428,15 @@ export async function runDepStep(
         });
         parentState.depErroredThisBar = true;
     }
-    if (!isTick) {
+    if (step.commit) {
         dep.state.barIndex += 1;
     }
-    applyDepEmissionPolicy(depRunnerLike(dep), parentState.emissions, parentState.depOutputStore);
+    applyDepEmissionPolicy(
+        depRunnerLike(dep),
+        parentState.emissions,
+        parentState.depOutputStore,
+        step.advance,
+    );
 }
 
 /**
@@ -445,22 +449,20 @@ export async function runDepStep(
  * @since 0.7
  * @stable
  * @example
- *     // await runSiblingStep(sibling, parent, rawBar, "close", false);
+ *     // await runSiblingStep(sibling, parent, "close", step);
  *     const x: number = 1;
  *     void x;
  */
 export async function runSiblingStep(
     sibling: SiblingRunner,
     parentState: RunnerState,
-    rawBar: Bar,
     eventKind: EventKind,
-    isTick: boolean,
+    step: BarStep,
 ): Promise<void> {
     if (parentState.depOutputStore === null) {
         throw new Error("runSiblingStep called on a runner with no dep output store");
     }
-    void rawBar;
-    const result = await executeSubStep(sibling.state, eventKind, isTick);
+    const result = await executeSubStep(sibling.state, eventKind, step);
     if (result.halted) {
         pushDiagnostic(sibling.state.emissions, {
             kind: "diagnostic",
@@ -472,12 +474,13 @@ export async function runSiblingStep(
         });
         // sibling halt does NOT set parentState.depErroredThisBar.
     }
-    if (!isTick) {
+    if (step.commit) {
         sibling.state.barIndex += 1;
     }
     applyDepEmissionPolicy(
         siblingRunnerLike(sibling),
         parentState.emissions,
         parentState.depOutputStore,
+        step.advance,
     );
 }

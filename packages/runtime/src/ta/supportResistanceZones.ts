@@ -427,7 +427,8 @@ export function supportResistanceZones(
         slot = freshSlot(ctx, slotId, opts);
     slot.symbol = bar.symbol;
     slot.interval = bar.interval;
-    if (ctx.isTick) return slot.outputs;
+    // Confirmed at the close: the first tick of a bar is no close either.
+    if (!ctx.commits) return slot.outputs;
     const close: SupportResistanceBar = {
         time: bar.time,
         open: Number(bar.open),

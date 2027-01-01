@@ -89,7 +89,8 @@ function producerIdOf(runner: DepRunnerLike | SiblingRunnerLike): string {
  * Per-bar NaN padding: for every declared output that the runner did
  * NOT call `plot(value, { title: "<output>" })` on this bar, the
  * filter appends a NaN to the store so the consumer's series stays
- * continuous (NaN gaps where the producer skipped).
+ * continuous (NaN gaps where the producer skipped). `advance` is `false` for a
+ * later step of the same bar, which replaces the stored heads instead.
  *
  * @since 0.7
  * @stable
@@ -101,7 +102,9 @@ export function applyDepEmissionPolicy(
     runner: DepRunnerLike | SiblingRunnerLike,
     parentEmissions: MutableRunnerEmissions,
     depOutputStore: DepOutputStore,
+    advance = true,
 ): void {
+    const write = advance ? depOutputStore.push : depOutputStore.replaceHead;
     const producerId = producerIdOf(runner);
     const declared = new Set(runner.declaredOutputs);
     const pushedTitles = new Set<string>();
@@ -109,7 +112,7 @@ export function applyDepEmissionPolicy(
     for (const plot of runner.emissions.plots) {
         const title = plot.title;
         if (declared.has(title)) {
-            depOutputStore.push(producerId, title, plot.value ?? Number.NaN);
+            write(producerId, title, plot.value ?? Number.NaN);
             pushedTitles.add(title);
         } else if (runner.kind === "dep") {
             // Untitled / unknown-title plot in a private dep — surface as
@@ -181,7 +184,7 @@ export function applyDepEmissionPolicy(
 
     for (const title of declared) {
         if (!pushedTitles.has(title)) {
-            depOutputStore.push(producerId, title, Number.NaN);
+            write(producerId, title, Number.NaN);
         }
     }
 

@@ -103,7 +103,7 @@ describe("state.boolSeries lifecycle", () => {
         expect(observed[3]).toEqual({ cur: true, prev: true, len: 4 });
     });
 
-    it("a tick refines s[0] without advancing length; an unwritten tick reads committed", async () => {
+    it("a tick refines s[0] without advancing length; an unwritten tick reads the bar's start value", async () => {
         const observed: Array<{ cur: boolean; len: number }> = [];
         let writeOnTick = true;
         const compiled = withCaps(
@@ -121,15 +121,15 @@ describe("state.boolSeries lifecycle", () => {
         );
         const runner = createScriptRunner({ compiled, capabilities: makeCapabilities() });
         await runner.onBarClose(makeBar(0, 10)); // false
-        await runner.onBarClose(makeBar(1, 20)); // true
         observed.length = 0;
 
-        await runner.onBarTick(makeBar(1, 10)); // refine head to false
-        expect(observed[0]).toEqual({ cur: false, len: 2 });
+        await runner.onBarTick(makeBar(1, 20)); // opens the bar with true
+        await runner.onBarTick(makeBar(1, 30)); // refines the head
+        expect(observed[1]).toEqual({ cur: true, len: 2 });
 
         writeOnTick = false;
-        await runner.onBarTick(makeBar(1, 99)); // head resets to committed true
-        expect(observed[1]).toEqual({ cur: true, len: 2 });
+        await runner.onBarTick(makeBar(1, 99)); // back to the default, as in a replay
+        expect(observed[2]).toEqual({ cur: false, len: 2 });
 
         await runner.dispose();
     });

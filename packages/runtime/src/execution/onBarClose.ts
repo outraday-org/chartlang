@@ -4,37 +4,26 @@
 import type { Bar } from "@invinite-org/chartlang-core";
 
 import type { RunnerState } from "../createScriptRunner.js";
-import { runDepStep, runSiblingStep } from "../dep/index.js";
-import { advanceExternalSeriesFeeds } from "../inputs/externalSeriesFeeds.js";
-import { appendBarToStream, updateFallbackViewport } from "../streamState.js";
+import { type BarStep, applyBarToStream, placeBarEvent } from "../streamState.js";
 import type { EventKind } from "../views/index.js";
-import { resetBarEmissions, runComputeBody } from "./runComputeStep.js";
+import { finalizeFormingBar, reportStaleBarEvent, runMainStep } from "./mainStep.js";
 
-function clearVisualEmissions(state: RunnerState): void {
-    state.emissions.plots = [];
-    state.emissions.drawings = [];
-    state.emissions.alerts = [];
-    state.emissions.alertConditions = [];
-    // A dep error invalidates the bar for the primary the same way a halt does,
-    // so its order intents (and the pending records the fold would read) go
-    // too — see the halt comment in `runComputeStep.ts`.
-    state.emissions.orders = [];
-    state.runtimeContext.pendingOrders = [];
-    state.emissions.logs = [];
-}
+const CLOSES_NEW: BarStep = Object.freeze({ advance: true, commit: true });
+const CONFIRMS: BarStep = Object.freeze({ advance: false, commit: true });
 
 /**
- * §6.7 main step. Appends every OHLCV ring buffer, mutates the runner's
- * shared `BarView` in place, walks the bundle's dep + sibling sub-runners
- * (no-op for single-script callers), then runs the primary's `compute`.
- * If any dep halted this bar, the primary's plot / drawing / alert / log
- * queues are dropped (diagnostics stay).
+ * §6.7 main step: closes a bar. Without a tick before it the bar is appended;
+ * the close of the open bar replaces the head, `open` included. `barIndex`
+ * advances exactly once per closed bar. Errors thrown by `compute` propagate;
+ * the host (Task 9) owns containment.
  *
- * The four §6.7 invariants hold at the end of the primary's compute.
- * `barIndex` advances exactly once per close. Errors thrown by `compute`
- * propagate out of `onBarClose`; the host (Task 9) owns containment.
+ * A close of a newer bar first closes the open one with its last values. A
+ * close of an already closed bar is ignored and reported as `stale-bar-event`;
+ * a `history` bar is taken as given unless a newer bar is open.
  *
- * @since 0.1 — extended to walk dep + sibling sub-runners in 0.7.
+ * Returns whether the bar was committed.
+ *
+ * @since 0.1 — confirms an open bar since 1.22.
  * @example
  *     // import { onBarClose } from "@invinite-org/chartlang-runtime";
  *     // await onBarClose(state, rawBar);
@@ -43,32 +32,19 @@ export async function onBarClose(
     state: RunnerState,
     rawBar: Bar,
     eventKind: EventKind = "close",
-): Promise<void> {
-    appendBarToStream(state.mainStream, rawBar);
-    advanceExternalSeriesFeeds(
-        state.runtimeContext.externalSeriesSlots,
-        state.runtimeContext.externalSeriesFeeds,
-        state.barIndex,
-        false,
-    );
-    updateFallbackViewport(state.mainStream);
-
-    state.depErroredThisBar = false;
-    resetBarEmissions(state);
-    state.depOutputStore?.beginBar();
-
-    for (const dep of state.depRunners) {
-        await runDepStep(dep, state, rawBar, eventKind, false);
+): Promise<boolean> {
+    const stream = state.mainStream;
+    const placement = placeBarEvent(stream, rawBar.time);
+    if (placement === "stale" && (eventKind !== "history" || stream.forming !== null)) {
+        reportStaleBarEvent(state, stream, null, rawBar.time);
+        return false;
     }
-    for (const sibling of state.siblingRunners) {
-        await runSiblingStep(sibling, state, rawBar, eventKind, false);
+    const step = placement === "revises" ? CONFIRMS : CLOSES_NEW;
+    if (placement === "supersedes") {
+        await finalizeFormingBar(state, rawBar, eventKind, step);
+        return true;
     }
-
-    await runComputeBody({ state, eventKind, isTick: false });
-
-    if (state.depErroredThisBar) {
-        clearVisualEmissions(state);
-    }
-
-    state.barIndex += 1;
+    applyBarToStream(stream, rawBar, step);
+    await runMainStep(state, eventKind, step);
+    return true;
 }
