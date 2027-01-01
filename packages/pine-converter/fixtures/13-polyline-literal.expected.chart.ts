@@ -14,9 +14,6 @@ export default defineDrawing({
             other: 0,
         },
         compute({ bar, draw, state, barstate }) {
-            let barCount = 0;
-            const barIndex = (): number => barCount;
-            if (barstate.isnew) barCount += 1;
             type HandleSlot<K extends string> = {
                 kind?: K;
                 current(): DrawingHandle | null;
@@ -27,6 +24,6 @@ export default defineDrawing({
                 return { current: () => handle, set: (next) => { handle = next; } };
             }
             const pts = useDrawingHandleSlot<"polyline">();
-            if (barstate.islast) { pts.current()?.remove(); pts.set(draw.curve([bar.point(-(barIndex()), bar.low), bar.point(-(barIndex()), bar.high), bar.point(-(barIndex()), bar.close)] as const, { color: "#9C27B0" })); }
+            if (barstate.islast) { pts.current()?.remove(); pts.set(draw.curve([bar.point(0, bar.low), bar.point(0, bar.high), bar.point(0, bar.close)] as const, { color: "#9C27B0" })); }
         },
 });

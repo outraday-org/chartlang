@@ -79,6 +79,10 @@ anchor shape.
   `requiresBarInterval` as a manifest-intent signal, and when `barInterval`
   is unset the converter emits a single advisory `requires-bar-interval`
   error.
+- `bar_index` as a value (`plot(bar_index)`, `bar_index % 10`) → a counter in a
+  `state.int` slot: 0 on the first loaded bar, one more on each bar.
+- `chart.point.from_index(i, price)` → the bar with that number,
+  `bar.point(-(barIndex() - (i)), price)`.
 - `bar_index ± <non-literal>` → best-effort direction + a `dynamic-bar-index`
   warning.
 - `yloc.abovebar` / `yloc.belowbar` → the bar high/low padded by a fixed

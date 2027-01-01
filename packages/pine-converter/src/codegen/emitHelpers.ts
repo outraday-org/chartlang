@@ -101,9 +101,11 @@ export function renameBarIndexSentinel(line: string, names: HelperNames): string
 
 /**
  * The `bar_index` bridge lines emitted at the top of `compute` when the body
- * references the bar-index sentinel. Pine's `bar_index` is the running bar
- * count; chartlang has no equivalent, so the converter maintains a `barCount`
- * incremented once per new bar and exposes it through a `barIndex()` accessor
+ * references the bar-index sentinel. Pine's `bar_index` counts the bars from 0;
+ * chartlang has no equivalent, so the converter keeps a `barCount` in a
+ * `state.int` slot (`compute` runs anew for every bar, a local would start over),
+ * counts it on every run (a later tick starts from the state before its bar),
+ * and exposes it through a `barIndex()` accessor
  * (the shape the coordinate resolver lowers `bar_index` reads onto). Names come
  * from {@link allocateHelperNames} so they never collide with a Pine variable.
  *
@@ -112,13 +114,13 @@ export function renameBarIndexSentinel(line: string, names: HelperNames): string
  * @example
  *     import { emitBarIndexPreamble, allocateHelperNames } from "./emitHelpers.js";
  *     declare const scaffold: import("../transform/ir.js").ScriptScaffold;
- *     emitBarIndexPreamble(allocateHelperNames(scaffold))[0]; // "let barCount = 0;"
+ *     emitBarIndexPreamble(allocateHelperNames(scaffold))[0]; // "const barCount = state.int(-1);"
  */
 export function emitBarIndexPreamble(names: HelperNames): string[] {
     return [
-        `let ${names.barCount} = 0;`,
-        `const ${names.barIndex} = (): number => ${names.barCount};`,
-        `if (barstate.isnew) ${names.barCount} += 1;`,
+        `const ${names.barCount} = state.int(-1);`,
+        `${names.barCount}.value += 1;`,
+        `const ${names.barIndex} = (): number => ${names.barCount}.value;`,
     ];
 }
 

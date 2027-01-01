@@ -40,17 +40,17 @@ describe("transformPolylineLinefill — literal-bounded rebuild unroll", () => {
     it("unrolls a `0 to 2` loop into three substituted anchors", () => {
         const { scaffold, diagnostics } = run(body("2"));
         const stmt = scaffold.computeBody.statements[0];
-        // i=0 → offset 0 (current bar); i=1 and i=2 → historical bar.point offsets.
-        expect(stmt).toContain("bar.point(0, bar.close)");
-        expect(stmt).toContain("bar.point(-(1), bar.close)");
-        expect(stmt).toContain("bar.point(-(2), bar.close)");
+        // `from_index` names bars 0, 1 and 2 of the chart, not bars back.
+        expect(stmt).toContain("bar.point(-(__barIndexBridge() - (0)), bar.close)");
+        expect(stmt).toContain("bar.point(-(__barIndexBridge() - (1)), bar.close)");
+        expect(stmt).toContain("bar.point(-(__barIndexBridge() - (2)), bar.close)");
         expect(diagnostics.toArray()).toHaveLength(0);
     });
 
     it("unrolls a unary-literal upper bound (`+2`)", () => {
         const { scaffold } = run(body("+2"));
         const stmt = scaffold.computeBody.statements[0];
-        expect(stmt).toContain("bar.point(-(2), bar.close)");
+        expect(stmt).toContain("bar.point(-(__barIndexBridge() - (2)), bar.close)");
     });
 
     it("registers exactly one polyline handle slot", () => {
@@ -67,12 +67,12 @@ describe("transformPolylineLinefill — literal-bounded rebuild unroll", () => {
         ].join("\n");
         const { scaffold } = run(stepped);
         const stmt = scaffold.computeBody.statements[0];
-        // i = 0, 2, 4 → offsets 0, 2, 4; never the odd offsets.
-        expect(stmt).toContain("bar.point(0, bar.close)");
-        expect(stmt).toContain("bar.point(-(2), bar.close)");
-        expect(stmt).toContain("bar.point(-(4), bar.close)");
-        expect(stmt).not.toContain("bar.point(-(1), bar.close)");
-        expect(stmt).not.toContain("bar.point(-(3), bar.close)");
+        // i = 0, 2, 4 → bars 0, 2, 4; never the odd ones.
+        expect(stmt).toContain("bar.point(-(__barIndexBridge() - (0)), bar.close)");
+        expect(stmt).toContain("bar.point(-(__barIndexBridge() - (2)), bar.close)");
+        expect(stmt).toContain("bar.point(-(__barIndexBridge() - (4)), bar.close)");
+        expect(stmt).not.toContain("bar.point(-(__barIndexBridge() - (1)), bar.close)");
+        expect(stmt).not.toContain("bar.point(-(__barIndexBridge() - (3)), bar.close)");
     });
 
     it("unrolls a descending build loop in descending order", () => {
@@ -84,10 +84,10 @@ describe("transformPolylineLinefill — literal-bounded rebuild unroll", () => {
         ].join("\n");
         const { scaffold } = run(descending);
         const stmt = scaffold.computeBody.statements[0];
-        // i = 2, 1, 0 → all three offsets present.
-        expect(stmt).toContain("bar.point(-(2), bar.close)");
-        expect(stmt).toContain("bar.point(-(1), bar.close)");
-        expect(stmt).toContain("bar.point(0, bar.close)");
+        // i = 2, 1, 0 → all three bars present.
+        expect(stmt).toContain("bar.point(-(__barIndexBridge() - (2)), bar.close)");
+        expect(stmt).toContain("bar.point(-(__barIndexBridge() - (1)), bar.close)");
+        expect(stmt).toContain("bar.point(-(__barIndexBridge() - (0)), bar.close)");
     });
 
     it("only unrolls the loop that pushes the polyline's collection", () => {
