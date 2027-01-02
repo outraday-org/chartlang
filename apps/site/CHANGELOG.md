@@ -1,5 +1,12 @@
 # chartlang-site
 
+## 0.0.44
+
+### Patch Changes
+
+- Updated dependencies [cd2b34a]
+  - @invinite-org/chartlang-host-worker@1.9.1
+
 ## 0.0.43
 
 ### Patch Changes
