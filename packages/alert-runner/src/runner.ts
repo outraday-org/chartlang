@@ -4,7 +4,6 @@
 import type { CandleEvent, RunnerEmissions } from "@invinite-org/chartlang-adapter-kit";
 import {
     type ExternalSeriesFeedMap,
-    feedKey,
     isSnapshotError,
     resolveWarmup,
 } from "@invinite-org/chartlang-core";
@@ -18,10 +17,11 @@ import { assertAlertBar, assertAscending, projectBar, toRuntimeBar } from "./bar
 import { DEFAULT_ALERT_RUNNER_MAX_LOOKBACK, alertRunnerCapabilities } from "./capabilities.js";
 import { AlertRunnerError } from "./errors.js";
 import { projectEvents } from "./events.js";
-import { snapshotFidelityOf } from "./fidelity.js";
+import { securityUseOf, snapshotFidelityOf } from "./fidelity.js";
 import { createFrequencyGate } from "./frequency.js";
 import { validateAlertInputs } from "./inputs.js";
 import { intervalMs } from "./interval.js";
+import { type FeedStream, chunkEnd, resolveFeeds } from "./securityFeeds.js";
 import { buildStateStoreKey, canonicalJson, matchSnapshot, sha256Hex } from "./snapshot.js";
 import type {
     AlertBar,
@@ -32,6 +32,7 @@ import type {
     AlertRunnerSnapshot,
     BarCloseOpts,
     CreateAlertRunnerOpts,
+    PreCloseOpts,
     PreCloseResult,
     SnapshotStatus,
     WarmUpOpts,
@@ -165,7 +166,7 @@ export type RunnerCore = Readonly<{
     onPreClose(
         bar: AlertBar,
         offsetMs: number,
-        opts: BarCloseOpts | undefined,
+        opts: PreCloseOpts | undefined,
     ): Promise<RunnerStepResult & { result: PreCloseResult }>;
 }>;
 
@@ -244,7 +245,7 @@ export async function createAlertRunner(opts: CreateAlertRunnerOpts): Promise<Al
                     core.warmUp(bars, warmOpts),
                 onBarClose: async (bar: AlertBar, closeOpts?: BarCloseOpts) =>
                     (await core.onBarClose(bar, closeOpts))?.events ?? [],
-                onPreClose: async (bar: AlertBar, offsetMs: number, closeOpts?: BarCloseOpts) =>
+                onPreClose: async (bar: AlertBar, offsetMs: number, closeOpts?: PreCloseOpts) =>
                     (await core.onPreClose(bar, offsetMs, closeOpts)).result,
             },
             Object.getOwnPropertyDescriptors(core.shared),
@@ -300,14 +301,28 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
     );
     const chunkSize = opts.warmUpChunkBars ?? 1;
     const symbol = opts.symInfo?.ticker ?? "";
+    const { roster, streams } = resolveFeeds({
+        manifest,
+        interval,
+        ticker: symbol,
+        securityFeeds: opts.securityFeeds,
+        ownSymbols: opts.ownSymbols,
+    });
+    const feedOpts =
+        roster === undefined ? {} : { securityFeeds: roster.feeds, ownSymbols: roster.ownSymbols };
+    const securityUse = securityUseOf(compiled.moduleSource);
     const capabilities =
         opts.capabilities ??
-        alertRunnerCapabilities({ manifest, interval, maxLookback: requiredHistory });
+        alertRunnerCapabilities({
+            manifest,
+            interval,
+            maxLookback: requiredHistory,
+            ...feedOpts,
+        });
     const limits: AlertRunnerLimits = Object.freeze({
         ...DEFAULT_ALERT_RUNNER_LIMITS,
         ...opts.limits,
     });
-    const requested = new Set(manifest.requestedIntervals);
     const [key, inputsHash] = await Promise.all([
         buildStateStoreKey({
             moduleSource: compiled.moduleSource,
@@ -316,10 +331,18 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
             symbol,
             interval,
         }),
-        sha256Hex(canonicalJson(inputs)),
+        // What a `request.security` call reads depends on the roster too.
+        sha256Hex(
+            canonicalJson(
+                roster === undefined || securityUse === "none" ? inputs : { inputs, roster },
+            ),
+        ),
     ]);
 
-    const fidelity = snapshotFidelityOf(compiled, { externalSeries: feedNames.size > 0 });
+    const fidelity = snapshotFidelityOf(compiled, {
+        externalSeries: feedNames.size > 0,
+        ...feedOpts,
+    });
     // A lossy script cannot be rolled back or restored by snapshot, so the
     // runner keeps every event it folded in (with the external-series window
     // sent before it) and rebuilds by replaying them.
@@ -356,6 +379,7 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
             ...(opts.sessionCalendar === undefined
                 ? {}
                 : { sessionCalendar: opts.sessionCalendar }),
+            ...(roster === undefined ? {} : { securityRoster: roster }),
             ...(opts.quickJsLike === undefined ? {} : { quickJsLike: opts.quickJsLike }),
         });
         try {
@@ -580,12 +604,66 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
         return feedNames.size === 0 ? undefined : feeds;
     }
 
-    function assertSecondary(name: string): void {
-        if (!requested.has(name)) {
+    function streamOf(name: string): FeedStream {
+        const stream = streams.get(name);
+        if (stream === undefined) {
             throw new AlertRunnerError(
                 "unknown-interval",
-                `interval ${JSON.stringify(name)} is not one of the script's requestedIntervals`,
+                roster === undefined
+                    ? `interval ${JSON.stringify(name)} is not one of the script's requestedIntervals`
+                    : `feed ${JSON.stringify(name)} is not one of the runner's securityFeeds`,
             );
+        }
+        return stream;
+    }
+
+    /**
+     * The streams behind the keys of a caller's record. Two keys may name one
+     * stream; only one may be given. With `securityFeeds` none may be missing: a
+     * forgotten feed would read `NaN` or an old value without a word. `none` is
+     * how the caller says that there is nothing.
+     */
+    function byStream<T>(
+        given: Readonly<Record<string, T>> | undefined,
+        what: string,
+        none: string,
+    ): ReadonlyMap<FeedStream, T> {
+        if (given !== undefined && !isRecord(given)) {
+            throw new AlertRunnerError("invalid-argument", `${what}: secondary must be an object`);
+        }
+        const out = new Map<FeedStream, T>();
+        for (const [name, value] of Object.entries(given ?? {})) {
+            const stream = streamOf(name);
+            if (out.has(stream)) {
+                throw new AlertRunnerError(
+                    "invalid-argument",
+                    `${what}: two keys name the feed ${JSON.stringify(stream.key)}`,
+                );
+            }
+            out.set(stream, value);
+        }
+        for (const stream of roster === undefined ? [] : streams.values()) {
+            if (out.has(stream)) continue;
+            throw new AlertRunnerError(
+                "invalid-argument",
+                `${what}: nothing given for the feed ${JSON.stringify(stream.key)}; ${none} says that there is none`,
+            );
+        }
+        return out;
+    }
+
+    async function pushSecondaryHistory(
+        stream: FeedStream,
+        secondaryBars: ReadonlyArray<AlertBar>,
+    ): Promise<void> {
+        for (const chunk of chunks(secondaryBars, chunkSize)) {
+            await mainStep({
+                kind: "history",
+                bars: chunk.map((b) => toRuntimeBar(b, stream.symbol, stream.barInterval)),
+                streamKey: stream.key,
+            });
+            folded = true;
+            secondaryLastBarTimes.set(stream.key, (chunk[chunk.length - 1] as AlertBar).time);
         }
     }
 
@@ -614,27 +692,52 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
         assertAscending(bars, "warmUp");
         // Sent once, with the first main chunk: the whole warm-up window.
         let feeds = warmUpFeeds(warmOpts, bars.length);
-        const secondary = Object.entries(warmOpts?.secondary ?? {});
-        for (const [name, secondaryBars] of secondary) {
-            assertSecondary(name);
-            assertAscending(secondaryBars, `warmUp secondary ${name}`);
+        const secondary = byStream(warmOpts?.secondary, "warmUp", "[]");
+        for (const [stream, secondaryBars] of secondary) {
+            assertAscending(secondaryBars, `warmUp secondary ${stream.key}`);
         }
-        // Secondary streams first: an expression-form `request.security`
-        // captures its callback on the script's first compute, so its ring
-        // must already hold history when the main stream starts.
-        for (const [name, secondaryBars] of secondary) {
-            for (const chunk of chunks(secondaryBars, chunkSize)) {
-                await mainStep({
-                    kind: "history",
-                    bars: chunk.map((b) => toRuntimeBar(b, symbol, name)),
-                    streamKey: feedKey(undefined, name),
-                });
-                folded = true;
-                secondaryLastBarTimes.set(name, (chunk[chunk.length - 1] as AlertBar).time);
+        // The own symbol's intervals first: an expression-form
+        // `request.security` captures its callback on the script's first
+        // compute, so its ring must already hold history when the main stream
+        // starts. Interleaving them would change the values of stored alerts.
+        for (const [stream, secondaryBars] of secondary) {
+            if (!stream.foreign) await pushSecondaryHistory(stream, secondaryBars);
+        }
+        // Another symbol's bars come in time order with the main bars, or the
+        // first compute would run an expression over years of them in one call.
+        const foreign = [...secondary]
+            .filter(([stream]) => stream.foreign)
+            .map(([stream, all]) => ({ stream, bars: all, next: 0 }));
+        async function pushForeignUntil(time: number): Promise<void> {
+            for (const feed of foreign) {
+                const from = feed.next;
+                while (
+                    feed.next < feed.bars.length &&
+                    (feed.bars[feed.next] as AlertBar).time <= time
+                )
+                    feed.next += 1;
+                await pushSecondaryHistory(feed.stream, feed.bars.slice(from, feed.next));
             }
         }
+        const firstBar = bars[0];
+        if (
+            firstBar !== undefined &&
+            securityUse === "expression" &&
+            foreign.some(
+                (feed) => (feed.bars[chunkSize]?.time ?? Number.POSITIVE_INFINITY) <= firstBar.time,
+            )
+        ) {
+            // So many bars lie before the first main bar that the expressions
+            // must run as they arrive. The script hands them over in a compute:
+            // a tick of the first bar does that and leaves nothing behind.
+            await mainStep({ kind: "tick", bar: toRuntimeBar(firstBar, symbol, interval) }, feeds);
+            feeds = undefined;
+        }
         let position = 0;
-        for (const chunk of chunks(bars, chunkSize)) {
+        while (position < bars.length) {
+            const chunk = bars.slice(position, chunkEnd(bars, position, chunkSize, foreign));
+            const lastTime = (chunk[chunk.length - 1] as AlertBar).time;
+            await pushForeignUntil(lastTime);
             const drained = await mainStep(
                 {
                     kind: "history",
@@ -647,8 +750,9 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
             position += chunk.length;
             nextBarIndex += chunk.length;
             folded = true;
-            lastBarTime = (chunk[chunk.length - 1] as AlertBar).time;
+            lastBarTime = lastTime;
         }
+        await pushForeignUntil(Number.POSITIVE_INFINITY);
     }
 
     async function onBarClose(
@@ -675,18 +779,22 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
         return { drained, events };
     }
 
+    function secondaryClose(stream: FeedStream, bar: AlertBar): CandleEvent {
+        return {
+            kind: "close",
+            bar: toRuntimeBar(bar, stream.symbol, stream.barInterval),
+            streamKey: stream.key,
+        };
+    }
+
     async function onSecondaryBarClose(name: string, bar: AlertBar): Promise<void> {
         assertUsable();
-        assertSecondary(name);
+        const stream = streamOf(name);
         assertAlertBar(bar, "onSecondaryBarClose");
-        const previous = secondaryLastBarTimes.get(name);
+        const previous = secondaryLastBarTimes.get(stream.key);
         if (previous !== undefined && bar.time <= previous) return;
-        await mainStep({
-            kind: "close",
-            bar: toRuntimeBar(bar, symbol, name),
-            streamKey: feedKey(undefined, name),
-        });
-        secondaryLastBarTimes.set(name, bar.time);
+        await mainStep(secondaryClose(stream, bar));
+        secondaryLastBarTimes.set(stream.key, bar.time);
         folded = true;
     }
 
@@ -729,7 +837,7 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
     async function onPreClose(
         bar: AlertBar,
         offsetMs: number,
-        closeOpts: BarCloseOpts | undefined,
+        closeOpts: PreCloseOpts | undefined,
     ): Promise<RunnerStepResult & { result: PreCloseResult }> {
         assertUsable();
         assertAlertBar(bar, "onPreClose");
@@ -746,6 +854,19 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
                 `pre-close bar ${bar.time} is not after the last folded bar ${lastBarTime}`,
             );
         }
+        const forming = [...byStream(closeOpts?.secondary, "onPreClose", "null")].flatMap(
+            ([stream, given]) => (given === null ? [] : [[stream, given] as const]),
+        );
+        for (const [stream, formingBar] of forming) {
+            assertAlertBar(formingBar, `onPreClose secondary ${stream.key}`);
+            const previous = secondaryLastBarTimes.get(stream.key);
+            if (previous !== undefined && formingBar.time <= previous) {
+                throw new AlertRunnerError(
+                    "stale-bar",
+                    `pre-close bar ${formingBar.time} of ${JSON.stringify(stream.key)} is not after its last folded bar ${previous}`,
+                );
+            }
+        }
         // The forming bar goes in as a CLOSE — a tick would revise the last
         // committed bar and read a window one bar short. A close commits
         // (ring, `ta` accumulators, `state.*`), so it runs on a copy.
@@ -753,6 +874,9 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
         const scratch = await scratchCopy();
         let drained: RunnerEmissions;
         try {
+            for (const [stream, formingBar] of forming) {
+                await step(scratch, secondaryClose(stream, formingBar));
+            }
             if (feeds !== undefined) scratch.host.setExternalSeries(feeds);
             drained = await step(scratch, {
                 kind: "close",
@@ -808,7 +932,7 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
             return lastBarTime;
         },
         lastSecondaryBarTime(name: string): number | null {
-            return secondaryLastBarTimes.get(name) ?? null;
+            return secondaryLastBarTimes.get(streams.get(name)?.key ?? name) ?? null;
         },
         get exhausted(): boolean {
             return gate.exhausted;

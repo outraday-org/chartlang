@@ -127,7 +127,7 @@ must satisfy two invariants:
 
 | Direction | Frame |
 | --- | --- |
-| Host → guest | `{ kind: "load", compiled, capabilities, symInfo?, inputOverrides?, plotOverrides?, externalSeriesFeeds?, stateStoreKey?, sessionCalendar?, limits }` |
+| Host → guest | `{ kind: "load", compiled, capabilities, symInfo?, inputOverrides?, plotOverrides?, externalSeriesFeeds?, stateStoreKey?, sessionCalendar?, securityRoster?, limits }` |
 | Host → guest | `{ kind: "candleEvent", event }` (fire-and-forget) |
 | Host → guest | `{ kind: "drain", nonce }` |
 | Host → guest | `{ kind: "setPlotOverrides", overrides }` |
@@ -164,6 +164,12 @@ ROWS (`SessionCalendarDay[]`), never a built calendar: the `lookup()` interface
 has a method and would not survive `structuredClone` or a JSON membrane, so the
 guest rebuilds it via `createScriptRunner({ sessionCalendar })`. It is a field
 on the existing `load` frame by design — a calendar is mount data, not a verb.
+
+The optional `securityRoster` on the `load` frame is the list of
+`request.security` feeds as the host resolved them from the inputs, with the
+spellings of the chart's own symbol. It replaces the feeds in the compiled
+manifest, which hold the inputs' defaults (see
+[the spec](../spec/semantics.md#feeds-the-host-resolves)).
 
 The optional `plotOverrides` on the `load` frame is the initial
 `slotId`-keyed [plot override](../adapters/contract.md#plot-overrides) map

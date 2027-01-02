@@ -33,7 +33,9 @@ returns plot slot values, so a host can run script chains itself.
   snapshot carries `ta.sma` / `ta.ema` / `ta.rsi`,
   `ta.supportResistanceZones` and `ta.fixedRangeVolumeProfile` among the `ta.*` slots
   (`runtime/src/ta/persistence.ts`); everything else is re-initialised on
-  import. `fidelity.ts` scans the compiler-injected callsite ids
+  import. With `securityFeeds`, a foreign feed or any expression call is lossy
+  (`securityUseOf` reads the call from the module text: the manifest lists no
+  expression on the own timeframe). `fidelity.ts` scans the compiler-injected callsite ids
   (`ns.name("path:line:col#n", …)`) against `STATEFUL_PRIMITIVES` and a
   `PERSISTED` set; any other slot-bearing callee, or a
   `manifest.securityExpressions` entry, makes the script `"lossy"`: no snapshot
@@ -48,12 +50,33 @@ returns plot slot values, so a host can run script chains itself.
   (a diagnostic, the runner goes on); only a host-level `quickjs-oom` fails
   the runner.
 - **The snapshot key carries every spec identity field** (`buildStateStoreKey`)
-  plus `inputsHash`; `capabilitiesHash` hashes `canonicalJson`, which branches
+  plus `inputsHash` (which covers the roster when the script calls
+  `request.security`); `capabilitiesHash` hashes `canonicalJson`, which branches
   `Set` / `Map` BEFORE plain objects (an `Object.entries` walk would make every
   capability set invisible). No `compilerVersion` ⇒ unkeyed: no export, every
   import refused (`"unkeyed"`).
+- **`securityFeeds` replaces everything the manifest says about feeds**
+  (`securityFeeds.ts`, `resolveFeeds`): streams, accepted keys, capability
+  intervals, `multiSymbol`, fidelity. Absent = the manifest's
+  `requestedIntervals`, byte for byte: same bag, same hash, same push order.
+  The list of own spellings is made ONCE (ticker + `ownSymbols`) and handed to
+  the runtime, so both sides decide "own or foreign" on the same strings.
+- **Own higher timeframes are still fed before the main stream, another symbol's
+  bars in time order with it.** The own order is wrong for a short lookback (the
+  ring keeps only the newest bars, so most of the warm-up reads `NaN`), but
+  changing it changes stored alerts: that is audit finding C-23, an owner
+  decision. Do not "unify" the two loops.
+- **Three things keep a foreign feed from being silently wrong.** Its ring holds
+  `FOREIGN_FEED_BARS`, not the script's lookback (it may have more bars per main
+  bar, and is fed ahead); `chunkEnd` cuts a main chunk in which it runs too far
+  ahead; a finer foreign feed is refused (the finer rule reads the newest bar in
+  the ring, which in a warm-up is the future). `warmUp` refuses a listed feed without bars, own intervals included.
+- **A tick hands the expressions over** when more than a chunk of foreign bars
+  lies before the first main bar; otherwise the first compute folds all of them
+  in one guest call (measured 194 ms for 5,000 bars of Trend Wizard). The tick
+  is in the journal like any event.
 - **Warm-up is allowed only before the first bar and never after a restore**;
-  secondary intervals are pushed before the main stream, `warmUpChunkBars`
+  the own symbol's secondary intervals are pushed before the main stream, `warmUpChunkBars`
   (default 1) bars per guest call so warm-up runs on the per-bar budget.
 - **History is sized in one place, `requiredHistoryFor(manifest, floor,
   inputs)`.** `openRunner` calls it with the validated inputs, so a host that

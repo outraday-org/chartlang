@@ -15,6 +15,7 @@ import {
     replaceExternalSeriesFeedMap,
 } from "../inputs/externalSeriesFeeds.js";
 import { resolveInputs } from "../inputs/resolveInputs.js";
+import type { MountedSecurityRoster } from "../request/securityRoster.js";
 import { FLAT_ORDER_POSITION, type MutableRunnerEmissions } from "../runtimeContext.js";
 import { inMemoryStateStore } from "../stateStore.js";
 import type { StreamState } from "../streamState.js";
@@ -108,6 +109,8 @@ export type CreateDepRunnerArgs = Readonly<{
     readonly chartSymbol: string;
     readonly mainStream: StreamState;
     readonly secondaryStreams: Map<string, StreamState>;
+    /** The parent's mounted roster. @since 1.23 */
+    readonly securityRoster?: MountedSecurityRoster | undefined;
     readonly depOutputStore: DepOutputStore;
     readonly inputOverrides: Readonly<Record<string, unknown>>;
     /**
@@ -275,6 +278,7 @@ function buildSubRunnerState(
             objectSeriesSlots: new Map(),
             chartSymbol: args.chartSymbol,
             secondaryStreams: args.secondaryStreams,
+            ...(args.securityRoster === undefined ? {} : { securityRoster: args.securityRoster }),
             requestSecurityBars: new Map(),
             requestSecurityAlignments: new Map(),
             requestSecurityAscendingBars: new Map(),

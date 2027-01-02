@@ -90,6 +90,14 @@ frame. The dispatcher hands them to `createScriptRunner` inside the guest, so a
 server-side alert script's `session.isOpen` shuts at the real early close
 instead of treating a post-13:00 Black Friday tick as regular session.
 
+## Feeds of `request.security`
+
+`CreateQuickJsHostOpts.securityRoster` replaces the feeds in the compiled
+manifest with the ones you resolved from the inputs, as in
+[the Worker host](./worker.md) (see
+[the spec](../spec/semantics.md#feeds-the-host-resolves)). The
+[alert runner](./alert-runner.md#other-symbols) builds it from `securityFeeds`.
+
 ## History re-seed
 
 Identical to [the Worker host](./worker.md#history-re-seed):

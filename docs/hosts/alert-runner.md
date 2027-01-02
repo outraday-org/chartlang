@@ -46,11 +46,11 @@ runner.dispose();
 | `needsWarmUp()` | `true` when nothing was restored and no bar has been folded in. |
 | `warmUp(bars, { secondary, externalSeries })` | Folds closed history in without delivering. Only before the first bar and never after a restore. |
 | `onBarClose(bar, { externalSeries })` | Folds one closed bar in and returns the delivered `AlertRunnerEvent[]`. A bar at or before `lastBarTime` is ignored. |
-| `onSecondaryBarClose(interval, bar)` | Folds one closed bar of a `request.security` interval in. Push it before the main bar that follows it. |
-| `onPreClose(bar, offsetMs, { externalSeries })` | Evaluates the still-forming bar `offsetMs` before its close and rolls the state back (see [Pre-close](#pre-close)). |
+| `onSecondaryBarClose(feed, bar)` | Folds one closed bar of a `request.security` interval or [feed](#other-symbols) in. Push it before the main bar that reads it. |
+| `onPreClose(bar, offsetMs, { externalSeries, secondary })` | Evaluates the still-forming bar `offsetMs` before its close and rolls the state back (see [Pre-close](#pre-close)). |
 | `exportSnapshot()` | The JSON document to store, or `null` for an unkeyed or lossy runner. |
 | `dispose()` | Frees the QuickJS runtime. Always works, also on a failed runner. |
-| `lastBarTime`, `lastSecondaryBarTime(i)`, `exhausted`, `snapshotStatus`, `snapshotFidelity`, `key` | Read-only state. |
+| `lastBarTime`, `lastSecondaryBarTime(feed)`, `exhausted`, `snapshotStatus`, `snapshotFidelity`, `key` | Read-only state. |
 
 `createSeriesRunner(opts)` builds the same runner in producer mode (see
 [Script chains](#script-chains)). Calls are serialized internally, so
@@ -137,9 +137,9 @@ files, are not part of the number. To see whether a
 declaration is complete or was cut at the limit, call `resolveWarmup` from
 `@invinite-org/chartlang-core`.
 
-`warmUp` pushes secondary intervals first (an expression-form
+`warmUp` pushes the own symbol's secondary intervals first (an expression-form
 `request.security` captures its stream on the first compute), then the main
-bars, `warmUpChunkBars` per guest call (default 1, so warm-up runs on the same
+bars, with another symbol's bars [in between](#other-symbols), `warmUpChunkBars` per guest call (default 1, so warm-up runs on the same
 per-bar budget as live bars). Emissions during warm-up are dropped.
 
 ## Pre-close
@@ -157,7 +157,7 @@ events, the held-back emissions with their reasons, the evaluated bar,
 `stale-bar`. Each pre-close costs one script load (plus the replay for a lossy
 script). External-series values for the forming bar go in the third argument
 and reach only the copy; a lossy replay re-sends each folded bar's own
-values with it.
+values with it. Forming bars of other feeds go there too, in `secondary`.
 
 In a pre-close run the script sees `barstate.isrealtime` **and**
 `barstate.isconfirmed` true: the bar is still forming, and it is evaluated as a
@@ -175,6 +175,73 @@ needs a call inside that window: with a 4-minute window, a pre-close run 5
 minutes before the close never fires, and neither does the bar close. The script
 reads the real clock, so give the forming bar its `closeTime` and make the call
 at the time `offsetMs` names; `offsetMs` itself does not move the clock.
+
+## Other symbols
+
+A `request.security` call may name another symbol, and its symbol and interval
+may come from inputs. The compiled manifest knows only an input's default, so
+the host resolves what the script reads with the alert's inputs and passes the
+whole list:
+
+```ts no-gate
+import { createAlertRunner, feedKey } from "@invinite-org/chartlang-alert-runner";
+
+const runner = await createAlertRunner({
+    compiled,
+    interval: "1D",
+    frequency: "once_per_bar",
+    symInfo: { ticker: "TQQQ" },
+    inputs: { useOther: true, other: "NASDAQ:QQQ", timeframe: "" },
+    securityFeeds: [{ symbol: "NASDAQ:QQQ", interval: "", barInterval: "1D" }],
+    ownSymbols: ["NASDAQ:TQQQ", "Chart"],
+});
+const qqq = feedKey("NASDAQ:QQQ", "");
+await runner.warmUp(tqqqHistory, { secondary: { [qqq]: qqqHistory } });
+
+await runner.onSecondaryBarClose(qqq, qqqBar);
+await runner.onBarClose(tqqqBar);
+
+await runner.onPreClose(formingTqqq, 240_000, { secondary: { [qqq]: formingQqq } });
+```
+
+- `symbol` and `interval` are the strings the **script** uses, because they are
+  the key; `barInterval` is the real interval of the bars. `interval: ""` is the
+  alert's own timeframe.
+- The list replaces the manifest's `requestedFeeds`, `requestedIntervals` and
+  `securityExpressions`. It holds the higher timeframes of the own symbol too:
+  `{ interval: "1W", barInterval: "1W" }`. Without the option nothing changes.
+- `ownSymbols` are spellings that mean the alert's own instrument, besides the
+  ticker and `""`. They are compared as written; only the host knows aliases. On
+  the alert's own timeframe (`interval: ""`) they read the main bars and take no
+  feed, in both forms. On any other interval they share one feed, `"1W"`. That
+  includes the alert's interval written out: `"1D"` on a `"1D"` alert is a feed
+  the host must send, forming bar included.
+- **Which bar is read**: the one that opened at or before the main bar. So a
+  forming bar of a market whose day opens after the main bar's is not read yet.
+- **Missing data is the host's decision.** When a symbol did not trade, the last
+  value holds. The runner cannot tell that from a bar that is late, so check
+  `lastSecondaryBarTime(feed)` before the main bar. `warmUp` and `onPreClose`
+  refuse to run when a listed feed is left out; pass `[]` or `null` when there is
+  nothing, as for a higher timeframe before its close.
+- **Failures are errors**: a call outside the list reads `NaN` and reports
+  `multi-symbol-not-supported` or `unknown-secondary-stream`. Both have severity
+  `"error"` and come once per call in the script, so usually in the warm-up: do
+  not use the runner then. An error inside an expression is an error of the main bar that
+  reads it, or of the first one after it; that bar then emits nothing after the
+  call.
+- Another symbol must not be finer than the alert's interval
+  (`"invalid-argument"`): its bars would be read before their time in a warm-up.
+- `warmUp` sends another symbol's bars in time order with the main bars, at most
+  `warmUpChunkBars` per call. If many lie before the first main bar and the
+  script uses the expression form, it first sends that bar once as a tick, so
+  that the script hands its expressions over. The tick is undone; only a
+  variable outside `compute` would count it.
+- The runner keeps 5,000 bars per feed of another symbol, about 0.5 MiB each. A
+  feed with more bars than the alert's own symbol (crypto under a stock) covers
+  fewer of its bars: about 3,500 days back. A read further back is an error,
+  `lookback-exceeded`.
+- A runner with a feed of another symbol is `"lossy"`, and so is one with an
+  expression on its own timeframe.
 
 ## External series
 
@@ -260,7 +327,7 @@ re-sent before every bar (golden test in `series.test.ts`).
 | --- | --- |
 | `format`, `version` | `"chartlang-alert-runner"`, `1`. |
 | `key` | Every persistent-store identity field of [the spec](../spec/semantics.md#state-persistence): `scriptHash` (SHA-256 of `moduleSource`), `compilerVersion`, `apiVersion`, `capabilitiesHash` (SHA-256 of the canonical capability bag), `symbol` (`symInfo.ticker`), `mainInterval`, sorted `requestedIntervals`. |
-| `inputsHash` | SHA-256 of the canonical user inputs. |
+| `inputsHash` | SHA-256 of the canonical user inputs, and of `securityFeeds` and `ownSymbols` when they are given and the script calls `request.security`. |
 | `lastBarTime`, `secondaryLastBarTimes` | The replay watermarks. |
 | `gate` | The frequency gate's memory. |
 | `state` | The runtime snapshot (rings, `ta` accumulators, `state.*` slots). |
@@ -339,7 +406,8 @@ same rule without a runner.
 The default capability bag (`alertRunnerCapabilities`) declares every alert
 channel, alert conditions, every plot kind and input kind, all `symInfo`
 fields, the alert interval plus `requestedIntervals` (multi-timeframe on,
-multi-symbol off); drawings, logs and orders are off. Pass `capabilities` to
+multi-symbol off; with `securityFeeds` their intervals, and multi-symbol on when
+one names another symbol); drawings, logs and orders are off. Pass `capabilities` to
 replace it; it is part of the snapshot key.
 
 ## Bar aggregation

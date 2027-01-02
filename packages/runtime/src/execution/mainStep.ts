@@ -7,6 +7,7 @@ import type { RunnerState } from "../createScriptRunner.js";
 import { runDepStep, runSiblingStep } from "../dep/index.js";
 import { pushDiagnostic, settleOpenBarStep } from "../emit/index.js";
 import { advanceExternalSeriesFeeds } from "../inputs/externalSeriesFeeds.js";
+import { driveSecurityExpressions } from "../request/securityExprRunner.js";
 import type { MutableRunnerEmissions } from "../runtimeContext.js";
 import {
     type StreamState,
@@ -61,6 +62,10 @@ export async function runMainStep(
         state.barIndex,
     );
     updateFallbackViewport(state.mainStream);
+    // Under a roster, expressions on the own symbol and timeframe run on this stream.
+    if (state.runtimeContext.securityRoster !== undefined) {
+        driveSecurityExpressions(state.runtimeContext, "", rawBar, commit);
+    }
 
     state.depErroredThisBar = false;
     resetBarEmissions(state);

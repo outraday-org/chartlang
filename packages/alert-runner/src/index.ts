@@ -15,6 +15,8 @@ export type {
     BarAggregatorOpts,
     BarAggregatorResult,
 } from "./aggregate.js";
+export { feedKey } from "@invinite-org/chartlang-core";
+export type { SecurityFeed } from "@invinite-org/chartlang-host-quickjs";
 export { snapshotFidelityOf } from "./fidelity.js";
 export type { SnapshotFidelity, SnapshotFidelityOpts } from "./fidelity.js";
 export { createFrequencyGate } from "./frequency.js";
@@ -42,6 +44,7 @@ export type {
     CreateSeriesRunnerOpts,
     ExternalSeriesOpts,
     FrequencyGateState,
+    PreCloseOpts,
     PreCloseResult,
     SeriesBarCloseResult,
     SeriesPlotValues,

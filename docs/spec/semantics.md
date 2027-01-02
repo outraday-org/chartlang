@@ -406,15 +406,38 @@ runs on**:
   onto the main timeline — identical alignment to the data form, applied to the
   expression's output rather than to raw OHLCV.
 
-Both forms read the **same symbol** as the chart and share the fallback table
-below; the expression form returns an all-`NaN` series under the same
-conditions.
+Both forms take a `symbol`, omitted for the chart's own, and share the
+alignment rule and the fallback table below; the expression form returns an
+all-`NaN` series under the same conditions. A different symbol with the interval
+`""` is that instrument on the chart's own timeframe.
+
+#### Feeds the host resolves
+
+The manifest lists the feeds a script reads with its inputs' **defaults**. A host
+MAY pass the resolved list instead (`securityRoster` of `createScriptRunner`:
+feeds, and spellings of the chart's own symbol). Then:
+
+- Streams exist for the listed feeds only. Both forms look them up with the
+  inputs' current values; an expression mounts on its first call.
+- A symbol that is omitted, blank, the chart's ticker or one of the listed
+  spellings is the chart's own. Symbols are compared as written.
+- The chart's own symbol on its own timeframe is the main stream in both forms:
+  the expression runs once per main bar. Without the list, the expression form
+  of that call is not evaluated.
+- A request outside the list, whatever its interval, diagnoses
+  `unknown-secondary-stream` (or `multi-symbol-not-supported`) with severity
+  `error`. So does a read further back than the host keeps bars of another
+  symbol, as `lookback-exceeded`; a feed that merely starts later reads `NaN`.
+- An error thrown by an expression is thrown by the main steps that read that
+  bar, not by the secondary event. If no main bar reads it, the first main bar
+  after it throws.
 
 Fallback behavior is:
 
 | Condition | Result |
 | --- | --- |
 | `Capabilities.multiTimeframe` is `false` | Return an all-`NaN` security bar and diagnose `multi-timeframe-not-supported`. |
+| `Capabilities.multiSymbol` is `false` and the symbol is not the chart's own | Return an all-`NaN` security bar and diagnose `multi-symbol-not-supported`. |
 | Requested interval is absent from `Capabilities.intervals` | Return an all-`NaN` security bar and diagnose `unsupported-interval`. |
 | Manifest did not register the secondary stream | Return an all-`NaN` security bar and diagnose `unknown-secondary-stream`. |
 

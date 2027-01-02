@@ -14,7 +14,7 @@ import type {
     StateSnapshot,
     StateStoreKey,
 } from "@invinite-org/chartlang-core";
-import type { QuickJsLike } from "@invinite-org/chartlang-host-quickjs";
+import type { QuickJsLike, SecurityFeed } from "@invinite-org/chartlang-host-quickjs";
 
 import type { SnapshotFidelity } from "./fidelity.js";
 
@@ -355,6 +355,23 @@ export type CreateAlertRunnerOpts = Readonly<{
      * entry key (@since 1.1). Every other external-series input is refused.
      */
     externalSeries?: ExternalSeriesOpts;
+    /**
+     * Every feed the script's `request.security` calls read with these inputs,
+     * instead of the ones in the manifest, which knows an input's default and
+     * not its value (@since 1.6). The caller resolves them and feeds their bars
+     * under `feedKey(symbol, interval)`. A call outside the list reads `NaN`
+     * and reports `multi-symbol-not-supported` or `unknown-secondary-stream`, a
+     * read past the bars that are kept `lookback-exceeded`: each with severity
+     * `"error"`, once per call in the script. A feed of another symbol must not be
+     * finer than the alert's interval, and makes the runner `"lossy"`.
+     */
+    securityFeeds?: ReadonlyArray<SecurityFeed>;
+    /**
+     * Spellings in the script that mean the alert's own instrument, besides
+     * `symInfo.ticker` and `""`, compared as written (@since 1.6). Needs
+     * `securityFeeds`.
+     */
+    ownSymbols?: ReadonlyArray<string>;
 }>;
 
 /**
@@ -392,8 +409,34 @@ export type BarCloseOpts = Readonly<{
 }>;
 
 /**
- * Secondary-interval bars for `warmUp`, keyed by interval (`"1D"`). Only the
- * script's `manifest.requestedIntervals` are accepted.
+ * Options of `onPreClose`: those of a bar close, plus the FORMING bar of other
+ * feeds, keyed like `WarmUpOpts.secondary`. Each is folded into the throwaway
+ * copy before the main bar. With `securityFeeds` every feed must be there;
+ * `null` says that it has no forming bar and keeps its last closed one, as a
+ * higher timeframe does. A feed left out throws `"invalid-argument"`, an unknown
+ * key `"unknown-interval"`, a bar not newer than the feed's last `"stale-bar"`.
+ *
+ * A bar that opens after the main bar is folded and not yet read: a main bar
+ * reads the bar that opened at or before it.
+ *
+ * @since 1.6
+ * @stable
+ * @example
+ *     import type { AlertBar, PreCloseOpts } from "@invinite-org/chartlang-alert-runner";
+ *     declare const forming: AlertBar;
+ *     const opts: PreCloseOpts = { secondary: { "NASDAQ:QQQ@": forming } };
+ *     void opts;
+ */
+export type PreCloseOpts = BarCloseOpts &
+    Readonly<{
+        secondary?: Readonly<Record<string, AlertBar | null>>;
+    }>;
+
+/**
+ * Secondary bars for `warmUp`, keyed by interval (`"1D"`), or by
+ * `feedKey(symbol, interval)` with `securityFeeds`. Only the script's
+ * `manifest.requestedIntervals`, or the `securityFeeds`, are accepted. With
+ * `securityFeeds` every feed must be there, if only as `[]`.
  *
  * `externalSeries` (@since 1.1) carries one array per listed external-series
  * input (manifest entry key), aligned to the warm-up bars: index `i` is bar
@@ -440,8 +483,8 @@ export type AlertRunner = Readonly<{
     readonly snapshotFidelity: SnapshotFidelity;
     /** Time of the last main-stream bar folded in (the replay watermark). */
     readonly lastBarTime: number | null;
-    /** Time of the last bar folded into a secondary interval, or `null`. */
-    lastSecondaryBarTime(interval: string): number | null;
+    /** Time of the last bar folded into a secondary interval or feed (`feedKey`), or `null`. */
+    lastSecondaryBarTime(feed: string): number | null;
     /** `true` once a `"once"` runner delivered. */
     readonly exhausted: boolean;
     /**
@@ -455,10 +498,10 @@ export type AlertRunner = Readonly<{
     warmUp(bars: ReadonlyArray<AlertBar>, opts?: WarmUpOpts): Promise<void>;
     /** Fold one closed bar in; returns the events the frequency lets through. */
     onBarClose(bar: AlertBar, opts?: BarCloseOpts): Promise<ReadonlyArray<AlertRunnerEvent>>;
-    /** Fold one closed bar of a secondary interval in (before the main bar it precedes). */
-    onSecondaryBarClose(interval: string, bar: AlertBar): Promise<void>;
+    /** Fold one closed bar of a secondary interval or feed (`feedKey`) in, before the main bar that reads it. */
+    onSecondaryBarClose(feed: string, bar: AlertBar): Promise<void>;
     /** Evaluate the still-forming bar `offsetMs` before its close, on a copy of the state. */
-    onPreClose(bar: AlertBar, offsetMs: number, opts?: BarCloseOpts): Promise<PreCloseResult>;
+    onPreClose(bar: AlertBar, offsetMs: number, opts?: PreCloseOpts): Promise<PreCloseResult>;
     /** The state to store, or `null` when the runner is unkeyed or lossy. */
     exportSnapshot(): Promise<AlertRunnerSnapshot | null>;
     dispose(): void;
@@ -574,6 +617,6 @@ export type SeriesRunner = Omit<AlertRunner, "warmUp" | "onBarClose" | "onPreClo
         onPreClose(
             bar: AlertBar,
             offsetMs: number,
-            opts?: BarCloseOpts,
+            opts?: PreCloseOpts,
         ): Promise<SeriesPreCloseResult>;
     }>;

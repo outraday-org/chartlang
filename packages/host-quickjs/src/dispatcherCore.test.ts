@@ -955,3 +955,19 @@ describe("createDispatcher — sessionCalendar", () => {
         expect("sessionCalendar" in runnerFactory.mock.calls[0][0]).toBe(false);
     });
 });
+
+describe("createDispatcher — securityRoster", () => {
+    it("hands the load frame's feeds to the runner factory, and nothing without them", async () => {
+        const securityRoster = {
+            feeds: [{ symbol: "NASDAQ:QQQ", interval: "", barInterval: "1D" }],
+            ownSymbols: ["TQQQ"],
+        };
+        const { deps, runnerFactory } = makeDeps();
+        await createDispatcher(deps).load(loadFrame({ securityRoster }));
+        expect(runnerFactory.mock.calls[0][0]).toMatchObject({ securityRoster });
+
+        const without = makeDeps();
+        await createDispatcher(without.deps).load(loadFrame());
+        expect("securityRoster" in without.runnerFactory.mock.calls[0][0]).toBe(false);
+    });
+});

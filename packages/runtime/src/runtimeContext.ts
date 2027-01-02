@@ -31,6 +31,7 @@ import type { DepOutputStore } from "./dep/DepOutputStore.js";
 import type { ExternalSeriesSlot } from "./inputs/externalSeriesFeeds.js";
 import type { PersistentStateStore } from "./persistentStateStore.js";
 import type { SecurityExprRunner } from "./request/securityExprRunner.js";
+import type { MountedSecurityRoster } from "./request/securityRoster.js";
 import type { ArrayStateSlot } from "./state/arrayStateSlot.js";
 import type { MapStore } from "./state/mapStore.js";
 import type { ObjectSeriesSlot } from "./state/objectSeriesSlot.js";
@@ -355,6 +356,12 @@ export type RuntimeContext = {
      * @since 0.7
      */
     requestSecurityExprSeries?: Map<string, Series<number>>;
+    /**
+     * The host's feeds, when it resolved them itself (`securityRoster`). Shared
+     * by the primary, its dependencies and its named exports. Absent: the
+     * manifest's feeds count. @since 1.23
+     */
+    readonly securityRoster?: MountedSecurityRoster;
     /**
      * Per-`request.lowerTf` slot cache keyed by `slotId|interval`. Values are
      * stable `Series<ReadonlyArray<Bar>>` proxies over the latest LTF bucket

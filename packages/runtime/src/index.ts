@@ -24,6 +24,7 @@ export type { AdapterSymInfo, BarStateInputs, EventKind, RuntimeViews } from "./
 export { ACTIVE_RUNTIME_CONTEXT } from "./runtimeContext.js";
 export { createScriptRunner, resetStateForHistoryReseed } from "./createScriptRunner.js";
 export type { CreateScriptRunnerArgs, ScriptRunner } from "./createScriptRunner.js";
+export type { SecurityFeed, SecurityRoster } from "./request/securityRoster.js";
 export { buildBundleFromModule } from "./loadBundle.js";
 export type { CompiledModuleExport } from "./loadBundle.js";
 export { alert, applyPlotOverride, draw, hline, order, plot, pushDrawing } from "./emit/index.js";

@@ -16,6 +16,7 @@ import type {
     StateSnapshot,
     StateStoreKey,
 } from "@invinite-org/chartlang-core";
+import type { SecurityRoster } from "@invinite-org/chartlang-runtime";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import type { HostToWorker, WorkerToHost } from "./protocol.js";
@@ -59,6 +60,11 @@ describe("HostToWorker", () => {
         expectTypeOf<Load["sessionCalendar"]>().toEqualTypeOf<
             ReadonlyArray<SessionCalendarDay> | undefined
         >();
+    });
+
+    it("load carries the optional feed list of request.security", () => {
+        type Load = Extract<HostToWorker, { kind: "load" }>;
+        expectTypeOf<Load["securityRoster"]>().toEqualTypeOf<SecurityRoster | undefined>();
     });
 
     it("exportSnapshot carries only a nonce", () => {

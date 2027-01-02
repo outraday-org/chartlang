@@ -9,6 +9,7 @@ import type {
     AlertBar,
     BarCloseOpts,
     CreateSeriesRunnerOpts,
+    PreCloseOpts,
     SeriesPlotValues,
     SeriesRunner,
     WarmUpOpts,
@@ -144,7 +145,7 @@ export async function createSeriesRunner(opts: CreateSeriesRunnerOpts): Promise<
     async function onPreClose(
         bar: AlertBar,
         offsetMs: number,
-        closeOpts?: BarCloseOpts,
+        closeOpts?: PreCloseOpts,
     ): ReturnType<SeriesRunner["onPreClose"]> {
         const step = await core.onPreClose(bar, offsetMs, closeOpts);
         return Object.freeze({ ...step.result, plots: pickPlots(step.drained, slots) });

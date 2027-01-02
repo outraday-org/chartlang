@@ -64,6 +64,11 @@ import {
     driveSecurityExpressions,
 } from "./request/securityExprRunner.js";
 import {
+    type SecurityRoster,
+    mountSecurityRoster,
+    resolveFeedSymbol,
+} from "./request/securityRoster.js";
+import {
     FLAT_ORDER_POSITION,
     type MutableRunnerEmissions,
     type RuntimeContext,
@@ -315,6 +320,14 @@ export type CreateScriptRunnerArgs = {
      * @since 1.22
      */
     readonly locateScriptError?: LocateScriptError;
+    /**
+     * The `request.security` feeds as the host resolved them, with the inputs'
+     * current values. Replaces the manifest's `requestedFeeds` and
+     * `securityExpressions`; a request outside it is diagnosed and reads `NaN`.
+     *
+     * @since 1.23
+     */
+    readonly securityRoster?: SecurityRoster;
 };
 
 function resolveCapacity(manifest: ScriptManifest): number {
@@ -365,8 +378,7 @@ function createSecondaryStreams(
         // then yields the bare interval, so both spellings hit one stream and
         // the chart-symbol path stays byte-identical to the baseline. A
         // genuinely different symbol survives as `"<symbol>@<interval>"`.
-        const resolved =
-            feed.symbol === undefined || feed.symbol === chartSymbol ? undefined : feed.symbol;
+        const resolved = resolveFeedSymbol(feed.symbol, chartSymbol);
         const key = feedKey(resolved, feed.interval);
         if (streams.has(key)) continue;
         const symbol = feed.symbol ?? chartSymbol;
@@ -516,6 +528,8 @@ function stepSecondaryBar(
         writeBar(stream, openBar, true);
         driveSecurityExpressions(ctx, streamKey, openBar, true);
     }
+    const firstTimes = ctx.securityRoster?.firstTimes;
+    if (Number.isNaN(firstTimes?.get(stream))) firstTimes?.set(stream, bar.time);
     writeBar(stream, bar, kind !== "tick");
     driveSecurityExpressions(ctx, streamKey, bar, kind !== "tick");
 }
@@ -548,7 +562,12 @@ function buildPrimaryState(
     // collapses against this value to the bare-interval feed key.
     const chartSymbol = args.symInfo?.ticker ?? "";
     const mainStream = createStreamState({ interval: "", capacity, symbol: "" });
-    const secondaryStreams = createSecondaryStreams(primary.manifest, capacity, chartSymbol);
+    const roster =
+        args.securityRoster === undefined
+            ? undefined
+            : mountSecurityRoster(args.securityRoster, chartSymbol, capacity);
+    const secondaryStreams =
+        roster?.streams ?? createSecondaryStreams(primary.manifest, capacity, chartSymbol);
     const stateStore = args.stateStore ?? inMemoryStateStore();
     const now = args.now ?? Date.now;
     const overrides =
@@ -645,6 +664,7 @@ function buildPrimaryState(
             objectSeriesSlots: new Map(),
             chartSymbol,
             secondaryStreams,
+            ...(roster === undefined ? {} : { securityRoster: roster.mounted }),
             requestSecurityBars: new Map(),
             requestSecurityAlignments: new Map(),
             requestSecurityAscendingBars: new Map(),
@@ -685,9 +705,15 @@ function buildPrimaryState(
         args.plotOverrides ??
         args.resolvePlotOverrides?.(primary.manifest.name) ??
         Object.freeze({});
-    const exprRunners = buildSecurityExprRunners(primary.manifest, state.runtimeContext, capacity);
-    state.runtimeContext.securityExprRunners = exprRunners.bySlot;
-    state.runtimeContext.securityExprRunnersByFeed = exprRunners.byFeed;
+    if (roster === undefined) {
+        const built = buildSecurityExprRunners(primary.manifest, state.runtimeContext, capacity);
+        state.runtimeContext.securityExprRunners = built.bySlot;
+        state.runtimeContext.securityExprRunnersByFeed = built.byFeed;
+    } else {
+        // Filled by the script's first calls (`makeRosterExprSeries`).
+        state.runtimeContext.securityExprRunners = roster.mounted.runners;
+        state.runtimeContext.securityExprRunnersByFeed = roster.mounted.byFeed;
+    }
     state.runtimeContext.requestSecurityExprSeries = new Map();
     // Stash the rebuild inputs so a `history` re-push on a non-fresh runner
     // can rebuild this state in place from `onHistoryImpl` (which sees only
@@ -726,7 +752,7 @@ function attachBundle(
         })),
     ];
     const store = createDepOutputStore({ producers, capacity: storeCapacity });
-    const { chartSymbol } = primary.runtimeContext;
+    const { chartSymbol, securityRoster } = primary.runtimeContext;
     const depRunners: DepRunner[] = bundle.dependencies.map((entry) =>
         createDepRunner({
             compiled: entry.compiled,
@@ -735,6 +761,7 @@ function attachBundle(
             chartSymbol,
             mainStream: primary.mainStream,
             secondaryStreams: primary.runtimeContext.secondaryStreams,
+            securityRoster,
             depOutputStore: store,
             inputOverrides: entry.inputOverrides ?? Object.freeze({}),
             sessionCalendar: primary.runtimeContext.sessionCalendar,
@@ -754,6 +781,7 @@ function attachBundle(
             chartSymbol,
             mainStream: primary.mainStream,
             secondaryStreams: primary.runtimeContext.secondaryStreams,
+            securityRoster,
             depOutputStore: store,
             inputOverrides: Object.freeze({}),
             sessionCalendar: primary.runtimeContext.sessionCalendar,

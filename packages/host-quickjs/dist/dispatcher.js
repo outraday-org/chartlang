@@ -3360,7 +3360,7 @@ function pushOnce(ctx, code, slotId, interval, kind, message2) {
   ctx.diagnosedRequestKeys.add(key);
   ctx.emissions.diagnostics.push({
     kind: "diagnostic",
-    severity: "warning",
+    severity: ctx.securityRoster === void 0 ? "warning" : "error",
     code,
     message: message2,
     slotId,
@@ -3633,6 +3633,59 @@ function createRuntimeViews(opts = {}) {
   };
 }
 
+// ../runtime/dist/request/securityRoster.js
+function resolveFeedSymbol(symbol, chartSymbol, ownSymbols) {
+  if (symbol === void 0 || symbol === chartSymbol)
+    return void 0;
+  return ownSymbols?.has(symbol) === true ? void 0 : symbol;
+}
+function mountSecurityRoster(roster, chartSymbol, capacity) {
+  const ownSymbols = /* @__PURE__ */ new Set([...roster.ownSymbols, ""]);
+  const streams = /* @__PURE__ */ new Map();
+  const firstTimes = /* @__PURE__ */ new Map();
+  for (const feed of roster.feeds) {
+    const symbol = resolveFeedSymbol(feed.symbol, chartSymbol, ownSymbols);
+    if (symbol === void 0 && feed.interval === "")
+      continue;
+    const key = feedKey(symbol, feed.interval);
+    if (streams.has(key))
+      continue;
+    const stream = createStreamState({
+      interval: feed.barInterval,
+      capacity: symbol === void 0 ? capacity : Math.max(capacity, roster.foreignBars ?? capacity),
+      symbol: symbol ?? chartSymbol
+    });
+    streams.set(key, stream);
+    if (symbol !== void 0)
+      firstTimes.set(stream, Number.NaN);
+  }
+  return {
+    streams,
+    mounted: { ownSymbols, runners: /* @__PURE__ */ new Map(), byFeed: /* @__PURE__ */ new Map(), firstTimes }
+  };
+}
+function alignedAge(mainTimes, secondaryTimes, n, finer) {
+  if (n >= mainTimes.length)
+    return -1;
+  const bound = finer && n === 0 ? Number.POSITIVE_INFINITY : mainTimes.at(finer ? n - 1 : n);
+  const visible = (age) => {
+    const time3 = secondaryTimes.at(age);
+    return finer ? time3 < bound : time3 <= bound;
+  };
+  if (visible(0))
+    return 0;
+  let low = 1;
+  let high = secondaryTimes.length;
+  while (low < high) {
+    const middle = low + high >> 1;
+    if (visible(middle))
+      high = middle;
+    else
+      low = middle + 1;
+  }
+  return low < secondaryTimes.length ? low : -1;
+}
+
 // ../runtime/dist/request/securityExprRunner.js
 function makeFoldBar(foldStream, symbol, interval) {
   const { seriesViews } = foldStream;
@@ -3710,7 +3763,7 @@ function buildExprContext(parent, slotId, foldStream) {
   };
 }
 function createSecurityExprRunner(args) {
-  const { slotId, symbol, interval, capacity, parent } = args;
+  const { slotId, symbol, interval, capacity, outputCapacity = capacity, parent } = args;
   const foldStream = createStreamState({ interval, capacity, symbol });
   return {
     slotId,
@@ -3718,7 +3771,7 @@ function createSecurityExprRunner(args) {
     foldStream,
     foldBar: makeFoldBar(foldStream, symbol, interval),
     ctx: buildExprContext(parent, slotId, foldStream),
-    output: new Float64RingBuffer(capacity),
+    output: new Float64RingBuffer(outputCapacity),
     processedHtfCount: 0
   };
 }
@@ -3726,7 +3779,7 @@ function buildSecurityExprRunners(manifest, parent, capacity) {
   const bySlot = /* @__PURE__ */ new Map();
   const byFeed = /* @__PURE__ */ new Map();
   for (const descriptor of manifest.securityExpressions ?? []) {
-    const resolved = descriptor.symbol === void 0 || descriptor.symbol === parent.chartSymbol ? void 0 : descriptor.symbol;
+    const resolved = resolveFeedSymbol(descriptor.symbol, parent.chartSymbol);
     const key = feedKey(resolved, descriptor.interval);
     const runner = createSecurityExprRunner({
       slotId: descriptor.slotId,
@@ -3766,9 +3819,27 @@ function foldBar(runner, bar, commit) {
     return;
   const opensBar = runner.foldStream.forming === null;
   writeBar(runner.foldStream, bar, commit, () => [runner.output, runner.ctx.seriesSlots]);
-  runner.output.append(evaluate(runner, runner.callback, commit));
+  runner.output.append(sample(runner, runner.callback, bar.time, commit));
   if (opensBar)
     runner.processedHtfCount += 1;
+}
+function sample(runner, callback, time3, commit) {
+  const { failures, output } = runner;
+  if (failures === void 0)
+    return evaluate(runner, callback, commit);
+  failures.delete(time3);
+  try {
+    return evaluate(runner, callback, commit);
+  } catch (error) {
+    failures.set(time3, { error });
+    if (failures.size > output.capacity) {
+      for (const oldest of failures.keys()) {
+        failures.delete(oldest);
+        break;
+      }
+    }
+    return Number.NaN;
+  }
 }
 function driveSecurityExpressions(parent, streamKey, bar, commit) {
   const runners = parent.securityExprRunnersByFeed?.get(streamKey);
@@ -3869,12 +3940,10 @@ function alignedSeries(ctx, slotId, feed, sourceKey, secondary, finer) {
   ctx.requestSecurityAlignments.set(key, aligned);
   return aligned;
 }
-function makeAlignedSeriesProxy(ctx, produce) {
+function makeMainAlignedProxy(ctx, read) {
   const target = {
     get current() {
-      const aligned = produce();
-      const value = aligned[aligned.length - 1];
-      return value === void 0 ? Number.NaN : value;
+      return read(0);
     },
     get length() {
       return ctx.stream.ohlcv.close.length;
@@ -3884,21 +3953,42 @@ function makeAlignedSeriesProxy(ctx, produce) {
     get(obj, prop, receiver) {
       if (typeof prop === "string") {
         const n = Number(prop);
-        if (Number.isInteger(n) && n >= 0) {
-          const aligned = produce();
-          const value = aligned[aligned.length - 1 - n];
-          return value === void 0 ? Number.NaN : value;
-        }
+        if (Number.isInteger(n) && n >= 0)
+          return read(n);
       }
       return Reflect.get(obj, prop, receiver);
     }
   });
 }
+function makeAlignedSeriesProxy(ctx, produce) {
+  return makeMainAlignedProxy(ctx, (n) => {
+    const aligned = produce();
+    const value = aligned[aligned.length - 1 - n];
+    return value === void 0 ? Number.NaN : value;
+  });
+}
+function makeRingSeriesProxy(ctx, slotId, feed, secondary, values, finer) {
+  return makeMainAlignedProxy(ctx, (n) => {
+    const mainTimes = ctx.stream.ohlcv.time;
+    const age = alignedAge(mainTimes, secondary.ohlcv.time, n, finer);
+    if (age >= 0)
+      return values.at(age);
+    const first = ctx.securityRoster?.firstTimes.get(secondary) ?? Number.NaN;
+    if (first <= mainTimes.at(n)) {
+      const kept = secondary.ohlcv.time.capacity;
+      pushOnce(ctx, "lookback-exceeded", slotId, feed, "security", `Feed "${feed}" keeps ${kept} bars, and the one ${n} chart bars back is older`);
+    }
+    return Number.NaN;
+  });
+}
 function makeAlignedNumberSeries(ctx, slotId, feed, sourceKey, secondary, finer) {
+  if (ctx.securityRoster !== void 0) {
+    return makeRingSeriesProxy(ctx, slotId, feed, secondary, secondary.ohlcv[sourceKey], finer);
+  }
   return makeAlignedSeriesProxy(ctx, () => alignedSeries(ctx, slotId, feed, sourceKey, secondary, finer));
 }
-function makeLiveSecurityBar(ctx, slotId, feed, interval, secondary) {
-  const finer = secondaryIsFinerThanMain(ctx, interval);
+function makeLiveSecurityBar(ctx, slotId, feed, secondary) {
+  const finer = secondaryIsFinerThanMain(ctx, secondary.interval);
   const numeric = /* @__PURE__ */ new Map();
   for (const key of NUMERIC_SOURCE_KEYS) {
     numeric.set(key, makeAlignedNumberSeries(ctx, slotId, feed, key, secondary, finer));
@@ -3915,7 +4005,7 @@ function makeLiveSecurityBar(ctx, slotId, feed, interval, secondary) {
     ohlc4: numeric.get("ohlc4") ?? makeSeries(Number.NaN),
     hlcc4: numeric.get("hlcc4") ?? makeSeries(Number.NaN),
     symbol: makeConstantStringSeries(secondary.bar.symbol),
-    interval: makeConstantStringSeries(interval)
+    interval: makeConstantStringSeries(secondary.interval)
   });
 }
 function makeMainPassthroughSecurityBar(ctx) {
@@ -3936,6 +4026,12 @@ function makeMainPassthroughSecurityBar(ctx) {
   });
 }
 var MULTI_SYMBOL_MSG = "Adapter declares multiSymbol: false; request.security for a different symbol returns NaN";
+function isKnownInterval(ctx, interval) {
+  return interval === "" || ctx.securityRoster !== void 0 || ctx.capabilities.intervals.some((descriptor) => descriptor.value === interval);
+}
+function noStreamMessage(ctx, feed, interval) {
+  return ctx.securityRoster === void 0 ? `Requested interval "${interval}" has no registered secondary stream` : `Requested feed "${feed}" is not one the host supplies: ${[...ctx.secondaryStreams.keys()].join(", ")}`;
+}
 function fallbackNaN(ctx, cacheKey, slotId, feed, code, message2) {
   pushOnce(ctx, code, slotId, feed, "security", message2);
   const bar = makeNanSecurityBar();
@@ -3959,33 +4055,36 @@ function makeSecurityBar(ctx, slotId, symbol, interval) {
   if (!ctx.capabilities.multiTimeframe) {
     return fallbackNaN(ctx, cacheKey, slotId, feed, "multi-timeframe-not-supported", "Adapter declares multiTimeframe: false; request.security returns NaN");
   }
-  const known = interval === "" || ctx.capabilities.intervals.some((descriptor) => descriptor.value === interval);
-  if (!known) {
+  if (!isKnownInterval(ctx, interval)) {
     return fallbackNaN(ctx, cacheKey, slotId, feed, "unsupported-interval", `Requested interval "${interval}" is not in Capabilities.intervals`);
   }
   const secondary = ctx.secondaryStreams.get(feed);
   if (secondary === void 0) {
-    return fallbackNaN(ctx, cacheKey, slotId, feed, "unknown-secondary-stream", `Requested interval "${interval}" has no registered secondary stream`);
+    return fallbackNaN(ctx, cacheKey, slotId, feed, "unknown-secondary-stream", noStreamMessage(ctx, feed, interval));
   }
-  const bar = makeLiveSecurityBar(ctx, slotId, feed, interval, secondary);
+  const bar = makeLiveSecurityBar(ctx, slotId, feed, secondary);
   ctx.requestSecurityBars.set(cacheKey, bar);
   return bar;
 }
 function makeNanNumberSeries() {
   return makeSeries(Number.NaN);
 }
-function resolveSecondaryOrDiagnose(ctx, slotId, feed, interval) {
+function resolveSecondaryOrDiagnose(ctx, slotId, feed, interval, isDifferentSymbol) {
+  if (isDifferentSymbol && !ctx.capabilities.multiSymbol) {
+    pushOnce(ctx, "multi-symbol-not-supported", slotId, feed, "security", MULTI_SYMBOL_MSG);
+    return void 0;
+  }
   if (!ctx.capabilities.multiTimeframe) {
     pushOnce(ctx, "multi-timeframe-not-supported", slotId, feed, "security", "Adapter declares multiTimeframe: false; request.security returns NaN");
     return void 0;
   }
-  if (interval !== "" && !ctx.capabilities.intervals.some((descriptor) => descriptor.value === interval)) {
+  if (!isKnownInterval(ctx, interval)) {
     pushOnce(ctx, "unsupported-interval", slotId, feed, "security", `Requested interval "${interval}" is not in Capabilities.intervals`);
     return void 0;
   }
   const secondary = ctx.secondaryStreams.get(feed);
   if (secondary === void 0) {
-    pushOnce(ctx, "unknown-secondary-stream", slotId, feed, "security", `Requested interval "${interval}" has no registered secondary stream`);
+    pushOnce(ctx, "unknown-secondary-stream", slotId, feed, "security", noStreamMessage(ctx, feed, interval));
   }
   return secondary;
 }
@@ -3995,17 +4094,52 @@ function makeSecurityExprSeries(ctx, runner, feed, isDifferentSymbol) {
   const existing = cache?.get(cacheKey);
   if (existing !== void 0)
     return existing;
-  if (isDifferentSymbol && !ctx.capabilities.multiSymbol) {
-    pushOnce(ctx, "multi-symbol-not-supported", runner.slotId, feed, "security", MULTI_SYMBOL_MSG);
-    const nan = makeNanNumberSeries();
-    cache?.set(cacheKey, nan);
-    return nan;
-  }
-  const secondary = resolveSecondaryOrDiagnose(ctx, runner.slotId, feed, runner.interval);
+  const secondary = resolveSecondaryOrDiagnose(ctx, runner.slotId, feed, runner.interval, isDifferentSymbol);
   const finer = secondaryIsFinerThanMain(ctx, runner.interval);
   const series = secondary === void 0 ? makeNanNumberSeries() : makeAlignedSeriesProxy(ctx, () => getOrAlign(ascendingBarsFor(ctx, secondary), ascendingValues(runner.output), ascendingBarsFor(ctx, ctx.stream), finer));
   cache?.set(cacheKey, series);
   return series;
+}
+function makeRosterExprSeries(ctx, roster, slotId, symbol, interval, expr) {
+  const feed = feedKey(symbol, interval);
+  const source = feed === "" ? ctx.stream : resolveSecondaryOrDiagnose(ctx, slotId, feed, interval, symbol !== void 0);
+  if (source === void 0)
+    return makeNanNumberSeries();
+  const key = `${ctx.slotIdPrefix ?? ""}${slotId}|${feed}`;
+  const finer = secondaryIsFinerThanMain(ctx, source.interval);
+  let runner = roster.runners.get(key);
+  if (runner === void 0) {
+    const mounted = createSecurityExprRunner({
+      slotId,
+      symbol: source.bar.symbol,
+      interval: source === ctx.stream ? source.bar.interval : source.interval,
+      capacity: ctx.stream.ohlcv.close.capacity,
+      outputCapacity: source.ohlcv.close.capacity,
+      parent: ctx
+    });
+    runner = {
+      ...mounted,
+      failures: /* @__PURE__ */ new Map(),
+      series: makeRingSeriesProxy(ctx, slotId, feed, source, mounted.output, finer)
+    };
+    roster.runners.set(key, runner);
+    roster.byFeed.set(feed, [...roster.byFeed.get(feed) ?? [], runner]);
+  }
+  captureAndCatchUp(runner, expr, source);
+  throwFailure(runner, source.ohlcv.time.at(alignedAge(ctx.stream.ohlcv.time, source.ohlcv.time, 0, finer)), ctx.stream.bar.time);
+  return runner.series;
+}
+function throwFailure(runner, readTime, mainTime) {
+  let found;
+  for (const [time3, failure] of runner.failures) {
+    if (!(time3 <= readTime))
+      continue;
+    failure.thrownAt ?? (failure.thrownAt = mainTime);
+    if (time3 === readTime || failure.thrownAt === mainTime)
+      found ?? (found = failure);
+  }
+  if (found !== void 0)
+    throw found.error;
 }
 
 // ../runtime/dist/request/requestNamespace.js
@@ -4016,12 +4150,13 @@ function getCtx2(name) {
   }
   return ctx;
 }
-function resolveSymbol(ctx, symbol) {
-  return symbol === void 0 || symbol === ctx.chartSymbol ? void 0 : symbol;
-}
 function security2(slotId, opts, expr) {
   const ctx = getCtx2("request.security");
-  const symbol = resolveSymbol(ctx, opts.symbol);
+  const roster = ctx.securityRoster;
+  const symbol = resolveFeedSymbol(opts.symbol, ctx.chartSymbol, roster?.ownSymbols);
+  if (roster !== void 0 && expr !== void 0) {
+    return makeRosterExprSeries(ctx, roster, slotId, symbol, opts.interval, expr);
+  }
   const feed = feedKey(symbol, opts.interval);
   const runner = ctx.securityExprRunners?.get(slotId);
   if (runner === void 0) {
@@ -8211,13 +8346,13 @@ function disqualifiesPivot(value, center, side, strict) {
 function scalarTrueRange(high, low, previous) {
   return Number.isFinite(previous) ? Math.max(high - low, Math.abs(high - previous), Math.abs(low - previous)) : high - low;
 }
-function wilderSeed(sumBefore, sample, length) {
-  return (sumBefore + sample) / length;
+function wilderSeed(sumBefore, sample2, length) {
+  return (sumBefore + sample2) / length;
 }
 
 // ../runtime/dist/ta/lib/wilderSmoothing.js
-function wilderStep(prev, sample, length) {
-  return (prev * (length - 1) + sample) / length;
+function wilderStep(prev, sample2, length) {
+  return (prev * (length - 1) + sample2) / length;
 }
 
 // ../runtime/dist/structures/transition.js
@@ -19025,6 +19160,7 @@ function buildSubRunnerState(args, slotIdPrefix, isDep) {
       objectSeriesSlots: /* @__PURE__ */ new Map(),
       chartSymbol: args.chartSymbol,
       secondaryStreams: args.secondaryStreams,
+      ...args.securityRoster === void 0 ? {} : { securityRoster: args.securityRoster },
       requestSecurityBars: /* @__PURE__ */ new Map(),
       requestSecurityAlignments: /* @__PURE__ */ new Map(),
       requestSecurityAscendingBars: /* @__PURE__ */ new Map(),
@@ -19306,6 +19442,9 @@ async function runMainStep(state2, rawBar, eventKind, commit) {
   writeBar(state2.mainStream, rawBar, commit, () => mainClockState(state2));
   advanceExternalSeriesFeeds(state2.runtimeContext.externalSeriesSlots, state2.runtimeContext.externalSeriesFeeds, state2.barIndex);
   updateFallbackViewport(state2.mainStream);
+  if (state2.runtimeContext.securityRoster !== void 0) {
+    driveSecurityExpressions(state2.runtimeContext, "", rawBar, commit);
+  }
   state2.depErroredThisBar = false;
   resetBarEmissions(state2);
   state2.depOutputStore?.beginBar();
@@ -20377,7 +20516,7 @@ function createSecondaryStreams(manifest, capacity, chartSymbol) {
   const streams = /* @__PURE__ */ new Map();
   const feeds = manifest.requestedFeeds ?? legacyFeedsFromIntervals(manifest);
   for (const feed of feeds) {
-    const resolved = feed.symbol === void 0 || feed.symbol === chartSymbol ? void 0 : feed.symbol;
+    const resolved = resolveFeedSymbol(feed.symbol, chartSymbol);
     const key = feedKey(resolved, feed.interval);
     if (streams.has(key))
       continue;
@@ -20497,6 +20636,9 @@ function stepSecondaryBar(state2, streamKey, stream, bar, kind) {
     writeBar(stream, openBar, true);
     driveSecurityExpressions(ctx, streamKey, openBar, true);
   }
+  const firstTimes = ctx.securityRoster?.firstTimes;
+  if (Number.isNaN(firstTimes?.get(stream)))
+    firstTimes?.set(stream, bar.time);
   writeBar(stream, bar, kind !== "tick");
   driveSecurityExpressions(ctx, streamKey, bar, kind !== "tick");
 }
@@ -20515,7 +20657,8 @@ function buildPrimaryState(args, primary, sizingExternalSeriesFeeds) {
   const capacity = resolveBundleCapacity(args.compiled);
   const chartSymbol = args.symInfo?.ticker ?? "";
   const mainStream = createStreamState({ interval: "", capacity, symbol: "" });
-  const secondaryStreams = createSecondaryStreams(primary.manifest, capacity, chartSymbol);
+  const roster = args.securityRoster === void 0 ? void 0 : mountSecurityRoster(args.securityRoster, chartSymbol, capacity);
+  const secondaryStreams = roster?.streams ?? createSecondaryStreams(primary.manifest, capacity, chartSymbol);
   const stateStore = args.stateStore ?? inMemoryStateStore();
   const now = args.now ?? Date.now;
   const overrides = args.inputOverrides ?? args.resolveInputs?.(primary.manifest.name) ?? Object.freeze({});
@@ -20574,6 +20717,7 @@ function buildPrimaryState(args, primary, sizingExternalSeriesFeeds) {
       objectSeriesSlots: /* @__PURE__ */ new Map(),
       chartSymbol,
       secondaryStreams,
+      ...roster === void 0 ? {} : { securityRoster: roster.mounted },
       requestSecurityBars: /* @__PURE__ */ new Map(),
       requestSecurityAlignments: /* @__PURE__ */ new Map(),
       requestSecurityAscendingBars: /* @__PURE__ */ new Map(),
@@ -20607,9 +20751,14 @@ function buildPrimaryState(args, primary, sizingExternalSeriesFeeds) {
   };
   state2.runtimeContext.resolvedInputs = resolveInputs(primary.manifest, overrides, state2.runtimeContext);
   state2.runtimeContext.plotOverrides = args.plotOverrides ?? args.resolvePlotOverrides?.(primary.manifest.name) ?? Object.freeze({});
-  const exprRunners = buildSecurityExprRunners(primary.manifest, state2.runtimeContext, capacity);
-  state2.runtimeContext.securityExprRunners = exprRunners.bySlot;
-  state2.runtimeContext.securityExprRunnersByFeed = exprRunners.byFeed;
+  if (roster === void 0) {
+    const built = buildSecurityExprRunners(primary.manifest, state2.runtimeContext, capacity);
+    state2.runtimeContext.securityExprRunners = built.bySlot;
+    state2.runtimeContext.securityExprRunnersByFeed = built.byFeed;
+  } else {
+    state2.runtimeContext.securityExprRunners = roster.mounted.runners;
+    state2.runtimeContext.securityExprRunnersByFeed = roster.mounted.byFeed;
+  }
   state2.runtimeContext.requestSecurityExprSeries = /* @__PURE__ */ new Map();
   state2.args = args;
   state2.primary = primary;
@@ -20633,7 +20782,7 @@ function attachBundle(primary, bundle, capabilities2, now, locateScriptError) {
     }))
   ];
   const store = createDepOutputStore({ producers, capacity: storeCapacity });
-  const { chartSymbol } = primary.runtimeContext;
+  const { chartSymbol, securityRoster } = primary.runtimeContext;
   const depRunners = bundle.dependencies.map((entry) => createDepRunner({
     compiled: entry.compiled,
     localId: entry.localId,
@@ -20641,6 +20790,7 @@ function attachBundle(primary, bundle, capabilities2, now, locateScriptError) {
     chartSymbol,
     mainStream: primary.mainStream,
     secondaryStreams: primary.runtimeContext.secondaryStreams,
+    securityRoster,
     depOutputStore: store,
     inputOverrides: entry.inputOverrides ?? Object.freeze({}),
     sessionCalendar: primary.runtimeContext.sessionCalendar,
@@ -20658,6 +20808,7 @@ function attachBundle(primary, bundle, capabilities2, now, locateScriptError) {
     chartSymbol,
     mainStream: primary.mainStream,
     secondaryStreams: primary.runtimeContext.secondaryStreams,
+    securityRoster,
     depOutputStore: store,
     inputOverrides: Object.freeze({}),
     sessionCalendar: primary.runtimeContext.sessionCalendar,
@@ -20979,7 +21130,8 @@ ${moduleSourceToScript(source)}
         ...frame2.externalSeriesFeeds === void 0 ? {} : { externalSeriesFeeds: frame2.externalSeriesFeeds },
         // Rows, not a built calendar: a `lookup()` object cannot cross
         // the JSON membrane, so the runner builds the interface here.
-        ...frame2.sessionCalendar === void 0 ? {} : { sessionCalendar: frame2.sessionCalendar }
+        ...frame2.sessionCalendar === void 0 ? {} : { sessionCalendar: frame2.sessionCalendar },
+        ...frame2.securityRoster === void 0 ? {} : { securityRoster: frame2.securityRoster }
       });
       stateStoreKey = frame2.stateStoreKey ?? null;
       pushed = false;

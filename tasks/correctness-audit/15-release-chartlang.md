@@ -32,6 +32,14 @@ consumer; the versions recorded in this folder's README.
 
 ### 1. Join or go alone
 
+> **Decided 01.01.2027: nothing left to join.** Both invinite folders released before this audit had a fix to ship.
+> `script-alert-pre-close-fixes` went out on 31.12.2026 (runtime 1.21.0). `chartlang-live-bar-fixes` (its Task 8, not 7) went out on
+> 01.01.2027: runtime 1.22.0, adapter-kit 1.16.0, compiler 1.22.0, host-worker 1.9.0, pine-converter 0.11.0, core 1.21.2,
+> host-quickjs 1.12.3, alert-runner 1.5.1, conformance 1.8.2, cli 1.4.2, language-service 1.7.6, editor 2.5.18, examples 0.6.1.
+> This audit releases alone, on top of these. Rows X-1 to X-4 of `FINDINGS.md` are fixed there, and C-15 for
+> `ta.fixedRangeVolumeProfile` only. host-worker now asks for the exact runtime, and `pnpm worker-boot:gate` checks the built
+> worker, so the host-worker point in section 2 needs no change by hand any more.
+
 Check the status of the two invinite folders. If their chartlang tasks are
 merged on `main` here, release together and say so in the notes. If not, do
 not wait: release this audit alone. Either way, record the decision in the

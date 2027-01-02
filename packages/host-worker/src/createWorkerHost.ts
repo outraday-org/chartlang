@@ -11,6 +11,7 @@ import type {
 
 import type { SessionCalendarDay, StateStoreKey } from "@invinite-org/chartlang-core";
 import { SnapshotError } from "@invinite-org/chartlang-core";
+import type { SecurityRoster } from "@invinite-org/chartlang-runtime";
 
 import { defaultWorkerFactory } from "./defaultWorkerFactory.js";
 import { DEFAULT_LIMITS } from "./limits.js";
@@ -55,6 +56,9 @@ import type {
  *   mounted symbol. Sent once on the `load` frame; the runner builds the O(1)
  *   lookup inside the worker so a script's `session.isOpen` is holiday-aware.
  *   Consumer-supplied — chartlang is data-source-neutral and ships no rows.
+ * - `securityRoster` — the `request.security` feeds as the caller resolved
+ *   them (input values, spellings of the own symbol), instead of the ones in
+ *   the compiled manifest. See `CreateScriptRunnerArgs.securityRoster`.
  * - `workerLike` — injection seam for tests. Production callers omit it; the
  *   host then constructs a real `Worker` via {@link defaultWorkerFactory}.
  * - `limits` — partial `HostLimits` overrides; missing fields fall through to
@@ -88,6 +92,7 @@ export type CreateWorkerHostOpts = {
     readonly stateStoreKey?: StateStoreKey;
     readonly persistence?: WorkerPersistence;
     readonly sessionCalendar?: ReadonlyArray<SessionCalendarDay>;
+    readonly securityRoster?: SecurityRoster;
     readonly workerLike?: WorkerLike;
     readonly limits?: Partial<HostLimits>;
     readonly onStepOvershoot?: (overshoot: StepOvershoot) => void;
@@ -331,6 +336,9 @@ export function createWorkerHost(opts: CreateWorkerHostOpts): ScriptHost {
                     ...(opts.persistence !== undefined ? { persistence: opts.persistence } : {}),
                     ...(opts.sessionCalendar !== undefined
                         ? { sessionCalendar: opts.sessionCalendar }
+                        : {}),
+                    ...(opts.securityRoster !== undefined
+                        ? { securityRoster: opts.securityRoster }
                         : {}),
                     limits,
                 };

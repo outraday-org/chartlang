@@ -235,6 +235,9 @@ export function createDispatcher(deps: DispatcherDeps): DispatcherHandlers {
                 ...(frame.sessionCalendar === undefined
                     ? {}
                     : { sessionCalendar: frame.sessionCalendar }),
+                ...(frame.securityRoster === undefined
+                    ? {}
+                    : { securityRoster: frame.securityRoster }),
             });
             stateStoreKey = frame.stateStoreKey ?? null;
             pushed = false;
