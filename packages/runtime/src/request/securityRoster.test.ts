@@ -221,6 +221,20 @@ describe("a runner with a roster", () => {
         expect(values).toEqual([Number.NaN, Number.NaN, Number.NaN, Number.NaN]);
     });
 
+    it("has nothing to report for a listed feed of the own symbol without bars", async () => {
+        const values: number[] = [];
+        const runner = roster(
+            (security) => {
+                values.push(security("s#0", { interval: "1W" }, () => 1).current);
+            },
+            { feeds: [{ interval: "1W", barInterval: "1W" }] },
+        );
+        await runner.push(main(1));
+        expect(runner.drain().diagnostics).toEqual([]);
+        expect(values).toEqual([Number.NaN]);
+        await runner.dispose();
+    });
+
     it("says so when a script looks back past the bars that were kept", async () => {
         const read =
             (age: number): Read =>
