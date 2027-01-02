@@ -1,14 +1,27 @@
 // Copyright (c) 2026 Invinite. Licensed under the MIT License.
 // See the LICENSE file in the repo root for full license text.
 
-import type { IntervalDescriptor, SecurityBar, Series } from "@invinite-org/chartlang-core";
+import type {
+    IntervalDescriptor,
+    SecurityBar,
+    SecurityExpr,
+    Series,
+} from "@invinite-org/chartlang-core";
 import { feedKey, intervalToSeconds } from "@invinite-org/chartlang-core";
 
 import type { RuntimeContext } from "../runtimeContext.js";
+import type { Float64RingBuffer } from "../ringBuffer.js";
 import type { StreamState } from "../streamState.js";
 import { getOrAlign } from "./alignHtfSeriesCache.js";
 import { pushOnce } from "./pushOnce.js";
-import { type SecurityExprRunner, ascendingValues } from "./securityExprRunner.js";
+import {
+    type SecurityExprFailure,
+    type SecurityExprRunner,
+    ascendingValues,
+    captureAndCatchUp,
+    createSecurityExprRunner,
+} from "./securityExprRunner.js";
+import { type MountedSecurityRoster, type RosterExprRunner, alignedAge } from "./securityRoster.js";
 import { ascendingBarsFor, makeConstantStringSeries } from "./streamBars.js";
 
 type NumericSourceKey =
@@ -140,21 +153,15 @@ function alignedSeries(
 }
 
 /**
- * Wrap a producer of the latest main-aligned array in the head-relative
- * `Series<number>` Proxy shape. `current` / `[n]` re-run `produce` (cheap —
- * `getOrAlign` memoises per bar) and read from the tail; `length` is the main
+ * Wrap a reader of main-aligned values in the head-relative `Series<number>`
+ * Proxy shape; `read(n)` is the value `n` main bars back, `length` the main
  * stream's bar count. Shared by the OHLCV `SecurityBar` fields and the
- * expression-output series so both walk the identical no-lookahead alignment.
+ * expression-output series.
  */
-function makeAlignedSeriesProxy(
-    ctx: RuntimeContext,
-    produce: () => ReadonlyArray<number>,
-): Series<number> {
+function makeMainAlignedProxy(ctx: RuntimeContext, read: (n: number) => number): Series<number> {
     const target = {
         get current() {
-            const aligned = produce();
-            const value = aligned[aligned.length - 1];
-            return value === undefined ? Number.NaN : value;
+            return read(0);
         },
         get length() {
             return ctx.stream.ohlcv.close.length;
@@ -164,15 +171,42 @@ function makeAlignedSeriesProxy(
         get(obj, prop, receiver) {
             if (typeof prop === "string") {
                 const n = Number(prop);
-                if (Number.isInteger(n) && n >= 0) {
-                    const aligned = produce();
-                    const value = aligned[aligned.length - 1 - n];
-                    return value === undefined ? Number.NaN : value;
-                }
+                if (Number.isInteger(n) && n >= 0) return read(n);
             }
             return Reflect.get(obj, prop, receiver);
         },
     }) as Series<number>;
+}
+
+/**
+ * The proxy over a producer of the latest main-aligned array. Reads re-run
+ * `produce` (cheap — `getOrAlign` memoises per bar) and read from the tail.
+ */
+function makeAlignedSeriesProxy(
+    ctx: RuntimeContext,
+    produce: () => ReadonlyArray<number>,
+): Series<number> {
+    return makeMainAlignedProxy(ctx, (n) => {
+        const aligned = produce();
+        const value = aligned[aligned.length - 1 - n];
+        return value === undefined ? Number.NaN : value;
+    });
+}
+
+/**
+ * The proxy over a ring that runs in step with `secondary`. Same rule as the
+ * array form, looked up per read: the streams of a roster can be long.
+ */
+function makeRingSeriesProxy(
+    ctx: RuntimeContext,
+    secondary: StreamState,
+    values: Float64RingBuffer,
+    finer: boolean,
+): Series<number> {
+    return makeMainAlignedProxy(ctx, (n) => {
+        const age = alignedAge(ctx.stream.ohlcv.time, secondary.ohlcv.time, n, finer);
+        return age < 0 ? Number.NaN : values.at(age);
+    });
 }
 
 function makeAlignedNumberSeries(
@@ -183,6 +217,9 @@ function makeAlignedNumberSeries(
     secondary: StreamState,
     finer: boolean,
 ): Series<number> {
+    if (ctx.securityRoster !== undefined) {
+        return makeRingSeriesProxy(ctx, secondary, secondary.ohlcv[sourceKey], finer);
+    }
     return makeAlignedSeriesProxy(ctx, () =>
         alignedSeries(ctx, slotId, feed, sourceKey, secondary, finer),
     );
@@ -192,10 +229,10 @@ function makeLiveSecurityBar(
     ctx: RuntimeContext,
     slotId: string,
     feed: string,
-    interval: string,
     secondary: StreamState,
 ): SecurityBar {
-    const finer = secondaryIsFinerThanMain(ctx, interval);
+    // A roster stream knows its real interval also where the script asks for `""`.
+    const finer = secondaryIsFinerThanMain(ctx, secondary.interval);
     const numeric = new Map<NumericSourceKey, Series<number>>();
     for (const key of NUMERIC_SOURCE_KEYS) {
         numeric.set(key, makeAlignedNumberSeries(ctx, slotId, feed, key, secondary, finer));
@@ -212,7 +249,7 @@ function makeLiveSecurityBar(
         ohlc4: numeric.get("ohlc4") ?? makeSeries(Number.NaN),
         hlcc4: numeric.get("hlcc4") ?? makeSeries(Number.NaN),
         symbol: makeConstantStringSeries(secondary.bar.symbol),
-        interval: makeConstantStringSeries(interval),
+        interval: makeConstantStringSeries(secondary.interval),
     });
 }
 
@@ -255,6 +292,12 @@ function makeMainPassthroughSecurityBar(ctx: RuntimeContext): SecurityBar {
 // `multiTimeframe` fallback message exactly, only naming the symbol gate.
 const MULTI_SYMBOL_MSG =
     "Adapter declares multiSymbol: false; request.security for a different symbol returns NaN";
+
+function noStreamMessage(ctx: RuntimeContext, feed: string, interval: string): string {
+    return ctx.securityRoster === undefined
+        ? `Requested interval "${interval}" has no registered secondary stream`
+        : `Requested feed "${feed}" is not one the host supplies: ${[...ctx.secondaryStreams.keys()].join(", ")}`;
+}
 
 function fallbackNaN(
     ctx: RuntimeContext,
@@ -372,11 +415,11 @@ export function makeSecurityBar(
             slotId,
             feed,
             "unknown-secondary-stream",
-            `Requested interval "${interval}" has no registered secondary stream`,
+            noStreamMessage(ctx, feed, interval),
         );
     }
 
-    const bar = makeLiveSecurityBar(ctx, slotId, feed, interval, secondary);
+    const bar = makeLiveSecurityBar(ctx, slotId, feed, secondary);
     ctx.requestSecurityBars.set(cacheKey, bar);
     return bar;
 }
@@ -390,7 +433,13 @@ function resolveSecondaryOrDiagnose(
     slotId: string,
     feed: string,
     interval: string,
+    isDifferentSymbol: boolean,
 ): StreamState | undefined {
+    // Symbol gate precedes the timeframe gate, matching `makeSecurityBar`.
+    if (isDifferentSymbol && !ctx.capabilities.multiSymbol) {
+        pushOnce(ctx, "multi-symbol-not-supported", slotId, feed, "security", MULTI_SYMBOL_MSG);
+        return undefined;
+    }
     if (!ctx.capabilities.multiTimeframe) {
         pushOnce(
             ctx,
@@ -426,7 +475,7 @@ function resolveSecondaryOrDiagnose(
             slotId,
             feed,
             "security",
-            `Requested interval "${interval}" has no registered secondary stream`,
+            noStreamMessage(ctx, feed, interval),
         );
     }
     return secondary;
@@ -466,22 +515,13 @@ export function makeSecurityExprSeries(
     const existing = cache?.get(cacheKey);
     if (existing !== undefined) return existing;
 
-    // Symbol gate precedes the timeframe gate, matching `makeSecurityBar`.
-    if (isDifferentSymbol && !ctx.capabilities.multiSymbol) {
-        pushOnce(
-            ctx,
-            "multi-symbol-not-supported",
-            runner.slotId,
-            feed,
-            "security",
-            MULTI_SYMBOL_MSG,
-        );
-        const nan = makeNanNumberSeries();
-        cache?.set(cacheKey, nan);
-        return nan;
-    }
-
-    const secondary = resolveSecondaryOrDiagnose(ctx, runner.slotId, feed, runner.interval);
+    const secondary = resolveSecondaryOrDiagnose(
+        ctx,
+        runner.slotId,
+        feed,
+        runner.interval,
+        isDifferentSymbol,
+    );
     const finer = secondaryIsFinerThanMain(ctx, runner.interval);
     const series =
         secondary === undefined
@@ -496,4 +536,74 @@ export function makeSecurityExprSeries(
               );
     cache?.set(cacheKey, series);
     return series;
+}
+
+/**
+ * The expression form under a host's roster. The unit mounts on its first call,
+ * with the symbol and interval the inputs have now; the manifest knows only
+ * their defaults, and lists no unit at all for the chart's own timeframe. The
+ * own symbol on the own timeframe folds the main stream.
+ *
+ * A bar on which the callback threw throws here, in the main step that reads it
+ * or is the first after it: a value a script trades on is never a silent `NaN`.
+ *
+ * @since 1.23
+ * @internal
+ * @example
+ *     // const trend = makeRosterExprSeries(ctx, roster, "s#0", "NASDAQ:QQQ", "", expr);
+ */
+export function makeRosterExprSeries(
+    ctx: RuntimeContext,
+    roster: MountedSecurityRoster,
+    slotId: string,
+    symbol: string | undefined,
+    interval: string,
+    expr: SecurityExpr,
+): Series<number> {
+    const feed = feedKey(symbol, interval);
+    const source =
+        feed === ""
+            ? ctx.stream
+            : resolveSecondaryOrDiagnose(ctx, slotId, feed, interval, symbol !== undefined);
+    if (source === undefined) return makeNanNumberSeries();
+    const key = `${ctx.slotIdPrefix ?? ""}${slotId}|${feed}`;
+    const finer = secondaryIsFinerThanMain(ctx, source.interval);
+    let runner = roster.runners.get(key);
+    if (runner === undefined) {
+        const mounted = createSecurityExprRunner({
+            slotId,
+            symbol: source.bar.symbol,
+            interval: source === ctx.stream ? source.bar.interval : source.interval,
+            capacity: ctx.stream.ohlcv.close.capacity,
+            outputCapacity: source.ohlcv.close.capacity,
+            parent: ctx,
+        });
+        runner = {
+            ...mounted,
+            failures: new Map(),
+            series: makeRingSeriesProxy(ctx, source, mounted.output, finer),
+        };
+        roster.runners.set(key, runner);
+        roster.byFeed.set(feed, [...(roster.byFeed.get(feed) ?? []), runner]);
+    }
+    captureAndCatchUp(runner, expr, source);
+    throwFailure(
+        runner,
+        source.ohlcv.time.at(alignedAge(ctx.stream.ohlcv.time, source.ohlcv.time, 0, finer)),
+        ctx.stream.bar.time,
+    );
+    return runner.series;
+}
+
+// A main bar that reads a failed bar throws every time. A failed bar that no
+// main bar reads itself (a weekend of crypto) still left its mark on the
+// averages, so the first main bar after it throws, on every step of that bar.
+function throwFailure(runner: RosterExprRunner, readTime: number, mainTime: number): void {
+    let found: SecurityExprFailure | undefined;
+    for (const [time, failure] of runner.failures) {
+        if (!(time <= readTime)) continue;
+        failure.thrownAt ??= mainTime;
+        if (time === readTime || failure.thrownAt === mainTime) found ??= failure;
+    }
+    if (found !== undefined) throw found.error;
 }

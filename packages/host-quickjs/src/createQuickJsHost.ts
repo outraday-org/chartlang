@@ -14,6 +14,7 @@ import { validateEmission } from "@invinite-org/chartlang-adapter-kit";
 import type { SessionCalendarDay, StateStoreKey } from "@invinite-org/chartlang-core";
 import { SnapshotError } from "@invinite-org/chartlang-core";
 import type { HostSnapshot } from "@invinite-org/chartlang-host-worker";
+import type { SecurityRoster } from "@invinite-org/chartlang-runtime";
 import { getQuickJS } from "quickjs-emscripten";
 
 // The dispatcher bundle is inlined as a build-time string constant (generated
@@ -77,6 +78,13 @@ export type CreateQuickJsHostOpts = Readonly<{
      * @since 1.5
      */
     sessionCalendar?: ReadonlyArray<SessionCalendarDay>;
+    /**
+     * The `request.security` feeds as the caller resolved them, instead of the
+     * ones in the compiled manifest (`CreateScriptRunnerArgs.securityRoster`).
+     *
+     * @since 1.12.4
+     */
+    securityRoster?: SecurityRoster;
     quickJsLike?: QuickJsLike;
     limits?: Partial<QuickJsHostLimits>;
     onHostError?: (message: string) => void;
@@ -506,6 +514,9 @@ export function createQuickJsHost(opts: CreateQuickJsHostOpts): ScriptHost {
                 ...(opts.sessionCalendar === undefined
                     ? {}
                     : { sessionCalendar: opts.sessionCalendar }),
+                ...(opts.securityRoster === undefined
+                    ? {}
+                    : { securityRoster: opts.securityRoster }),
                 limits,
             };
             // A compiled module runs its TOP LEVEL here. Without a deadline that

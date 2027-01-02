@@ -17,6 +17,7 @@ describe("public surface", () => {
             "createBarAggregator",
             "createFrequencyGate",
             "createSeriesRunner",
+            "feedKey",
             "intervalMs",
             "requiredHistoryFor",
             "snapshotFidelityOf",

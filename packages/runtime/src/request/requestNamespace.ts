@@ -14,8 +14,9 @@ import { feedKey } from "@invinite-org/chartlang-core";
 
 import { ACTIVE_RUNTIME_CONTEXT, type RuntimeContext } from "../runtimeContext.js";
 import { makeLowerTfSeries } from "./lowerTf.js";
-import { makeSecurityBar, makeSecurityExprSeries } from "./security.js";
+import { makeRosterExprSeries, makeSecurityBar, makeSecurityExprSeries } from "./security.js";
 import { captureAndCatchUp } from "./securityExprRunner.js";
+import { resolveFeedSymbol } from "./securityRoster.js";
 
 function getCtx(name: string): RuntimeContext {
     const ctx = ACTIVE_RUNTIME_CONTEXT.current;
@@ -23,16 +24,6 @@ function getCtx(name: string): RuntimeContext {
         throw new Error(`${name} called outside an active script step`);
     }
     return ctx;
-}
-
-// Resolve a requested symbol to the value the secondary stream is keyed under.
-// An omitted symbol — or the chart's own ticker passed explicitly — collapses
-// to `undefined` so `feedKey` produces the bare interval, hitting the same
-// stream as the omitted-symbol form (no duplicate) and staying byte-identical
-// to the pre-multi-symbol baseline. Only a *different* symbol survives as the
-// `"<symbol>@<interval>"` feed.
-function resolveSymbol(ctx: RuntimeContext, symbol: string | undefined): string | undefined {
-    return symbol === undefined || symbol === ctx.chartSymbol ? undefined : symbol;
 }
 
 // Dispatch off the runner registry (not `expr !== undefined`) so compiled
@@ -44,7 +35,13 @@ function security(
     expr?: SecurityExpr,
 ): SecurityBar | Series<number> {
     const ctx = getCtx("request.security");
-    const symbol = resolveSymbol(ctx, opts.symbol);
+    const roster = ctx.securityRoster;
+    // An own symbol collapses to `undefined`, so `feedKey` gives the bare
+    // interval; only a *different* symbol keys as `"<symbol>@<interval>"`.
+    const symbol = resolveFeedSymbol(opts.symbol, ctx.chartSymbol, roster?.ownSymbols);
+    if (roster !== undefined && expr !== undefined) {
+        return makeRosterExprSeries(ctx, roster, slotId, symbol, opts.interval, expr);
+    }
     const feed = feedKey(symbol, opts.interval);
     const runner = ctx.securityExprRunners?.get(slotId);
     if (runner === undefined) {
@@ -54,7 +51,7 @@ function security(
         const secondary = ctx.secondaryStreams.get(feed);
         if (secondary !== undefined) captureAndCatchUp(runner, expr, secondary);
     }
-    // `resolveSymbol` collapses an omitted / chart-symbol request to `undefined`,
+    // `resolveFeedSymbol` collapses an omitted / chart-symbol request to `undefined`,
     // so a defined `symbol` is always a DIFFERENT symbol (the `multiSymbol` gate).
     return makeSecurityExprSeries(ctx, runner, feed, symbol !== undefined);
 }

@@ -9,6 +9,9 @@ import type {
 } from "@invinite-org/chartlang-adapter-kit";
 import { capabilities as cap } from "@invinite-org/chartlang-adapter-kit";
 import type { IntervalDescriptor, ScriptManifest } from "@invinite-org/chartlang-core";
+import type { SecurityFeed } from "@invinite-org/chartlang-host-quickjs";
+
+import { isForeignFeed } from "./securityFeeds.js";
 
 const INPUT_KINDS: ReadonlyArray<InputKind> = [
     "int",
@@ -57,6 +60,10 @@ export const DEFAULT_ALERT_RUNNER_MAX_LOOKBACK = 5_000;
  * intervals are exactly the alert interval plus the manifest's
  * `requestedIntervals`, with multi-timeframe on and multi-symbol off.
  *
+ * With `securityFeeds` (@since 1.6) the intervals are the ones of the feeds,
+ * and multi-symbol is on when a feed names another symbol than `ownSymbols`
+ * (which must hold the alert's ticker).
+ *
  * The bag is part of the snapshot key (`capabilitiesHash`), so changing it
  * invalidates stored snapshots.
  *
@@ -69,12 +76,21 @@ export const DEFAULT_ALERT_RUNNER_MAX_LOOKBACK = 5_000;
  *     void caps.alertConditions; // true
  */
 export function alertRunnerCapabilities(
-    opts: Readonly<{ manifest: ScriptManifest; interval: string; maxLookback: number }>,
+    opts: Readonly<{
+        manifest: ScriptManifest;
+        interval: string;
+        maxLookback: number;
+        securityFeeds?: ReadonlyArray<SecurityFeed>;
+        ownSymbols?: ReadonlyArray<string>;
+    }>,
 ): Capabilities {
-    const values = [
-        opts.interval,
-        ...opts.manifest.requestedIntervals.filter((i) => i !== opts.interval),
-    ];
+    const { securityFeeds, ownSymbols = [] } = opts;
+    // Sorted like `requestedIntervals`, so equal feeds give an equal bag.
+    const requested =
+        securityFeeds === undefined
+            ? opts.manifest.requestedIntervals
+            : [...new Set(securityFeeds.map((feed) => feed.interval))].sort();
+    const values = [opts.interval, ...requested.filter((i) => i !== "" && i !== opts.interval)];
     const intervals: ReadonlyArray<IntervalDescriptor> = values.map((value) => ({
         value,
         label: value,
@@ -90,7 +106,7 @@ export function alertRunnerCapabilities(
         inputs: new Set<InputKind>(INPUT_KINDS),
         intervals,
         multiTimeframe: true,
-        multiSymbol: false,
+        multiSymbol: securityFeeds?.some((feed) => isForeignFeed(feed, ownSymbols)) ?? false,
         subPanes: Number.MAX_SAFE_INTEGER,
         symInfoFields: new Set<SymInfoField>(SYM_INFO_FIELDS),
         maxDrawingsPerScript: { lines: 0, labels: 0, boxes: 0, polylines: 0, other: 0 },

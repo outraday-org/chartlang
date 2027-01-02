@@ -657,7 +657,8 @@
   still trips `unsupported-interval` (the relaxation is strictly `interval === ""`). The conformance proof is
   `empty-interval-passthrough` (its passthrough-close plot-hash is byte-identical
   to a `bar.close` control under `multiTimeframe: false`).
-  **EXPRESSION form is intentionally unchanged (scoped follow-up).** The
+  **EXPRESSION form is unchanged without a host roster** (with
+  `securityRoster` it folds the main stream, see `src/request/CLAUDE.md`). The
   compiler emits NO `securityExpressions` descriptor for an empty interval (the
   chart timeframe is the main clock, not an HTF expression clock —
   `extractRequestedIntervals.ts:readLiteralInterval`), so no `SecurityExprRunner`

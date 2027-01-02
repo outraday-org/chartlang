@@ -164,3 +164,6 @@ same `ScriptHost` shape with real preemption + hard heap caps.
   (the worker is gone). Tests assert this — adding a "resolve
   with empty emissions on dispose" shortcut would mask resource
   leaks.
+- **`securityRoster` is a field of the `load` frame**, passed by the boot to
+  `createScriptRunner` as it is: the host's resolved `request.security` feeds
+  instead of the manifest's. Both hosts carry it; keep them alike.

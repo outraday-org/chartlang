@@ -135,6 +135,7 @@ export function createWorkerBoot(scope: WorkerBootScope): void {
                 ...(msg.sessionCalendar === undefined
                     ? {}
                     : { sessionCalendar: msg.sessionCalendar }),
+                ...(msg.securityRoster === undefined ? {} : { securityRoster: msg.securityRoster }),
             });
             limits = msg.limits;
             stateStoreKey = key;

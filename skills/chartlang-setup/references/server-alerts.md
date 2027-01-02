@@ -140,6 +140,17 @@ a budget abort, and runs in `node:worker_threads`. For script chains it feeds
 by manifest entry key) and `createSeriesRunner({ ..., plotSlots })` returns a
 producer's plot values per bar.
 
+A script whose `request.security` names another symbol, or takes its symbol or
+interval from an input, needs `securityFeeds`: every feed it reads with the
+alert's inputs, as `{ symbol, interval, barInterval }` in the script's own
+spelling, plus `ownSymbols` for spellings of the alert's own symbol. Feed the bars
+under `feedKey(symbol, interval)`: `warmUp(history, { secondary })`,
+`onSecondaryBarClose(feed, bar)` before the main bar, and the forming bar through
+`onPreClose(bar, offsetMs, { secondary })`. Treat the diagnostics
+`multi-symbol-not-supported` and `unknown-secondary-stream` as a failed
+evaluation, and check `lastSecondaryBarTime(feed)` yourself: the runner cannot
+tell a late bar from a symbol that did not trade.
+
 Load `runner.requiredHistory()` bars for `warmUp`, or
 `requiredHistoryFor(manifest, floor, inputs)` when the bars are loaded before the
 runner exists; the same floor and inputs give the same number. It covers the

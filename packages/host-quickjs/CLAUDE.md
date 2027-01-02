@@ -239,3 +239,6 @@ server-side and untrusted-script execution. It mirrors `host-worker`'s public
   unavailable.
 - `Symbol.iterator` prototype hijacks must not break emission serialization.
 - Revoked Proxies after emit must not corrupt already-serialized drain output.
+- **`securityRoster` is a field of the `load` frame**, passed by the dispatcher to
+  `createScriptRunner` as it is: the host's resolved `request.security` feeds
+  instead of the manifest's. Both hosts carry it; keep them alike.

@@ -15,6 +15,7 @@ import type {
     StateSnapshot,
     StateStoreKey,
 } from "@invinite-org/chartlang-core";
+import type { SecurityRoster } from "@invinite-org/chartlang-runtime";
 
 import type { ScriptPosition } from "./scriptError.js";
 import type { HostCompiledScript, HostLimits, StepOvershoot, WorkerPersistence } from "./types.js";
@@ -66,6 +67,7 @@ export type HostToWorker =
           readonly stateStoreKey?: StateStoreKey;
           readonly persistence?: WorkerPersistence;
           readonly sessionCalendar?: ReadonlyArray<SessionCalendarDay>;
+          readonly securityRoster?: SecurityRoster;
           readonly limits: HostLimits;
       }
     | { readonly kind: "candleEvent"; readonly event: CandleEvent }

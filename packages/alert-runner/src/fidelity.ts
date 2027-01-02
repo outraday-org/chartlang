@@ -3,6 +3,9 @@
 
 import { STATEFUL_PRIMITIVES } from "@invinite-org/chartlang-core";
 
+import type { SecurityFeed } from "@invinite-org/chartlang-host-quickjs";
+
+import { isForeignFeed } from "./securityFeeds.js";
 import type { AlertRunnerCompiledScript } from "./types.js";
 
 /**
@@ -34,6 +37,10 @@ export type SnapshotFidelity = "exact" | "lossy";
 export type SnapshotFidelityOpts = Readonly<{
     /** The runner feeds `input.externalSeries` inputs. */
     externalSeries?: boolean;
+    /** The runner's `securityFeeds`. @since 1.6 */
+    securityFeeds?: ReadonlyArray<SecurityFeed>;
+    /** The runner's `ownSymbols` AND its ticker. @since 1.6 */
+    ownSymbols?: ReadonlyArray<string>;
 }>;
 
 /**
@@ -94,6 +101,47 @@ const BY_CALLEE: ReadonlyMap<string, ReadonlyArray<string>> = (() => {
 // call: `ta2.crossover("x.chart.ts:4:7#0", …)`, `alert2("x.chart.ts:4:35#0", …)`.
 const SLOT_CALL = /([A-Za-z_$][\w$]*)\(\s*"[^"\n]*:\d+:\d+#\d+"/g;
 
+const SECURITY_CALL = /(?<![\w$])security\d*\(\s*"[^"\n]*:\d+:\d+#\d+"\s*,?\s*/g;
+
+/** Index after the object literal that starts at `start`, or -1. */
+function endOfObject(source: string, start: number): number {
+    let depth = 0;
+    for (let i = start; i < source.length; i += 1) {
+        const char = source[i] as string;
+        if (char === '"' || char === "'" || char === "`") {
+            i += 1;
+            while (i < source.length && source[i] !== char) i += source[i] === "\\" ? 2 : 1;
+        } else if (char === "{") {
+            depth += 1;
+        } else if (char === "}") {
+            depth -= 1;
+            if (depth === 0) return i + 1;
+        }
+    }
+    return -1;
+}
+
+/**
+ * How a compiled module calls `request.security`: not at all, in the data form
+ * only, or also with an expression. The manifest does not list an expression on
+ * the chart's own timeframe. A call this cannot read counts as an expression.
+ *
+ * @since 1.6
+ * @internal
+ * @example
+ *     securityUseOf('request.security("a.chart.ts:1:1#0", { interval: "" }).close'); // "data"
+ */
+export function securityUseOf(moduleSource: string): "none" | "data" | "expression" {
+    let use: "none" | "data" = "none";
+    for (const match of moduleSource.matchAll(SECURITY_CALL)) {
+        const start = match.index + match[0].length;
+        const end = moduleSource[start] === "{" ? endOfObject(moduleSource, start) : -1;
+        if (end < 0 || !/^\s*,?\s*\)/.test(moduleSource.slice(end, end + 200))) return "expression";
+        use = "data";
+    }
+    return use;
+}
+
 /**
  * Classify a compiled script's snapshot fidelity by its slot-bearing calls
  * (the compiler injects a callsite id into each). A callee whose name could
@@ -108,6 +156,10 @@ const SLOT_CALL = /([A-Za-z_$][\w$]*)\(\s*"[^"\n]*:\d+:\d+#\d+"/g;
  * rings are not part of the runtime snapshot, so a restore would read `NaN`
  * history. The host rebuilds such a runner by warm-up (replay).
  *
+ * `opts.securityFeeds` (@since 1.6) — a feed of another symbol gives `"lossy"`,
+ * in the data form too: the state depends on bars the snapshot does not hold.
+ * So does any expression, also one on the alert's own timeframe.
+ *
  * @since 1.0
  * @stable
  * @example
@@ -121,6 +173,11 @@ export function snapshotFidelityOf(
     opts: SnapshotFidelityOpts = {},
 ): SnapshotFidelity {
     if (opts.externalSeries === true) return "lossy";
+    if (opts.securityFeeds !== undefined) {
+        const { ownSymbols = [] } = opts;
+        if (opts.securityFeeds.some((feed) => isForeignFeed(feed, ownSymbols))) return "lossy";
+        if (securityUseOf(compiled.moduleSource) === "expression") return "lossy";
+    }
     if ((compiled.manifest.securityExpressions ?? []).length > 0) return "lossy";
     for (const match of compiled.moduleSource.matchAll(SLOT_CALL)) {
         const candidates = BY_CALLEE.get(match[1] as string) ?? [];

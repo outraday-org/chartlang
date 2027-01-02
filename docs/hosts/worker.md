@@ -124,6 +124,9 @@ pattern for Worker boot files.
   builds the lookup inside the worker so a script's `session.isOpen` closes
   at the real early close. chartlang is data-source-neutral and ships no
   rows — see [Session calendar](#session-calendar).
+- `securityRoster` — optional list of the `request.security` feeds as you
+  resolved them from the inputs, instead of the ones in the compiled manifest
+  (see [the spec](../spec/semantics.md#feeds-the-host-resolves)).
 - `workerLike` — test seam. Tests supply a `MessageChannel` port; in
   production omit it and the host constructs a real `Worker`.
 - `limits` — partial `HostLimits` overrides. Missing fields fall through

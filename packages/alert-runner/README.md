@@ -20,7 +20,10 @@ pnpm add @invinite-org/chartlang-alert-runner @invinite-org/chartlang-compiler
   `needsWarmUp()`, `warmUp(bars, { secondary })`, `onBarClose(bar)`,
   `onSecondaryBarClose(interval, bar)`, `onPreClose(bar, offsetMs)`,
   `exportSnapshot()`, `dispose()`. `externalSeries: { names }` feeds
-  `input.externalSeries` inputs (one value per bar, O(1)).
+  `input.externalSeries` inputs (one value per bar, O(1)). `securityFeeds` and
+  `ownSymbols` let `request.security` read other symbols; their bars go in under
+  `feedKey(symbol, interval)`, the forming one through `onPreClose`'s
+  `secondary`.
 - `createSeriesRunner({ ...opts, plotSlots })` — a producer: the same runner,
   plus the selected plot slot values per bar (script chains).
 - Frequencies: `"once" | "once_per_bar" | "once_per_bar_close" | "every_time"`,

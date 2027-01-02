@@ -13,6 +13,7 @@ import type {
     HostToWorker,
     WorkerToHost,
 } from "@invinite-org/chartlang-host-worker";
+import type { SecurityRoster } from "@invinite-org/chartlang-runtime";
 import { describe, expectTypeOf, it } from "vitest";
 
 import type { HostToQuickJs, QuickJsToHost } from "./protocol.js";
@@ -42,6 +43,11 @@ describe("HostToQuickJs", () => {
         expectTypeOf<Load["sessionCalendar"]>().toEqualTypeOf<
             ReadonlyArray<SessionCalendarDay> | undefined
         >();
+    });
+
+    it("load carries the optional feed list of request.security", () => {
+        type Load = Extract<HostToQuickJs, { kind: "load" }>;
+        expectTypeOf<Load["securityRoster"]>().toEqualTypeOf<SecurityRoster | undefined>();
     });
 
     it("load carries the host-worker fields with QuickJS limits", () => {

@@ -20,6 +20,7 @@ import { advanceSeriesSlots, commitSeriesSlots } from "../state/index.js";
 import { inMemoryStateStore } from "../stateStore.js";
 import { type StreamState, createStreamState, writeBar } from "../streamState.js";
 import { createRuntimeViews } from "../views/index.js";
+import { resolveFeedSymbol } from "./securityRoster.js";
 import { barFromStream, makeConstantStringSeries } from "./streamBars.js";
 
 /**
@@ -56,7 +57,24 @@ export type SecurityExprRunner = {
     readonly output: Float64RingBuffer;
     callback?: SecurityExpr;
     processedHtfCount: number;
+    /**
+     * Only under a host's roster: what the callback threw, by bar time, until
+     * the main script gets to it. @since 1.23
+     */
+    readonly failures?: Map<number, SecurityExprFailure>;
 };
+
+/**
+ * An error a callback threw on one bar of its feed. `thrownAt` is the main bar
+ * it was first passed on at.
+ *
+ * @since 1.23
+ * @internal
+ * @example
+ *     const failure: SecurityExprFailure = { error: new Error("x") };
+ *     void failure;
+ */
+export type SecurityExprFailure = { readonly error: unknown; thrownAt?: number };
 
 /**
  * The pair of lookup maps the runtime threads onto its {@link RuntimeContext}:
@@ -177,9 +195,11 @@ export function createSecurityExprRunner(args: {
     readonly symbol: string;
     readonly interval: string;
     readonly capacity: number;
+    /** Size of the output ring, when the secondary stream keeps more bars than `capacity`. */
+    readonly outputCapacity?: number;
     readonly parent: RuntimeContext;
 }): SecurityExprRunner {
-    const { slotId, symbol, interval, capacity, parent } = args;
+    const { slotId, symbol, interval, capacity, outputCapacity = capacity, parent } = args;
     const foldStream = createStreamState({ interval, capacity, symbol });
     return {
         slotId,
@@ -187,7 +207,7 @@ export function createSecurityExprRunner(args: {
         foldStream,
         foldBar: makeFoldBar(foldStream, symbol, interval),
         ctx: buildExprContext(parent, slotId, foldStream),
-        output: new Float64RingBuffer(capacity),
+        output: new Float64RingBuffer(outputCapacity),
         processedHtfCount: 0,
     };
 }
@@ -220,10 +240,7 @@ export function buildSecurityExprRunners(
         // `createSecondaryStreams` — so the omitted-symbol path stays
         // byte-identical to the pre-multi-symbol baseline. The fold stream
         // carries the RESOLVED symbol (chart symbol when omitted).
-        const resolved =
-            descriptor.symbol === undefined || descriptor.symbol === parent.chartSymbol
-                ? undefined
-                : descriptor.symbol;
+        const resolved = resolveFeedSymbol(descriptor.symbol, parent.chartSymbol);
         const key = feedKey(resolved, descriptor.interval);
         const runner = createSecurityExprRunner({
             slotId: descriptor.slotId,
@@ -267,8 +284,34 @@ function foldBar(runner: SecurityExprRunner, bar: Bar, commit: boolean): void {
     if (runner.callback === undefined) return;
     const opensBar = runner.foldStream.forming === null;
     writeBar(runner.foldStream, bar, commit, () => [runner.output, runner.ctx.seriesSlots]);
-    runner.output.append(evaluate(runner, runner.callback, commit));
+    runner.output.append(sample(runner, runner.callback, bar.time, commit));
     if (opensBar) runner.processedHtfCount += 1;
+}
+
+// Without a roster an error leaves the feed's event, as it always has. Under one
+// it is kept for the main step that reads the bar: thrown here it would cut a
+// history batch short and leave the output one bar behind its stream.
+function sample(
+    runner: SecurityExprRunner,
+    callback: SecurityExpr,
+    time: number,
+    commit: boolean,
+): number {
+    const { failures, output } = runner;
+    if (failures === undefined) return evaluate(runner, callback, commit);
+    failures.delete(time);
+    try {
+        return evaluate(runner, callback, commit);
+    } catch (error) {
+        failures.set(time, { error });
+        if (failures.size > output.capacity) {
+            for (const oldest of failures.keys()) {
+                failures.delete(oldest);
+                break;
+            }
+        }
+        return Number.NaN;
+    }
 }
 
 /**

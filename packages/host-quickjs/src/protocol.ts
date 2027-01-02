@@ -16,6 +16,8 @@ import type {
     StateStoreKey,
 } from "@invinite-org/chartlang-core";
 
+import type { SecurityRoster } from "@invinite-org/chartlang-runtime";
+
 import type { QuickJsCompiledScript, QuickJsHostLimits } from "./types.js";
 
 /**
@@ -52,6 +54,7 @@ export type HostToQuickJs =
           readonly externalSeriesFeeds?: ExternalSeriesFeedMap;
           readonly stateStoreKey?: StateStoreKey;
           readonly sessionCalendar?: ReadonlyArray<SessionCalendarDay>;
+          readonly securityRoster?: SecurityRoster;
           readonly limits: QuickJsHostLimits;
       }
     | { readonly kind: "candleEvent"; readonly event: CandleEvent }
