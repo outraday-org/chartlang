@@ -199,18 +199,66 @@ describe("a runner with a roster", () => {
         await runner.dispose();
     });
 
-    it("gives NaN and one diagnostic for a feed that is not listed", async () => {
+    it("gives NaN and one error for a feed that is not listed", async () => {
         const values: number[] = [];
         const runner = roster((security) => {
             values.push(security("s#0", { symbol: "SPY", interval: "" }, () => 1).current);
             // Listed, but without a bar yet: nothing to report.
             values.push(security("s#1", { symbol: "QQQ", interval: "" }, () => 1).current);
+            // An interval no feed has: the same failure, not one of the adapter's.
+            values.push(security("s#2", { symbol: "QQQ", interval: "4h" }, () => 1).current);
+            const own = security("s#3", { interval: "4h" }) as unknown as ExprBar;
+            values.push(own.close.current);
         });
         await runner.push(main(1));
-        expect(runner.drain().diagnostics.map((d) => d.message)).toEqual([
-            'Requested feed "SPY@" is not one the host supplies: QQQ@',
+        expect(runner.drain().diagnostics).toMatchObject(
+            ["SPY@", "QQQ@4h", "4h"].map((feed) => ({
+                severity: "error",
+                code: "unknown-secondary-stream",
+                message: `Requested feed "${feed}" is not one the host supplies: QQQ@`,
+            })),
+        );
+        expect(values).toEqual([Number.NaN, Number.NaN, Number.NaN, Number.NaN]);
+    });
+
+    it("says so when a script looks back past the bars that were kept", async () => {
+        const read =
+            (age: number): Read =>
+            (security, plot) => {
+                plot("p#0", security("s#0", { symbol: "QQQ", interval: "" }, () => 7)[age]);
+                const data = security("s#1", {
+                    symbol: "QQQ",
+                    interval: "",
+                }) as unknown as Readonly<{
+                    close: Series<number>;
+                }>;
+                plot("p#1", data.close[age]);
+            };
+        const codes = async (age: number, from: number): Promise<unknown[]> => {
+            const script = indicator("x", read(age));
+            const manifest = { ...script.manifest, maxLookback: 8 };
+            const primary = { ...script, manifest };
+            const runner = roster({ primary, siblings: [], dependencies: [] }, { foreignBars: 9 });
+            const seen: unknown[] = [];
+            // Three bars of the other symbol per main bar.
+            for (let i = 1; i <= 6; i += 1) {
+                for (const part of [0, 1, 2]) {
+                    if (i >= from) await runner.push(other(i - 1 + (part + 1) / 3, i));
+                }
+                await runner.push(main(i));
+                seen.push(...runner.drain().diagnostics.map((d) => [d.code, d.severity, d.slotId]));
+            }
+            await runner.dispose();
+            return seen;
+        };
+        // Nine bars reach three main bars back. The fourth was there and is gone.
+        expect(await codes(2, 1)).toEqual([]);
+        expect(await codes(3, 1)).toEqual([
+            ["lookback-exceeded", "error", "s#0"],
+            ["lookback-exceeded", "error", "s#1"],
         ]);
-        expect(values).toEqual([Number.NaN, Number.NaN]);
+        // A feed that starts later never had a bar there.
+        expect(await codes(3, 4)).toEqual([]);
     });
 
     describe("when an expression throws", () => {

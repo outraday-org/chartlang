@@ -146,9 +146,10 @@ alert's inputs, as `{ symbol, interval, barInterval }` in the script's own
 spelling, plus `ownSymbols` for spellings of the alert's own symbol. Feed the bars
 under `feedKey(symbol, interval)`: `warmUp(history, { secondary })`,
 `onSecondaryBarClose(feed, bar)` before the main bar, and the forming bar through
-`onPreClose(bar, offsetMs, { secondary })`. Treat the diagnostics
-`multi-symbol-not-supported` and `unknown-secondary-stream` as a failed
-evaluation, and check `lastSecondaryBarTime(feed)` yourself: the runner cannot
+`onPreClose(bar, offsetMs, { secondary })`. Both want every listed feed; `[]` and
+`null` say that there is nothing. A diagnostic with severity `"error"` is a failed
+evaluation (`multi-symbol-not-supported`, `unknown-secondary-stream`,
+`lookback-exceeded`). Check `lastSecondaryBarTime(feed)` yourself: the runner cannot
 tell a late bar from a symbol that did not trade.
 
 Load `runner.requiredHistory()` bars for `warmUp`, or

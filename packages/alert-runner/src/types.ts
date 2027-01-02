@@ -360,8 +360,9 @@ export type CreateAlertRunnerOpts = Readonly<{
      * instead of the ones in the manifest, which knows an input's default and
      * not its value (@since 1.6). The caller resolves them and feeds their bars
      * under `feedKey(symbol, interval)`. A call outside the list reads `NaN`
-     * and reports `multi-symbol-not-supported` or `unknown-secondary-stream`:
-     * treat both as a failed evaluation. A feed of another symbol must not be
+     * and reports `multi-symbol-not-supported` or `unknown-secondary-stream`, a
+     * read past the bars that are kept `lookback-exceeded`: each with severity
+     * `"error"`, once per call in the script. A feed of another symbol must not be
      * finer than the alert's interval, and makes the runner `"lossy"`.
      */
     securityFeeds?: ReadonlyArray<SecurityFeed>;
@@ -410,9 +411,10 @@ export type BarCloseOpts = Readonly<{
 /**
  * Options of `onPreClose`: those of a bar close, plus the FORMING bar of other
  * feeds, keyed like `WarmUpOpts.secondary`. Each is folded into the throwaway
- * copy before the main bar. A feed without one keeps its last closed bar;
- * whether that is good enough is the caller's decision. An unknown key throws
- * `"unknown-interval"`, a bar not newer than the feed's last `"stale-bar"`.
+ * copy before the main bar. With `securityFeeds` every feed must be there;
+ * `null` says that it has no forming bar and keeps its last closed one, as a
+ * higher timeframe does. A feed left out throws `"invalid-argument"`, an unknown
+ * key `"unknown-interval"`, a bar not newer than the feed's last `"stale-bar"`.
  *
  * A bar that opens after the main bar is folded and not yet read: a main bar
  * reads the bar that opened at or before it.
@@ -427,7 +429,7 @@ export type BarCloseOpts = Readonly<{
  */
 export type PreCloseOpts = BarCloseOpts &
     Readonly<{
-        secondary?: Readonly<Record<string, AlertBar>>;
+        secondary?: Readonly<Record<string, AlertBar | null>>;
     }>;
 
 /**

@@ -528,6 +528,8 @@ function stepSecondaryBar(
         writeBar(stream, openBar, true);
         driveSecurityExpressions(ctx, streamKey, openBar, true);
     }
+    const firstTimes = ctx.securityRoster?.firstTimes;
+    if (Number.isNaN(firstTimes?.get(stream))) firstTimes?.set(stream, bar.time);
     writeBar(stream, bar, kind !== "tick");
     driveSecurityExpressions(ctx, streamKey, bar, kind !== "tick");
 }

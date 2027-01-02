@@ -424,6 +424,10 @@ feeds, and spellings of the chart's own symbol). Then:
 - The chart's own symbol on its own timeframe is the main stream in both forms:
   the expression runs once per main bar. Without the list, the expression form
   of that call is not evaluated.
+- A request outside the list, whatever its interval, diagnoses
+  `unknown-secondary-stream` (or `multi-symbol-not-supported`) with severity
+  `error`. So does a read further back than the host keeps bars of another
+  symbol, as `lookback-exceeded`; a feed that merely starts later reads `NaN`.
 - An error thrown by an expression is thrown by the main steps that read that
   bar, not by the secondary event. If no main bar reads it, the first main bar
   after it throws.

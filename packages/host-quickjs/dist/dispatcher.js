@@ -3360,7 +3360,7 @@ function pushOnce(ctx, code, slotId, interval, kind, message2) {
   ctx.diagnosedRequestKeys.add(key);
   ctx.emissions.diagnostics.push({
     kind: "diagnostic",
-    severity: "warning",
+    severity: ctx.securityRoster === void 0 ? "warning" : "error",
     code,
     message: message2,
     slotId,
@@ -3642,6 +3642,7 @@ function resolveFeedSymbol(symbol, chartSymbol, ownSymbols) {
 function mountSecurityRoster(roster, chartSymbol, capacity) {
   const ownSymbols = /* @__PURE__ */ new Set([...roster.ownSymbols, ""]);
   const streams = /* @__PURE__ */ new Map();
+  const firstTimes = /* @__PURE__ */ new Map();
   for (const feed of roster.feeds) {
     const symbol = resolveFeedSymbol(feed.symbol, chartSymbol, ownSymbols);
     if (symbol === void 0 && feed.interval === "")
@@ -3649,13 +3650,19 @@ function mountSecurityRoster(roster, chartSymbol, capacity) {
     const key = feedKey(symbol, feed.interval);
     if (streams.has(key))
       continue;
-    streams.set(key, createStreamState({
+    const stream = createStreamState({
       interval: feed.barInterval,
       capacity: symbol === void 0 ? capacity : Math.max(capacity, roster.foreignBars ?? capacity),
       symbol: symbol ?? chartSymbol
-    }));
+    });
+    streams.set(key, stream);
+    if (symbol !== void 0)
+      firstTimes.set(stream, Number.NaN);
   }
-  return { streams, mounted: { ownSymbols, runners: /* @__PURE__ */ new Map(), byFeed: /* @__PURE__ */ new Map() } };
+  return {
+    streams,
+    mounted: { ownSymbols, runners: /* @__PURE__ */ new Map(), byFeed: /* @__PURE__ */ new Map(), firstTimes }
+  };
 }
 function alignedAge(mainTimes, secondaryTimes, n, finer) {
   if (n >= mainTimes.length)
@@ -3960,15 +3967,23 @@ function makeAlignedSeriesProxy(ctx, produce) {
     return value === void 0 ? Number.NaN : value;
   });
 }
-function makeRingSeriesProxy(ctx, secondary, values, finer) {
+function makeRingSeriesProxy(ctx, slotId, feed, secondary, values, finer) {
   return makeMainAlignedProxy(ctx, (n) => {
-    const age = alignedAge(ctx.stream.ohlcv.time, secondary.ohlcv.time, n, finer);
-    return age < 0 ? Number.NaN : values.at(age);
+    const mainTimes = ctx.stream.ohlcv.time;
+    const age = alignedAge(mainTimes, secondary.ohlcv.time, n, finer);
+    if (age >= 0)
+      return values.at(age);
+    const first = ctx.securityRoster?.firstTimes.get(secondary) ?? Number.NaN;
+    if (first <= mainTimes.at(n)) {
+      const kept = secondary.ohlcv.time.capacity;
+      pushOnce(ctx, "lookback-exceeded", slotId, feed, "security", `Feed "${feed}" keeps ${kept} bars, and the one ${n} chart bars back is older`);
+    }
+    return Number.NaN;
   });
 }
 function makeAlignedNumberSeries(ctx, slotId, feed, sourceKey, secondary, finer) {
   if (ctx.securityRoster !== void 0) {
-    return makeRingSeriesProxy(ctx, secondary, secondary.ohlcv[sourceKey], finer);
+    return makeRingSeriesProxy(ctx, slotId, feed, secondary, secondary.ohlcv[sourceKey], finer);
   }
   return makeAlignedSeriesProxy(ctx, () => alignedSeries(ctx, slotId, feed, sourceKey, secondary, finer));
 }
@@ -4011,6 +4026,9 @@ function makeMainPassthroughSecurityBar(ctx) {
   });
 }
 var MULTI_SYMBOL_MSG = "Adapter declares multiSymbol: false; request.security for a different symbol returns NaN";
+function isKnownInterval(ctx, interval) {
+  return interval === "" || ctx.securityRoster !== void 0 || ctx.capabilities.intervals.some((descriptor) => descriptor.value === interval);
+}
 function noStreamMessage(ctx, feed, interval) {
   return ctx.securityRoster === void 0 ? `Requested interval "${interval}" has no registered secondary stream` : `Requested feed "${feed}" is not one the host supplies: ${[...ctx.secondaryStreams.keys()].join(", ")}`;
 }
@@ -4037,8 +4055,7 @@ function makeSecurityBar(ctx, slotId, symbol, interval) {
   if (!ctx.capabilities.multiTimeframe) {
     return fallbackNaN(ctx, cacheKey, slotId, feed, "multi-timeframe-not-supported", "Adapter declares multiTimeframe: false; request.security returns NaN");
   }
-  const known = interval === "" || ctx.capabilities.intervals.some((descriptor) => descriptor.value === interval);
-  if (!known) {
+  if (!isKnownInterval(ctx, interval)) {
     return fallbackNaN(ctx, cacheKey, slotId, feed, "unsupported-interval", `Requested interval "${interval}" is not in Capabilities.intervals`);
   }
   const secondary = ctx.secondaryStreams.get(feed);
@@ -4061,7 +4078,7 @@ function resolveSecondaryOrDiagnose(ctx, slotId, feed, interval, isDifferentSymb
     pushOnce(ctx, "multi-timeframe-not-supported", slotId, feed, "security", "Adapter declares multiTimeframe: false; request.security returns NaN");
     return void 0;
   }
-  if (interval !== "" && !ctx.capabilities.intervals.some((descriptor) => descriptor.value === interval)) {
+  if (!isKnownInterval(ctx, interval)) {
     pushOnce(ctx, "unsupported-interval", slotId, feed, "security", `Requested interval "${interval}" is not in Capabilities.intervals`);
     return void 0;
   }
@@ -4103,7 +4120,7 @@ function makeRosterExprSeries(ctx, roster, slotId, symbol, interval, expr) {
     runner = {
       ...mounted,
       failures: /* @__PURE__ */ new Map(),
-      series: makeRingSeriesProxy(ctx, source, mounted.output, finer)
+      series: makeRingSeriesProxy(ctx, slotId, feed, source, mounted.output, finer)
     };
     roster.runners.set(key, runner);
     roster.byFeed.set(feed, [...roster.byFeed.get(feed) ?? [], runner]);
@@ -20619,6 +20636,9 @@ function stepSecondaryBar(state2, streamKey, stream, bar, kind) {
     writeBar(stream, openBar, true);
     driveSecurityExpressions(ctx, streamKey, openBar, true);
   }
+  const firstTimes = ctx.securityRoster?.firstTimes;
+  if (Number.isNaN(firstTimes?.get(stream)))
+    firstTimes?.set(stream, bar.time);
   writeBar(stream, bar, kind !== "tick");
   driveSecurityExpressions(ctx, streamKey, bar, kind !== "tick");
 }

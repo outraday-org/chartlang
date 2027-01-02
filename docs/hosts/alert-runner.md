@@ -220,11 +220,13 @@ await runner.onPreClose(formingTqqq, 240_000, { secondary: { [qqq]: formingQqq }
   forming bar of a market whose day opens after the main bar's is not read yet.
 - **Missing data is the host's decision.** When a symbol did not trade, the last
   value holds. The runner cannot tell that from a bar that is late, so check
-  `lastSecondaryBarTime(feed)` before the main bar. `warmUp` refuses to run
-  without the bars of a listed feed; pass `[]` when there are none.
-- **Failures to treat as such**: a call outside the list reads `NaN` and reports
-  `multi-symbol-not-supported` or `unknown-secondary-stream` once per call in
-  the script. An error inside an expression is an error of the main bar that
+  `lastSecondaryBarTime(feed)` before the main bar. `warmUp` and `onPreClose`
+  refuse to run when a listed feed is left out; pass `[]` or `null` when there is
+  nothing, as for a higher timeframe before its close.
+- **Failures are errors**: a call outside the list reads `NaN` and reports
+  `multi-symbol-not-supported` or `unknown-secondary-stream`. Both have severity
+  `"error"` and come once per call in the script, so usually in the warm-up: do
+  not use the runner then. An error inside an expression is an error of the main bar that
   reads it, or of the first one after it; that bar then emits nothing after the
   call.
 - Another symbol must not be finer than the alert's interval
@@ -234,7 +236,10 @@ await runner.onPreClose(formingTqqq, 240_000, { secondary: { [qqq]: formingQqq }
   script uses the expression form, it first sends that bar once as a tick, so
   that the script hands its expressions over. The tick is undone; only a
   variable outside `compute` would count it.
-- The runner keeps 5,000 bars per feed of another symbol, about 0.5 MiB each.
+- The runner keeps 5,000 bars per feed of another symbol, about 0.5 MiB each. A
+  feed with more bars than the alert's own symbol (crypto under a stock) covers
+  fewer of its bars: about 3,500 days back. A read further back is an error,
+  `lookback-exceeded`.
 - A runner with a feed of another symbol is `"lossy"`, and so is one with an
   expression on its own timeframe.
 

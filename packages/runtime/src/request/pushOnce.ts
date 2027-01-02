@@ -8,6 +8,10 @@ import type { RuntimeContext } from "../runtimeContext.js";
 /**
  * Emit a request diagnostic at most once per code, slot, interval, and kind.
  *
+ * Under a host's `securityRoster` it is an error: the host said which feeds the
+ * script reads, so a value that is missing is its mistake and not a limit of the
+ * chart.
+ *
  * @since 0.6
  * @stable
  * @example
@@ -27,7 +31,7 @@ export function pushOnce(
     ctx.diagnosedRequestKeys.add(key);
     ctx.emissions.diagnostics.push({
         kind: "diagnostic",
-        severity: "warning",
+        severity: ctx.securityRoster === undefined ? "warning" : "error",
         code,
         message,
         slotId,

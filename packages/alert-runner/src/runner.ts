@@ -617,10 +617,16 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
         return stream;
     }
 
-    /** The streams behind the keys of a caller's record. Two keys may name one stream; only one may be given. */
+    /**
+     * The streams behind the keys of a caller's record. Two keys may name one
+     * stream; only one may be given. With `securityFeeds` none may be missing: a
+     * forgotten feed would read `NaN` or an old value without a word. `none` is
+     * how the caller says that there is nothing.
+     */
     function byStream<T>(
         given: Readonly<Record<string, T>> | undefined,
         what: string,
+        none: string,
     ): ReadonlyMap<FeedStream, T> {
         if (given !== undefined && !isRecord(given)) {
             throw new AlertRunnerError("invalid-argument", `${what}: secondary must be an object`);
@@ -635,6 +641,13 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
                 );
             }
             out.set(stream, value);
+        }
+        for (const stream of roster === undefined ? [] : streams.values()) {
+            if (out.has(stream)) continue;
+            throw new AlertRunnerError(
+                "invalid-argument",
+                `${what}: nothing given for the feed ${JSON.stringify(stream.key)}; ${none} says that there is none`,
+            );
         }
         return out;
     }
@@ -679,16 +692,7 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
         assertAscending(bars, "warmUp");
         // Sent once, with the first main chunk: the whole warm-up window.
         let feeds = warmUpFeeds(warmOpts, bars.length);
-        const secondary = byStream(warmOpts?.secondary, "warmUp");
-        for (const stream of roster === undefined ? [] : streams.values()) {
-            // A forgotten feed would read `NaN` without a word.
-            if (!secondary.has(stream)) {
-                throw new AlertRunnerError(
-                    "invalid-argument",
-                    `warmUp: no bars given for the feed ${JSON.stringify(stream.key)}`,
-                );
-            }
-        }
+        const secondary = byStream(warmOpts?.secondary, "warmUp", "[]");
         for (const [stream, secondaryBars] of secondary) {
             assertAscending(secondaryBars, `warmUp secondary ${stream.key}`);
         }
@@ -850,8 +854,10 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
                 `pre-close bar ${bar.time} is not after the last folded bar ${lastBarTime}`,
             );
         }
-        const secondary = byStream(closeOpts?.secondary, "onPreClose");
-        for (const [stream, formingBar] of secondary) {
+        const forming = [...byStream(closeOpts?.secondary, "onPreClose", "null")].flatMap(
+            ([stream, given]) => (given === null ? [] : [[stream, given] as const]),
+        );
+        for (const [stream, formingBar] of forming) {
             assertAlertBar(formingBar, `onPreClose secondary ${stream.key}`);
             const previous = secondaryLastBarTimes.get(stream.key);
             if (previous !== undefined && formingBar.time <= previous) {
@@ -868,7 +874,7 @@ export async function openRunner(opts: CreateAlertRunnerOpts): Promise<RunnerCor
         const scratch = await scratchCopy();
         let drained: RunnerEmissions;
         try {
-            for (const [stream, formingBar] of secondary) {
+            for (const [stream, formingBar] of forming) {
                 await step(scratch, secondaryClose(stream, formingBar));
             }
             if (feeds !== undefined) scratch.host.setExternalSeries(feeds);

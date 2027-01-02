@@ -76,6 +76,13 @@ export type MountedSecurityRoster = Readonly<{
     ownSymbols: ReadonlySet<string>;
     runners: Map<string, RosterExprRunner>;
     byFeed: Map<string, SecurityExprRunner[]>;
+    /**
+     * Time of the first bar each stream of ANOTHER symbol ever got (`NaN`: none
+     * yet); later ones push it out of the ring. The own symbol's are not here:
+     * its higher timeframes go into the warm-up ahead of the main bars and are
+     * known to read `NaN` there.
+     */
+    firstTimes: Map<StreamState, number>;
 }>;
 
 /**
@@ -112,25 +119,28 @@ export function mountSecurityRoster(
 ): Readonly<{ streams: Map<string, StreamState>; mounted: MountedSecurityRoster }> {
     const ownSymbols = new Set([...roster.ownSymbols, ""]);
     const streams = new Map<string, StreamState>();
+    const firstTimes = new Map<StreamState, number>();
     for (const feed of roster.feeds) {
         const symbol = resolveFeedSymbol(feed.symbol, chartSymbol, ownSymbols);
         // The own instrument on the own timeframe is the main stream.
         if (symbol === undefined && feed.interval === "") continue;
         const key = feedKey(symbol, feed.interval);
         if (streams.has(key)) continue;
-        streams.set(
-            key,
-            createStreamState({
-                interval: feed.barInterval,
-                capacity:
-                    symbol === undefined
-                        ? capacity
-                        : Math.max(capacity, roster.foreignBars ?? capacity),
-                symbol: symbol ?? chartSymbol,
-            }),
-        );
+        const stream = createStreamState({
+            interval: feed.barInterval,
+            capacity:
+                symbol === undefined
+                    ? capacity
+                    : Math.max(capacity, roster.foreignBars ?? capacity),
+            symbol: symbol ?? chartSymbol,
+        });
+        streams.set(key, stream);
+        if (symbol !== undefined) firstTimes.set(stream, Number.NaN);
     }
-    return { streams, mounted: { ownSymbols, runners: new Map(), byFeed: new Map() } };
+    return {
+        streams,
+        mounted: { ownSymbols, runners: new Map(), byFeed: new Map(), firstTimes },
+    };
 }
 
 /**

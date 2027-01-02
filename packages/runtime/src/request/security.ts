@@ -195,17 +195,34 @@ function makeAlignedSeriesProxy(
 
 /**
  * The proxy over a ring that runs in step with `secondary`. Same rule as the
- * array form, looked up per read: the streams of a roster can be long.
+ * array form, looked up per read: the streams of a roster can be long. A bar
+ * that was there and has left the ring is an error, not a silent `NaN`.
  */
 function makeRingSeriesProxy(
     ctx: RuntimeContext,
+    slotId: string,
+    feed: string,
     secondary: StreamState,
     values: Float64RingBuffer,
     finer: boolean,
 ): Series<number> {
     return makeMainAlignedProxy(ctx, (n) => {
-        const age = alignedAge(ctx.stream.ohlcv.time, secondary.ohlcv.time, n, finer);
-        return age < 0 ? Number.NaN : values.at(age);
+        const mainTimes = ctx.stream.ohlcv.time;
+        const age = alignedAge(mainTimes, secondary.ohlcv.time, n, finer);
+        if (age >= 0) return values.at(age);
+        const first = ctx.securityRoster?.firstTimes.get(secondary) ?? Number.NaN;
+        if (first <= mainTimes.at(n)) {
+            const kept = secondary.ohlcv.time.capacity;
+            pushOnce(
+                ctx,
+                "lookback-exceeded",
+                slotId,
+                feed,
+                "security",
+                `Feed "${feed}" keeps ${kept} bars, and the one ${n} chart bars back is older`,
+            );
+        }
+        return Number.NaN;
     });
 }
 
@@ -218,7 +235,7 @@ function makeAlignedNumberSeries(
     finer: boolean,
 ): Series<number> {
     if (ctx.securityRoster !== undefined) {
-        return makeRingSeriesProxy(ctx, secondary, secondary.ohlcv[sourceKey], finer);
+        return makeRingSeriesProxy(ctx, slotId, feed, secondary, secondary.ohlcv[sourceKey], finer);
     }
     return makeAlignedSeriesProxy(ctx, () =>
         alignedSeries(ctx, slotId, feed, sourceKey, secondary, finer),
@@ -292,6 +309,15 @@ function makeMainPassthroughSecurityBar(ctx: RuntimeContext): SecurityBar {
 // `multiTimeframe` fallback message exactly, only naming the symbol gate.
 const MULTI_SYMBOL_MSG =
     "Adapter declares multiSymbol: false; request.security for a different symbol returns NaN";
+
+/** Under a roster the host's own list of feeds decides, in the stream lookup. */
+function isKnownInterval(ctx: RuntimeContext, interval: string): boolean {
+    return (
+        interval === "" ||
+        ctx.securityRoster !== undefined ||
+        ctx.capabilities.intervals.some((descriptor) => descriptor.value === interval)
+    );
+}
 
 function noStreamMessage(ctx: RuntimeContext, feed: string, interval: string): string {
     return ctx.securityRoster === undefined
@@ -393,10 +419,7 @@ export function makeSecurityBar(
     // this gate and is gated only by the secondary-stream lookup below
     // (`unknown-secondary-stream` when none is registered, not the misleading
     // `unsupported-interval`).
-    const known =
-        interval === "" ||
-        ctx.capabilities.intervals.some((descriptor) => descriptor.value === interval);
-    if (!known) {
+    if (!isKnownInterval(ctx, interval)) {
         return fallbackNaN(
             ctx,
             cacheKey,
@@ -453,10 +476,7 @@ function resolveSecondaryOrDiagnose(
     }
     // `""` is the chart-timeframe sentinel (see `makeSecurityBar`) — always a
     // valid interval, never validated against `capabilities.intervals`.
-    if (
-        interval !== "" &&
-        !ctx.capabilities.intervals.some((descriptor) => descriptor.value === interval)
-    ) {
+    if (!isKnownInterval(ctx, interval)) {
         pushOnce(
             ctx,
             "unsupported-interval",
@@ -581,7 +601,7 @@ export function makeRosterExprSeries(
         runner = {
             ...mounted,
             failures: new Map(),
-            series: makeRingSeriesProxy(ctx, source, mounted.output, finer),
+            series: makeRingSeriesProxy(ctx, slotId, feed, source, mounted.output, finer),
         };
         roster.runners.set(key, runner);
         roster.byFeed.set(feed, [...(roster.byFeed.get(feed) ?? []), runner]);

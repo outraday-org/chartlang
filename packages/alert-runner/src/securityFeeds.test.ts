@@ -443,8 +443,9 @@ describe("before the close", () => {
             secondary: { [QQQ_KEY]: formingQqq },
         });
         expect(titled(second.plots)).toEqual(at(LAST));
-        // Without one the feed keeps its last closed bar.
-        const without = titled((await runner.onPreClose(forming, 60_000)).plots);
+        // `null` says that there is none: the feed keeps its last closed bar.
+        const none = { secondary: { [QQQ_KEY]: null } };
+        const without = titled((await runner.onPreClose(forming, 60_000, none)).plots);
         expect(without.close).toBe(QQQ[LAST - 1]?.close);
         expect(runner.lastSecondaryBarTime(QQQ_KEY)).toBe(QQQ[LAST - 1]?.time);
 
@@ -466,6 +467,13 @@ describe("before the close", () => {
             code: "unknown-interval",
         });
         await expect(pre([] as never)).rejects.toMatchObject({ code: "invalid-argument" });
+        // Left out, it would be yesterday's value without a word.
+        for (const forgotten of [runner.onPreClose(forming, 0), pre({})]) {
+            await expect(forgotten).rejects.toMatchObject({
+                code: "invalid-argument",
+                message: expect.stringContaining("NASDAQ:QQQ@"),
+            });
+        }
         // None of it harmed the runner.
         await runner.onPreClose(forming, 0, { secondary: { [QQQ_KEY]: formingQqq } });
         runner.dispose();
@@ -491,6 +499,10 @@ describe("failures are visible", () => {
             const codes = seen.map((d) => (d.source === "runtime" ? d.diagnostic.code : d.message));
             // Once per call in the script, not per bar.
             expect(codes).toEqual([code, code]);
+            expect(seen.map((d) => d.source === "runtime" && d.diagnostic.severity)).toEqual([
+                "error",
+                "error",
+            ]);
             if (securityFeeds.length > 0) {
                 expect(seen[0]?.message).toBe(
                     'Requested feed "NASDAQ:QQQ@" is not one the host supplies: AMEX:SPY@',
