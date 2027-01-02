@@ -88,10 +88,10 @@ from reading source on 2026-12-30 and nothing was run.
 
 | Id | Defect | Folder in `../invinite/tasks-julian/todo-0/` | Status |
 |----|--------|-----------------------------------------------|--------|
-| X-1 | Live ticks differ from a reload (measured) | `chartlang-live-bar-fixes` | planned elsewhere |
-| X-2 | `barstate.isconfirmed` false in history (measured) | `chartlang-live-bar-fixes` | planned elsewhere |
-| X-3 | Runtime errors name no source line (measured) | `chartlang-live-bar-fixes` | planned elsewhere |
-| X-4 | Worker ships an older runtime (measured on 1.8.2) | `chartlang-live-bar-fixes` | planned elsewhere |
+| X-1 | Live ticks differ from a reload (measured) | `chartlang-live-bar-fixes` | fixed there, released 01.01.2027 (runtime 1.22.0) |
+| X-2 | `barstate.isconfirmed` false in history (measured) | `chartlang-live-bar-fixes` | fixed there, released 01.01.2027 (runtime 1.22.0) |
+| X-3 | Runtime errors name no source line (measured) | `chartlang-live-bar-fixes` | fixed there, released 01.01.2027 (runtime 1.22.0) |
+| X-4 | Worker ships an older runtime (measured on 1.8.2) | `chartlang-live-bar-fixes` | fixed there, released 01.01.2027 (runtime 1.22.0) |
 | X-5 | `barstate.isrealtime` false before the close (measured) | `script-alert-pre-close-fixes` | planned elsewhere |
 | X-6 | Unselected enum symbol refused by the Data API (measured) | `script-alert-pre-close-fixes` | planned elsewhere |
 | X-7 | Alerts ignore chart settings and built-in parameters | `alert-chart-settings-link` | planned elsewhere |
