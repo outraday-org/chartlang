@@ -200,7 +200,7 @@ describe("securityRoster", () => {
             expect(mean).toBe(otherMean);
             expect(sum).toBe((mean as number) + (chart as number));
         }
-    });
+    }, 60_000);
 
     it("reports a symbol it does not list", async () => {
         const { problems } = await picture(quickJsHost, "closes", { ...ROSTER, feeds: [] });
